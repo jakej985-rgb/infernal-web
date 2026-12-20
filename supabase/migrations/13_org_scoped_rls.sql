@@ -69,7 +69,7 @@ DROP POLICY IF EXISTS "Allow public access to settings" ON public.settings;
 DROP POLICY IF EXISTS "Allow public access to users" ON public.users;
 
 -- ---------------------------------------------------------------------------
--- organizations: members read and update only their own org.
+-- organizations: members read their own org. Org admins update it.
 -- Insert is done by the claim-shop-request Edge Function (service role).
 -- ---------------------------------------------------------------------------
 
@@ -83,15 +83,16 @@ TO authenticated
 USING (id = public.current_org_id());
 
 DROP POLICY IF EXISTS "org_members_update_organization" ON public.organizations;
-CREATE POLICY "org_members_update_organization"
+DROP POLICY IF EXISTS "org_admins_update_organization" ON public.organizations;
+CREATE POLICY "org_admins_update_organization"
 ON public.organizations
 FOR UPDATE
 TO authenticated
-USING (id = public.current_org_id())
-WITH CHECK (id = public.current_org_id());
+USING (id = public.current_org_id() AND public.is_org_admin())
+WITH CHECK (id = public.current_org_id() AND public.is_org_admin());
 
 -- ---------------------------------------------------------------------------
--- settings: members read and write only their own org settings.
+-- settings: members read their own org settings. Org admins write them.
 -- ---------------------------------------------------------------------------
 
 ALTER TABLE public.settings ENABLE ROW LEVEL SECURITY;
@@ -104,19 +105,21 @@ TO authenticated
 USING (org_id = public.current_org_id());
 
 DROP POLICY IF EXISTS "org_members_insert_settings" ON public.settings;
-CREATE POLICY "org_members_insert_settings"
+DROP POLICY IF EXISTS "org_admins_insert_settings" ON public.settings;
+CREATE POLICY "org_admins_insert_settings"
 ON public.settings
 FOR INSERT
 TO authenticated
-WITH CHECK (org_id = public.current_org_id());
+WITH CHECK (org_id = public.current_org_id() AND public.is_org_admin());
 
 DROP POLICY IF EXISTS "org_members_update_settings" ON public.settings;
-CREATE POLICY "org_members_update_settings"
+DROP POLICY IF EXISTS "org_admins_update_settings" ON public.settings;
+CREATE POLICY "org_admins_update_settings"
 ON public.settings
 FOR UPDATE
 TO authenticated
-USING (org_id = public.current_org_id())
-WITH CHECK (org_id = public.current_org_id());
+USING (org_id = public.current_org_id() AND public.is_org_admin())
+WITH CHECK (org_id = public.current_org_id() AND public.is_org_admin());
 
 -- ---------------------------------------------------------------------------
 -- users: members read their own org rows. Org admins add and edit users in

@@ -532,6 +532,26 @@ async function main() {
       ownSettings.data[0].shop_name === "Org A Shop Updated",
     ownSettings,
   );
+  const artistSettings = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgA)}`,
+    users.artistA.token,
+    { body: { shop_name: "ARTIST CHANGED" }, prefer: "return=representation" },
+  );
+  check(
+    "org A artist cannot update org A settings",
+    blocked(artistSettings),
+    artistSettings,
+  );
+  const orgASettingsAfterArtist = await serviceRows(
+    "settings",
+    `org_id=eq.${enc(orgA)}&select=shop_name`,
+  );
+  check(
+    "org A settings unchanged by artist",
+    orgASettingsAfterArtist[0]?.shop_name === "Org A Shop Updated",
+    orgASettingsAfterArtist,
+  );
   await userRest("PATCH", `settings?org_id=eq.${enc(orgA)}`, users.adminA.token, {
     body: { shop_name: `Org A Shop ${runId}` },
     prefer: "return=representation",
@@ -557,6 +577,44 @@ async function main() {
     orgBAfter[0]?.name === `Org B ${runId}`,
     orgBAfter,
   );
+
+  const ownOrg = await userRest(
+    "PATCH",
+    `organizations?id=eq.${enc(orgA)}`,
+    users.adminA.token,
+    { body: { name: `Org A ${runId} Updated` }, prefer: "return=representation" },
+  );
+  check(
+    "org A admin can update org A organization",
+    ownOrg.status === 200 &&
+      ownOrg.data.length === 1 &&
+      ownOrg.data[0].name === `Org A ${runId} Updated`,
+    ownOrg,
+  );
+  const artistOrg = await userRest(
+    "PATCH",
+    `organizations?id=eq.${enc(orgA)}`,
+    users.artistA.token,
+    { body: { name: "ARTIST CHANGED" }, prefer: "return=representation" },
+  );
+  check(
+    "org A artist cannot update org A organization",
+    blocked(artistOrg),
+    artistOrg,
+  );
+  const orgAAfterArtist = await serviceRows(
+    "organizations",
+    `id=eq.${enc(orgA)}&select=name`,
+  );
+  check(
+    "org A organization unchanged by artist",
+    orgAAfterArtist[0]?.name === `Org A ${runId} Updated`,
+    orgAAfterArtist,
+  );
+  await userRest("PATCH", `organizations?id=eq.${enc(orgA)}`, users.adminA.token, {
+    body: { name: `Org A ${runId}` },
+    prefer: "return=representation",
+  });
 
   const crossSettingsInsert = await userRest("POST", "settings", users.adminA.token, {
     body: { org_id: orgB, shop_name: "Injected" },

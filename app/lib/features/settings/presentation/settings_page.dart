@@ -26,6 +26,11 @@ class SettingsPage extends ConsumerWidget {
       authenticated: (user) => user.role == UserRole.su,
       orElse: () => false,
     ) ?? false;
+    final canManageOrgSettings = authState?.maybeWhen(
+      authenticated: (user) =>
+          user.role == UserRole.admin || user.role == UserRole.su,
+      orElse: () => false,
+    ) ?? false;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -47,7 +52,13 @@ class SettingsPage extends ConsumerWidget {
               )
             : null,
       ),
-      body: _buildSettingsList(context, ref, settings, isSystemAdmin),
+      body: _buildSettingsList(
+        context,
+        ref,
+        settings,
+        isSystemAdmin,
+        canManageOrgSettings,
+      ),
     );
   }
 
@@ -56,12 +67,17 @@ class SettingsPage extends ConsumerWidget {
     WidgetRef ref,
     ShopSettings? settings,
     bool isSystemAdmin,
+    bool canManageOrgSettings,
   ) {
     return ListView(
       padding: const EdgeInsets.all(InfernalSpacing.lg),
       children: [
         const NeonDivider(blurRadius: 10, thickness: 0.5),
         const SizedBox(height: InfernalSpacing.md),
+        if (!canManageOrgSettings) ...[
+          const _ReadOnlyNotice(),
+          const SizedBox(height: InfernalSpacing.lg),
+        ],
         _SettingsSection(
           title: 'Shop Configuration',
           icon: Icons.storefront,
@@ -71,20 +87,38 @@ class SettingsPage extends ConsumerWidget {
               title: 'Shop Profile',
               subtitle: settings?.shopName ?? 'Name, logo, accent color',
               icon: Icons.business,
-              onTap: () => _showShopProfileDialog(context, ref, settings),
+              readOnly: !canManageOrgSettings,
+              onTap: () => _showShopProfileDialog(
+                context,
+                ref,
+                settings,
+                canManageOrgSettings,
+              ),
             ),
             _SettingsItem(
               title: 'Pricing',
               subtitle: 'Hourly rates, minimums',
               icon: Icons.attach_money,
-              onTap: () => _showPricingDialog(context, ref, settings),
+              readOnly: !canManageOrgSettings,
+              onTap: () => _showPricingDialog(
+                context,
+                ref,
+                settings,
+                canManageOrgSettings,
+              ),
             ),
             _SettingsItem(
               title: 'Deposits',
               subtitle:
                   '${settings?.depositType ?? 'percentage'}: ${settings?.depositAmount ?? 0}',
               icon: Icons.payments,
-              onTap: () => _showDepositDialog(context, ref, settings),
+              readOnly: !canManageOrgSettings,
+              onTap: () => _showDepositDialog(
+                context,
+                ref,
+                settings,
+                canManageOrgSettings,
+              ),
             ),
             _SettingsItem(
               title: 'Integrations',
@@ -151,10 +185,19 @@ class SettingsPage extends ConsumerWidget {
             ),
             if (ref.watch(labelModeProvider) == kLabelModeCustom)
               _SettingsItem(
-                title: 'Edit Custom Labels',
-                subtitle: 'Customize shop terminology',
+                title: canManageOrgSettings
+                    ? 'Edit Custom Labels'
+                    : 'View Custom Labels',
+                subtitle: canManageOrgSettings
+                    ? 'Customize shop terminology'
+                    : 'Read-only. Only shop admins can change organization labels.',
                 icon: Icons.edit_note,
-                onTap: () => _showCustomLabelsDialog(context, ref),
+                readOnly: !canManageOrgSettings,
+                onTap: () => _showCustomLabelsDialog(
+                  context,
+                  ref,
+                  canManageOrgSettings,
+                ),
               ),
           ],
         ),
@@ -166,9 +209,14 @@ class SettingsPage extends ConsumerWidget {
           items: [
             _SettingsItem(
               title: 'Reset to Defaults',
-              subtitle: 'Revert all settings to factory defaults',
+              subtitle: canManageOrgSettings
+                  ? 'Revert all settings to factory defaults'
+                  : 'Only shop admins can reset shop settings.',
               icon: Icons.restore,
-              onTap: () => _showResetConfirmation(context, ref),
+              readOnly: !canManageOrgSettings,
+              onTap: canManageOrgSettings
+                  ? () => _showResetConfirmation(context, ref)
+                  : null,
             ),
           ],
         ),
@@ -190,18 +238,26 @@ class SettingsPage extends ConsumerWidget {
     }
   }
 
-    void _showCustomLabelsDialog(BuildContext context, WidgetRef ref) {
+  void _showCustomLabelsDialog(
+    BuildContext context,
+    WidgetRef ref,
+    bool canEdit,
+  ) {
     final customLabelsAsync = ref.watch(orgLabelsProvider);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
-        title: const Text(
-          'CUSTOM LABELS',
-          style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+        title: Text(
+          canEdit ? 'CUSTOM LABELS' : 'CUSTOM LABELS (READ-ONLY)',
+          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
         ),
         content: customLabelsAsync.when(
-          data: (custom) => _CustomLabelsEditor(initialData: custom, ref: ref),
+          data: (custom) => _CustomLabelsEditor(
+            initialData: custom,
+            ref: ref,
+            readOnly: !canEdit,
+          ),
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (e, _) => Text('Error loading labels: $e'),
         ),
@@ -213,21 +269,23 @@ class SettingsPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ShopSettings? settings,
+    bool canEdit,
   ) {
     final nameCtrl = TextEditingController(text: settings?.shopName);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
-        title: const Text(
-          'SHOP PROFILE',
-          style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+        title: Text(
+          canEdit ? 'SHOP PROFILE' : 'SHOP PROFILE (READ-ONLY)',
+          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameCtrl,
+              readOnly: !canEdit,
               decoration: const InputDecoration(labelText: 'Shop Name'),
               style: const TextStyle(color: InfernalColors.textPrimary),
             ),
@@ -236,17 +294,18 @@ class SettingsPage extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
+            child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
           ),
-          ElevatedButton(
-            onPressed: () {
-              ref
-                  .read(localSettingsServiceProvider)
-                  .updateShopProfile(shopName: nameCtrl.text);
-              Navigator.pop(ctx);
-            },
-            child: const Text('SAVE'),
-          ),
+          if (canEdit)
+            ElevatedButton(
+              onPressed: () {
+                ref
+                    .read(localSettingsServiceProvider)
+                    .updateShopProfile(shopName: nameCtrl.text);
+                Navigator.pop(ctx);
+              },
+              child: const Text('SAVE'),
+            ),
         ],
       ),
     );
@@ -256,6 +315,7 @@ class SettingsPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ShopSettings? settings,
+    bool canEdit,
   ) {
     final tattooCtrl = TextEditingController(
       text: settings?.tattooPerHour.toString(),
@@ -267,15 +327,16 @@ class SettingsPage extends ConsumerWidget {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
-        title: const Text(
-          'PRICING SETTINGS',
-          style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+        title: Text(
+          canEdit ? 'PRICING SETTINGS' : 'PRICING SETTINGS (READ-ONLY)',
+          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: tattooCtrl,
+              readOnly: !canEdit,
               decoration: const InputDecoration(
                 labelText: 'Tattoo Hourly Rate',
               ),
@@ -284,6 +345,7 @@ class SettingsPage extends ConsumerWidget {
             const SizedBox(height: InfernalSpacing.md),
             TextField(
               controller: minCtrl,
+              readOnly: !canEdit,
               decoration: const InputDecoration(labelText: 'Shop Minimum'),
               keyboardType: TextInputType.number,
             ),
@@ -292,20 +354,21 @@ class SettingsPage extends ConsumerWidget {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('CANCEL'),
+            child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
           ),
-          ElevatedButton(
-            onPressed: () {
-              ref
-                  .read(localSettingsServiceProvider)
-                  .updatePricing(
-                    tattooPerHour: double.tryParse(tattooCtrl.text),
-                    shopMinimumRate: double.tryParse(minCtrl.text),
-                  );
-              Navigator.pop(ctx);
-            },
-            child: const Text('SAVE'),
-          ),
+          if (canEdit)
+            ElevatedButton(
+              onPressed: () {
+                ref
+                    .read(localSettingsServiceProvider)
+                    .updatePricing(
+                      tattooPerHour: double.tryParse(tattooCtrl.text),
+                      shopMinimumRate: double.tryParse(minCtrl.text),
+                    );
+                Navigator.pop(ctx);
+              },
+              child: const Text('SAVE'),
+            ),
         ],
       ),
     );
@@ -315,6 +378,7 @@ class SettingsPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ShopSettings? settings,
+    bool canEdit,
   ) {
     final amountCtrl = TextEditingController(
       text: settings?.depositAmount.toString(),
@@ -325,9 +389,9 @@ class SettingsPage extends ConsumerWidget {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
           backgroundColor: InfernalColors.surface,
-          title: const Text(
-            'DEPOSIT CONFIG',
-            style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+          title: Text(
+            canEdit ? 'DEPOSIT CONFIG' : 'DEPOSIT CONFIG (READ-ONLY)',
+            style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -352,11 +416,14 @@ class SettingsPage extends ConsumerWidget {
                     ),
                   ),
                 ],
-                onChanged: (val) => setState(() => currentType = val!),
+                onChanged: canEdit
+                    ? (val) => setState(() => currentType = val!)
+                    : null,
               ),
               const SizedBox(height: InfernalSpacing.md),
               TextField(
                 controller: amountCtrl,
+                readOnly: !canEdit,
                 decoration: const InputDecoration(labelText: 'Amount'),
                 keyboardType: TextInputType.number,
               ),
@@ -365,20 +432,21 @@ class SettingsPage extends ConsumerWidget {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('CANCEL'),
+              child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
             ),
-            ElevatedButton(
-              onPressed: () {
-                ref
-                    .read(localSettingsServiceProvider)
-                    .updateDepositConfig(
-                      depositType: currentType,
-                      depositAmount: double.tryParse(amountCtrl.text),
-                    );
-                Navigator.pop(ctx);
-              },
-              child: const Text('SAVE'),
-            ),
+            if (canEdit)
+              ElevatedButton(
+                onPressed: () {
+                  ref
+                      .read(localSettingsServiceProvider)
+                      .updateDepositConfig(
+                        depositType: currentType,
+                        depositAmount: double.tryParse(amountCtrl.text),
+                      );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('SAVE'),
+              ),
           ],
         ),
       ),
@@ -467,6 +535,48 @@ class _SettingsSection extends StatelessWidget {
   }
 }
 
+class _ReadOnlyNotice extends StatelessWidget {
+  const _ReadOnlyNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    return const NeonPlate(
+      color: InfernalColors.arcane,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.lock_outline, color: InfernalColors.arcane, size: 20),
+          SizedBox(width: InfernalSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'READ-ONLY ACCESS',
+                  style: TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                SizedBox(height: InfernalSpacing.xs),
+                Text(
+                  'Only shop admins can change the organization and shop settings. You can view these settings, but changes are disabled for your role.',
+                  style: TextStyle(
+                    color: InfernalColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _SettingsItem extends StatelessWidget {
   const _SettingsItem({
     required this.title,
@@ -474,13 +584,15 @@ class _SettingsItem extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.trailing,
+    this.readOnly = false,
   });
 
   final String title;
   final String subtitle;
   final IconData icon;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final Widget? trailing;
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -499,10 +611,11 @@ class _SettingsItem extends StatelessWidget {
       ),
       trailing:
           trailing ??
-          const Icon(
-            Icons.chevron_right,
+          Icon(
+            readOnly ? Icons.lock_outline : Icons.chevron_right,
             color: InfernalColors.textMuted,
             size: 20,
+            semanticLabel: readOnly ? 'Read-only' : null,
           ),
       onTap: onTap,
     );
@@ -512,7 +625,12 @@ class _SettingsItem extends StatelessWidget {
 class _CustomLabelsEditor extends StatefulWidget {
   final Map<String, String> initialData;
   final WidgetRef ref;
-  const _CustomLabelsEditor({required this.initialData, required this.ref});
+  final bool readOnly;
+  const _CustomLabelsEditor({
+    required this.initialData,
+    required this.ref,
+    this.readOnly = false,
+  });
 
   @override
   State<_CustomLabelsEditor> createState() => _CustomLabelsEditorState();
@@ -541,6 +659,7 @@ class _CustomLabelsEditorState extends State<_CustomLabelsEditor> {
   }
 
   Future<void> _save() async {
+    if (widget.readOnly) return;
     setState(() => _isSaving = true);
     try {
       final orgId = widget.ref.read(orgIdProvider);
@@ -567,6 +686,7 @@ class _CustomLabelsEditorState extends State<_CustomLabelsEditor> {
   }
 
   Future<void> _reset() async {
+    if (widget.readOnly) return;
     setState(() => _isSaving = true);
     try {
       final orgId = widget.ref.read(orgIdProvider);
@@ -592,45 +712,57 @@ class _CustomLabelsEditorState extends State<_CustomLabelsEditor> {
         children: [
           TextField(
             controller: _contactsCtrl,
+            readOnly: widget.readOnly,
             style: const TextStyle(color: InfernalColors.textPrimary),
             decoration: const InputDecoration(labelText: 'Contacts / Clients', hintText: 'Collectors'),
           ),
           const SizedBox(height: InfernalSpacing.md),
           TextField(
             controller: _calendarCtrl,
+            readOnly: widget.readOnly,
             style: const TextStyle(color: InfernalColors.textPrimary),
             decoration: const InputDecoration(labelText: 'Calendar / Appointments', hintText: 'Bookings'),
           ),
           const SizedBox(height: InfernalSpacing.md),
           TextField(
             controller: _quotesCtrl,
+            readOnly: widget.readOnly,
             style: const TextStyle(color: InfernalColors.textPrimary),
             decoration: const InputDecoration(labelText: 'Quotes / Estimates', hintText: 'Estimates'),
           ),
           const SizedBox(height: InfernalSpacing.lg),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              TextButton(
-                onPressed: _isSaving ? null : _reset,
-                child: const Text('RESET', style: TextStyle(color: InfernalColors.error)),
+          if (widget.readOnly)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('CLOSE'),
               ),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: _isSaving ? null : () => Navigator.pop(context),
-                    child: const Text('CANCEL'),
-                  ),
-                  ElevatedButton(
-                    onPressed: _isSaving ? null : _save,
-                    child: _isSaving 
-                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Text('SAVE'),
-                  ),
-                ],
-              ),
-            ],
-          ),
+            )
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                TextButton(
+                  onPressed: _isSaving ? null : _reset,
+                  child: const Text('RESET', style: TextStyle(color: InfernalColors.error)),
+                ),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: _isSaving ? null : () => Navigator.pop(context),
+                      child: const Text('CANCEL'),
+                    ),
+                    ElevatedButton(
+                      onPressed: _isSaving ? null : _save,
+                      child: _isSaving 
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Text('SAVE'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
         ],
       ),
     );
