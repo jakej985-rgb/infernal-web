@@ -8,19 +8,20 @@ echo "  Starting Vercel Build for Flutter Web      "
 echo "============================================="
 
 # 1. Determine Flutter path
+# Pin the SDK so builds use the version the lockfile was resolved with.
+FLUTTER_VERSION="${FLUTTER_VERSION:-3.47.3}"
 if command -v flutter &> /dev/null; then
   echo "Using existing Flutter SDK found in PATH."
 else
   FLUTTER_DIR="$HOME/flutter-sdk"
-  if [ ! -d "$FLUTTER_DIR" ]; then
-    echo "Flutter SDK not found in environment. Cloning stable branch..."
-    git clone https://github.com/flutter/flutter.git -b stable --depth 1 "$FLUTTER_DIR"
+  if [ ! -d "$FLUTTER_DIR/.git" ]; then
+    rm -rf "$FLUTTER_DIR"
+    echo "Flutter SDK not found in environment. Cloning Flutter $FLUTTER_VERSION..."
+    git clone https://github.com/flutter/flutter.git -b "$FLUTTER_VERSION" --depth 1 "$FLUTTER_DIR"
   else
-    echo "Using cached Flutter SDK."
-    cd "$FLUTTER_DIR"
-    git fetch --depth 1
-    git reset --hard origin/stable
-    cd -
+    echo "Using cached Flutter SDK, switching to $FLUTTER_VERSION..."
+    git -C "$FLUTTER_DIR" fetch --depth 1 origin tag "$FLUTTER_VERSION"
+    git -C "$FLUTTER_DIR" checkout -f "$FLUTTER_VERSION"
   fi
   # 2. Add Flutter to PATH
   export PATH="$PATH:$FLUTTER_DIR/bin"
