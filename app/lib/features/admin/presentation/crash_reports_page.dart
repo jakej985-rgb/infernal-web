@@ -1,0 +1,449 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+
+import '../../../app/theme/tokens.dart';
+import '../../../shared/domain/enums.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
+import '../data/platform_admin_providers.dart';
+
+/// Received crash reports. Visible to platform admins (role su) only.
+class CrashReportsPage extends ConsumerWidget {
+  const CrashReportsPage({super.key});
+
+  Future<void> _showDetails(
+    BuildContext context,
+    WidgetRef ref,
+    CrashReport report,
+  ) async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => _CrashReportDialog(report: report),
+    );
+    if (changed != true || !context.mounted) return;
+    ref.invalidate(crashReportsProvider);
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Crash report updated.'),
+        backgroundColor: InfernalColors.success,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authServiceProvider).value;
+    final isPlatformAdmin = authState?.maybeWhen(
+          authenticated: (user) => user.role == UserRole.su,
+          orElse: () => false,
+        ) ??
+        false;
+
+    if (!isPlatformAdmin) {
+      return const Scaffold(
+        backgroundColor: InfernalColors.background,
+        body: Center(
+          child: Text(
+            'ACCESS DENIED: PLATFORM ADMIN ONLY',
+            style: TextStyle(color: InfernalColors.error, letterSpacing: 2),
+          ),
+        ),
+      );
+    }
+
+    final reportsAsync = ref.watch(crashReportsProvider);
+
+    return Scaffold(
+      backgroundColor: InfernalColors.background,
+      appBar: AppBar(
+        title: const Text('CRASH REPORTS'),
+        backgroundColor: InfernalColors.surface,
+        foregroundColor: InfernalColors.textPrimary,
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => ref.invalidate(crashReportsProvider),
+          ),
+        ],
+      ),
+      body: reportsAsync.when(
+        data: (reports) {
+          if (reports.isEmpty) {
+            return const Center(
+              child: Text(
+                'No crash reports received.',
+                style: TextStyle(color: InfernalColors.textMuted),
+              ),
+            );
+          }
+
+          return RefreshIndicator(
+            color: InfernalColors.blood,
+            backgroundColor: InfernalColors.surface,
+            onRefresh: () async {
+              ref.invalidate(crashReportsProvider);
+              try {
+                await ref.read(crashReportsProvider.future);
+              } catch (_) {
+                // The error state shows the failure with a retry button.
+              }
+            },
+            child: ListView.separated(
+              padding: const EdgeInsets.all(InfernalSpacing.md),
+              itemCount: reports.length,
+              separatorBuilder: (_, _) =>
+                  const SizedBox(height: InfernalSpacing.sm),
+              itemBuilder: (context, index) {
+                final report = reports[index];
+                final statusColor = report.resolved
+                    ? InfernalColors.success
+                    : InfernalColors.error;
+                final meta = [
+                  DateFormat('MMM d, yyyy HH:mm').format(report.createdAt),
+                  report.platform.isEmpty ? 'unknown platform' : report.platform,
+                  report.appVersion.isEmpty
+                      ? 'unknown version'
+                      : 'v${report.appVersion}',
+                ].join(' · ');
+
+                return Card(
+                  color: InfernalColors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(InfernalRadius.lg),
+                    side: BorderSide(
+                      color: statusColor.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: ListTile(
+                    onTap: () => _showDetails(context, ref, report),
+                    leading: Icon(
+                      report.resolved
+                          ? Icons.check_circle_outline
+                          : Icons.bug_report_outlined,
+                      color: statusColor,
+                    ),
+                    title: Text(
+                      report.errorMessage,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            meta,
+                            style: const TextStyle(
+                              color: InfernalColors.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                          if (report.userEmail != null)
+                            Text(
+                              'Reporter: ${report.userEmail}',
+                              style: const TextStyle(
+                                color: InfernalColors.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    trailing: _StatusChip(resolved: report.resolved),
+                  ),
+                );
+              },
+            ),
+          );
+        },
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (error, stack) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(InfernalSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  color: InfernalColors.error,
+                  size: InfernalIconSize.lg,
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
+                Text(
+                  'Could not load crash reports: $error',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: InfernalColors.error),
+                ),
+                const SizedBox(height: InfernalSpacing.md),
+                OutlinedButton(
+                  onPressed: () => ref.invalidate(crashReportsProvider),
+                  child: const Text('RETRY'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusChip extends StatelessWidget {
+  const _StatusChip({required this.resolved});
+
+  final bool resolved;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = resolved ? InfernalColors.success : InfernalColors.error;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: InfernalSpacing.sm,
+        vertical: 4,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(InfernalRadius.pill),
+        border: Border.all(color: color.withValues(alpha: 0.5)),
+      ),
+      child: Text(
+        resolved ? 'RESOLVED' : 'NEW',
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 1,
+        ),
+      ),
+    );
+  }
+}
+
+class _CrashReportDialog extends ConsumerStatefulWidget {
+  const _CrashReportDialog({required this.report});
+
+  final CrashReport report;
+
+  @override
+  ConsumerState<_CrashReportDialog> createState() => _CrashReportDialogState();
+}
+
+class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
+  late bool _resolved;
+  bool _isSaving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolved = widget.report.resolved;
+  }
+
+  Future<void> _toggleResolved() async {
+    if (_isSaving) return;
+    final next = !_resolved;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await setCrashReportResolved(widget.report.id, next);
+      if (mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _error = error.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final report = widget.report;
+    return PopScope(
+      canPop: !_isSaving,
+      child: AlertDialog(
+        backgroundColor: InfernalColors.surface,
+        title: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'CRASH REPORT',
+                style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.sm),
+            _StatusChip(resolved: _resolved),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _DetailRow(
+                  label: 'Received',
+                  value: DateFormat('MMM d, yyyy HH:mm:ss')
+                      .format(report.createdAt),
+                ),
+                _DetailRow(
+                  label: 'App version',
+                  value:
+                      report.appVersion.isEmpty ? 'Unknown' : report.appVersion,
+                ),
+                _DetailRow(
+                  label: 'Platform',
+                  value: report.platform.isEmpty ? 'Unknown' : report.platform,
+                ),
+                _DetailRow(
+                  label: 'Route',
+                  value: report.route.isEmpty ? 'Unknown' : report.route,
+                ),
+                _DetailRow(
+                  label: 'Reporter',
+                  value: report.userEmail ?? 'Not signed in',
+                ),
+                const SizedBox(height: InfernalSpacing.md),
+                const _SectionLabel('ERROR MESSAGE'),
+                const SizedBox(height: InfernalSpacing.xs),
+                SelectableText(
+                  report.errorMessage.isEmpty ? '(empty)' : report.errorMessage,
+                  style: const TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.md),
+                const _SectionLabel('STACK TRACE'),
+                const SizedBox(height: InfernalSpacing.xs),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(InfernalSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: InfernalColors.background,
+                    borderRadius: BorderRadius.circular(InfernalRadius.md),
+                    border: Border.all(color: InfernalColors.divider),
+                  ),
+                  child: SelectableText(
+                    report.stackTrace.isEmpty
+                        ? 'No stack trace recorded.'
+                        : report.stackTrace,
+                    style: const TextStyle(
+                      color: InfernalColors.textSecondary,
+                      fontSize: 11,
+                      fontFamily: 'monospace',
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: InfernalSpacing.md),
+                  Text(
+                    _error!,
+                    style: const TextStyle(
+                      color: InfernalColors.error,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+            child: const Text('CLOSE'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor:
+                  _resolved ? InfernalColors.textMuted : InfernalColors.success,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: _isSaving ? null : _toggleResolved,
+            child: _isSaving
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(_resolved ? 'REOPEN' : 'MARK RESOLVED'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 92,
+            child: Text(
+              label.toUpperCase(),
+              style: const TextStyle(
+                color: InfernalColors.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      style: const TextStyle(
+        color: InfernalColors.textMuted,
+        fontSize: 11,
+        fontWeight: FontWeight.bold,
+        letterSpacing: 1.5,
+      ),
+    );
+  }
+}

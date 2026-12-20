@@ -8,6 +8,11 @@ verify_jwt = false
 [functions.claim-shop-request]
 verify_jwt = false
 
+# Public app crash reports. Works without sign-in; validates the payload and
+# writes with the service role.
+[functions.report-crash]
+verify_jwt = false
+
 # Signed-in endpoint. Callers must be active platform admins (role su).
 [functions.create-platform-admin]
 verify_jwt = true

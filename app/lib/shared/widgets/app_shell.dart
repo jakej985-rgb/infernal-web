@@ -8,24 +8,29 @@ import 'package:go_router/go_router.dart';
 
 import '../../app/router.dart';
 import '../../app/theme/tokens.dart';
+import '../../features/auth/domain/auth_service.dart';
+import '../../features/auth/domain/auth_state.dart';
+import '../../shared/domain/enums.dart';
 import '../data/infernal_labels_provider.dart';
 
 /// Navigation item configuration
 class NavItem {
   final String id;
+  final String? label;
   final IconData icon;
   final IconData selectedIcon;
   final String route;
 
   const NavItem({
     required this.id,
+    this.label,
     required this.icon,
     required this.selectedIcon,
     required this.route,
   });
 }
 
-/// Dynamic list of navigation items
+/// Shop navigation items for shop admins and artists.
 const navItems = [
   NavItem(
     id: 'home',
@@ -77,25 +82,69 @@ const navItems = [
   ),
 ];
 
+/// Platform navigation items for platform admins (role su).
+const platformNavItems = [
+  NavItem(
+    id: 'platform_home',
+    label: 'Home',
+    icon: Icons.dashboard_outlined,
+    selectedIcon: Icons.dashboard,
+    route: AppRoutes.dashboard,
+  ),
+  NavItem(
+    id: 'platform_requests',
+    label: 'Shop Requests',
+    icon: Icons.assignment_outlined,
+    selectedIcon: Icons.assignment,
+    route: AppRoutes.adminRequests,
+  ),
+  NavItem(
+    id: 'platform_crashes',
+    label: 'Crash Reports',
+    icon: Icons.bug_report_outlined,
+    selectedIcon: Icons.bug_report,
+    route: AppRoutes.crashReports,
+  ),
+  NavItem(
+    id: 'platform_admins',
+    label: 'Platform Admins',
+    icon: Icons.shield_outlined,
+    selectedIcon: Icons.shield,
+    route: AppRoutes.platformAdmins,
+  ),
+  NavItem(
+    id: 'platform_settings',
+    label: 'Settings',
+    icon: Icons.settings_outlined,
+    selectedIcon: Icons.settings,
+    route: AppRoutes.settings,
+  ),
+];
+
 /// Main app shell that provides consistent navigation
-class AppShell extends StatelessWidget {
+class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authServiceProvider).value;
+    final isPlatformAdmin = authState?.maybeWhen(
+          authenticated: (user) => user.role == UserRole.su,
+          orElse: () => false,
+        ) ??
+        false;
+    final items = isPlatformAdmin ? platformNavItems : navItems;
     final isWide = MediaQuery.sizeOf(context).width >= 800;
     final currentPath = GoRouterState.of(context).matchedLocation;
 
     return Scaffold(
-      drawer: isWide ? null : _AppDrawer(currentPath: currentPath),
+      drawer: isWide ? null : _AppDrawer(currentPath: currentPath, items: items),
       body: isWide
           ? Row(
               children: [
-                _NavigationRail(
-                  currentPath: currentPath,
-                ),
+                _NavigationRail(currentPath: currentPath, items: items),
                 const VerticalDivider(width: 1),
                 Expanded(child: child),
               ],
@@ -106,19 +155,21 @@ class AppShell extends StatelessWidget {
 }
 
 class _AppDrawer extends ConsumerWidget {
-  const _AppDrawer({required this.currentPath});
+  const _AppDrawer({required this.currentPath, required this.items});
 
   final String currentPath;
+  final List<NavItem> items;
 
   int _selectedIndex() {
-    for (int i = 0; i < navItems.length; i++) {
-      final route = navItems[i].route;
+    for (int i = 0; i < items.length; i++) {
+      final route = items[i].route;
       if (currentPath == route || currentPath.startsWith('$route/')) {
         return i;
       }
     }
-    if (currentPath.startsWith(AppRoutes.inventory) ||
-        currentPath.startsWith(AppRoutes.communications)) {
+    if (items.length > 6 &&
+        (currentPath.startsWith(AppRoutes.inventory) ||
+            currentPath.startsWith(AppRoutes.communications))) {
       return 6;
     }
     return 0;
@@ -177,9 +228,11 @@ class _AppDrawer extends ConsumerWidget {
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: InfernalSpacing.sm),
-              itemCount: navItems.length,
+              itemCount: items.length,
               itemBuilder: (context, index) {
-                final item = navItems[index];
+                final item = items[index];
+                final label =
+                    item.label ?? UiLabels.get(item.id, useInfernal, customLabels);
                 final isSelected = index == selectedIdx;
                 return ListTile(
                   leading: Icon(
@@ -187,7 +240,7 @@ class _AppDrawer extends ConsumerWidget {
                     color: isSelected ? InfernalColors.blood : InfernalColors.textSecondary,
                   ),
                   title: Text(
-                    UiLabels.get(item.id, useInfernal, customLabels),
+                    label,
                     style: TextStyle(
                       color: isSelected ? InfernalColors.blood : InfernalColors.textPrimary,
                       fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
@@ -212,20 +265,22 @@ class _AppDrawer extends ConsumerWidget {
 }
 
 class _NavigationRail extends ConsumerWidget {
-  const _NavigationRail({required this.currentPath});
+  const _NavigationRail({required this.currentPath, required this.items});
 
   final String currentPath;
+  final List<NavItem> items;
 
   int _selectedIndex() {
-    for (int i = 0; i < navItems.length; i++) {
-      final route = navItems[i].route;
+    for (int i = 0; i < items.length; i++) {
+      final route = items[i].route;
       if (currentPath == route || currentPath.startsWith('$route/')) {
         return i;
       }
     }
-    // Map inventory and communications to Tools (index 6)
-    if (currentPath.startsWith(AppRoutes.inventory) ||
-        currentPath.startsWith(AppRoutes.communications)) {
+    // Map inventory and communications to Tools (index 6) for shop navigation.
+    if (items.length > 6 &&
+        (currentPath.startsWith(AppRoutes.inventory) ||
+            currentPath.startsWith(AppRoutes.communications))) {
       return 6;
     }
     return 0;
@@ -286,11 +341,13 @@ class _NavigationRail extends ConsumerWidget {
                     ],
                   ),
                 ),
-                destinations: navItems.map((item) {
+                destinations: items.map((item) {
+                  final label =
+                      item.label ?? UiLabels.get(item.id, useInfernal, customLabels);
                   return NavigationRailDestination(
                     icon: Icon(item.icon),
                     selectedIcon: Icon(item.selectedIcon),
-                    label: Text(UiLabels.get(item.id, useInfernal, customLabels)),
+                    label: Text(label),
                   );
                 }).toList(),
               ),
@@ -302,7 +359,6 @@ class _NavigationRail extends ConsumerWidget {
   }
 
   void _navigate(BuildContext context, int index) {
-    context.go(navItems[index].route);
+    context.go(items[index].route);
   }
 }
-

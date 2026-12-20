@@ -148,6 +148,13 @@ class SettingsPage extends ConsumerWidget {
                 icon: Icons.shield_outlined,
                 onTap: () => context.go(AppRoutes.platformAdmins),
               ),
+            if (isSystemAdmin)
+              _SettingsItem(
+                title: 'Crash Reports',
+                subtitle: 'Errors and crashes from the app',
+                icon: Icons.bug_report_outlined,
+                onTap: () => context.go(AppRoutes.crashReports),
+              ),
             _SettingsItem(
               title: 'User Management',
               subtitle: 'Artists and admins',

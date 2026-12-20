@@ -9,8 +9,9 @@
 //
 // Hosted test project:
 //   1. Apply all migrations in supabase/migrations/ to the test project.
-//   2. Deploy submit-shop-request and claim-shop-request with verify_jwt disabled
-//      (supabase/config.toml sets verify_jwt = false for both).
+//   2. Deploy submit-shop-request, claim-shop-request and report-crash with
+//      verify_jwt disabled (supabase/config.toml sets verify_jwt = false for
+//      all three).
 //   3. Set the test project values:
 //        SUPABASE_URL=https://<test-ref>.supabase.co
 //        SUPABASE_ANON_KEY=...
@@ -76,6 +77,7 @@ const shopTwoName = `Test Shop Two ${runId}`;
 
 const createdOrgIds = new Set([anonOrg]);
 const createdRequestIds = new Set();
+const createdCrashReportIds = new Set();
 const createdAuthUserIds = new Set();
 const createdUserProfileIds = new Set();
 let passed = 0;
@@ -251,6 +253,9 @@ async function cleanup() {
   for (const requestId of createdRequestIds) {
     await del("requests", `id=eq.${enc(requestId)}`);
   }
+  for (const crashId of createdCrashReportIds) {
+    await del("crash_reports", `id=eq.${enc(crashId)}`);
+  }
   for (const orgId of createdOrgIds) {
     await del("settings", `org_id=eq.${enc(orgId)}`);
     await del("users", `org_id=eq.${enc(orgId)}`);
@@ -356,7 +361,7 @@ async function main() {
   // -------------------------------------------------------------------------
   // Anonymous access is blocked.
   // -------------------------------------------------------------------------
-  for (const table of ["organizations", "settings", "users", "requests"]) {
+  for (const table of ["organizations", "settings", "users", "requests", "crash_reports"]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(`anon GET ${table} returns no rows`, blocked(response), response);
   }
@@ -771,6 +776,15 @@ async function main() {
     suList,
   );
 
+  const suOrgs = await userRest("GET", "organizations?select=id", users.su.token);
+  check(
+    "platform admin sees shops across orgs",
+    suOrgs.status === 200 &&
+      suOrgs.data.some((row) => row.id === orgA) &&
+      suOrgs.data.some((row) => row.id === orgB),
+    suOrgs,
+  );
+
   const suUpdate = await userRest(
     "PATCH",
     `users?id=eq.${enc(suHelper.id)}`,
@@ -1182,6 +1196,320 @@ async function main() {
     "create-platform-admin validates the password",
     createAdminShortPassword.status === 400,
     createAdminShortPassword,
+  );
+
+  // -------------------------------------------------------------------------
+  // Crash reports: stored through report-crash, read by platform admins only.
+  // -------------------------------------------------------------------------
+  for (const [label, token] of [
+    ["org A admin", users.adminA.token],
+    ["org B admin", users.adminB.token],
+    ["org A artist", users.artistA.token],
+  ]) {
+    const response = await userRest("GET", "crash_reports?select=id", token);
+    check(`${label} cannot read crash reports`, blocked(response), response);
+  }
+  const anonCrashList = await anonRest("GET", "crash_reports?select=id");
+  check("anon cannot read crash reports", blocked(anonCrashList), anonCrashList);
+
+  const directCrashBody = {
+    error_message: "Direct crash write",
+    app_version: "1.0.3",
+    platform: "web",
+  };
+  const anonCrashInsert = await anonRest("POST", "crash_reports", {
+    body: directCrashBody,
+    prefer: "return=representation",
+  });
+  check(
+    "anon cannot insert crash reports directly",
+    anonCrashInsert.status >= 400,
+    anonCrashInsert,
+  );
+  const shopCrashInsert = await userRest("POST", "crash_reports", users.adminA.token, {
+    body: directCrashBody,
+    prefer: "return=representation",
+  });
+  check(
+    "shop admin cannot insert crash reports directly",
+    shopCrashInsert.status >= 400,
+    shopCrashInsert,
+  );
+  const suCrashInsert = await userRest("POST", "crash_reports", users.su.token, {
+    body: directCrashBody,
+    prefer: "return=representation",
+  });
+  check(
+    "platform admin cannot insert crash reports directly",
+    suCrashInsert.status >= 400,
+    suCrashInsert,
+  );
+
+  const crashPreflight = await httpJson(fnUrl("report-crash"), {
+    method: "OPTIONS",
+    headers: { apikey: ANON_KEY },
+  });
+  check(
+    "report-crash accepts anonymous preflight",
+    crashPreflight.status === 200,
+    crashPreflight,
+  );
+
+  const anonCrashMessage = `Anon crash ${runId}`;
+  const anonCrash = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: {
+      errorMessage: anonCrashMessage,
+      stackTrace: "Error: boom\n    at main (main.dart:1:1)",
+      appVersion: "1.0.3",
+      platform: "web",
+      route: "/login",
+    },
+  });
+  check(
+    "anonymous crash report is stored",
+    anonCrash.status === 200 &&
+      anonCrash.data?.success === true &&
+      /^[0-9a-f-]{36}$/i.test(anonCrash.data?.id ?? ""),
+    anonCrash,
+  );
+  const anonCrashId = anonCrash.data?.id;
+  if (anonCrashId) createdCrashReportIds.add(anonCrashId);
+  const anonCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(anonCrashId ?? "")}&select=created_at,error_message,stack_trace,app_version,platform,route,user_id,user_email,resolved`,
+  );
+  check(
+    "anonymous crash report saved the details",
+    anonCrashRows.length === 1 &&
+      anonCrashRows[0].error_message === anonCrashMessage &&
+      anonCrashRows[0].stack_trace === "Error: boom\n    at main (main.dart:1:1)" &&
+      anonCrashRows[0].app_version === "1.0.3" &&
+      anonCrashRows[0].platform === "web" &&
+      anonCrashRows[0].route === "/login" &&
+      anonCrashRows[0].user_id === null &&
+      anonCrashRows[0].user_email === null &&
+      anonCrashRows[0].resolved === false,
+    anonCrashRows,
+  );
+
+  const userCrashMessage = `Signed in crash ${runId}`;
+  const userCrash = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.artistA.token}` },
+    body: {
+      errorMessage: userCrashMessage,
+      stackTrace: "Error: signed in",
+      appVersion: "1.0.3",
+      platform: "web",
+      route: "/home",
+    },
+  });
+  check(
+    "signed-in crash report is stored",
+    userCrash.status === 200 && userCrash.data?.success === true,
+    userCrash,
+  );
+  const userCrashId = userCrash.data?.id;
+  if (userCrashId) createdCrashReportIds.add(userCrashId);
+  const userCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(userCrashId ?? "")}&select=user_id,user_email`,
+  );
+  check(
+    "signed-in crash report records the reporter",
+    userCrashRows.length === 1 &&
+      userCrashRows[0].user_id === users.artistA.id &&
+      userCrashRows[0].user_email === users.artistA.email,
+    userCrashRows,
+  );
+
+  const missingCrashMessage = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: { stackTrace: "no message" },
+  });
+  check(
+    "report-crash rejects a missing message",
+    missingCrashMessage.status === 400,
+    missingCrashMessage,
+  );
+  const longCrashMessage = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: { errorMessage: "x".repeat(4001) },
+  });
+  check(
+    "report-crash rejects an oversized message",
+    longCrashMessage.status === 413,
+    longCrashMessage,
+  );
+  const longCrashStack = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: { errorMessage: "ok", stackTrace: "s".repeat(20001) },
+  });
+  check(
+    "report-crash rejects an oversized stack trace",
+    longCrashStack.status === 413,
+    longCrashStack,
+  );
+
+  for (const [label, request] of [
+    ["anon", () => anonRest("GET", "crash_reports?select=id")],
+    ["org A admin", () => userRest("GET", "crash_reports?select=id", users.adminA.token)],
+    ["org A artist", () => userRest("GET", "crash_reports?select=id", users.artistA.token)],
+  ]) {
+    const response = await request();
+    check(
+      `${label} still cannot read crash reports after reporting`,
+      blocked(response),
+      response,
+    );
+  }
+
+  const suCrashList = await userRest(
+    "GET",
+    "crash_reports?select=id,error_message,resolved&order=created_at.desc",
+    users.su.token,
+  );
+  check(
+    "platform admin reads received crash reports",
+    suCrashList.status === 200 &&
+      suCrashList.data.some((row) => row.id === anonCrashId) &&
+      suCrashList.data.some((row) => row.id === userCrashId),
+    suCrashList,
+  );
+  const teamAdminCrashList = await userRest(
+    "GET",
+    "crash_reports?select=id",
+    teamAdminToken,
+  );
+  check(
+    "new platform admin reads received crash reports",
+    teamAdminCrashList.status === 200 &&
+      teamAdminCrashList.data.some((row) => row.id === anonCrashId),
+    teamAdminCrashList,
+  );
+
+  const resolveCrash = await userRest(
+    "PATCH",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.su.token,
+    {
+      body: { resolved: true, resolved_at: new Date().toISOString() },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin can resolve a crash report",
+    resolveCrash.status === 200 &&
+      resolveCrash.data.length === 1 &&
+      resolveCrash.data[0].resolved === true &&
+      Boolean(resolveCrash.data[0].resolved_at),
+    resolveCrash,
+  );
+  const reopenCrash = await userRest(
+    "PATCH",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.su.token,
+    {
+      body: { resolved: false, resolved_at: null },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin can reopen a crash report",
+    reopenCrash.status === 200 &&
+      reopenCrash.data.length === 1 &&
+      reopenCrash.data[0].resolved === false &&
+      reopenCrash.data[0].resolved_at === null,
+    reopenCrash,
+  );
+  const tamperCrash = await userRest(
+    "PATCH",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.su.token,
+    {
+      body: {
+        error_message: "TAMPERED",
+        user_email: "fake@example.test",
+        created_at: "2000-01-01T00:00:00Z",
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin cannot edit crash report contents",
+    tamperCrash.status >= 400,
+    tamperCrash,
+  );
+  const tamperCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(anonCrashId ?? "")}&select=created_at,error_message,user_email,stack_trace`,
+  );
+  check(
+    "crash report contents unchanged by edit attempt",
+    tamperCrashRows.length === 1 &&
+      tamperCrashRows[0].error_message === anonCrashMessage &&
+      tamperCrashRows[0].user_email === null &&
+      tamperCrashRows[0].stack_trace === "Error: boom\n    at main (main.dart:1:1)" &&
+      tamperCrashRows[0].created_at === anonCrashRows[0]?.created_at,
+    tamperCrashRows,
+  );
+
+  const suCrashDelete = await userRest(
+    "DELETE",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.su.token,
+    { prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot delete crash reports directly",
+    blocked(suCrashDelete),
+    suCrashDelete,
+  );
+  const anonCrashDelete = await anonRest(
+    "DELETE",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+  );
+  check(
+    "anon cannot delete crash reports",
+    blocked(anonCrashDelete),
+    anonCrashDelete,
+  );
+  const deleteCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(anonCrashId ?? "")}&select=id`,
+  );
+  check(
+    "crash report still exists after delete attempts",
+    deleteCrashRows.length === 1,
+    deleteCrashRows,
+  );
+
+  const shopCrashUpdate = await userRest(
+    "PATCH",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.adminA.token,
+    { body: { resolved: true }, prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot update crash reports",
+    blocked(shopCrashUpdate),
+    shopCrashUpdate,
+  );
+  const artistCrashUpdate = await userRest(
+    "PATCH",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.artistA.token,
+    { body: { resolved: true }, prefer: "return=representation" },
+  );
+  check(
+    "artist cannot update crash reports",
+    blocked(artistCrashUpdate),
+    artistCrashUpdate,
   );
 
   // -------------------------------------------------------------------------
@@ -1928,7 +2256,7 @@ async function main() {
   );
 
   // Anonymous access stays blocked after the functions ran.
-  for (const table of ["organizations", "settings", "users", "requests"]) {
+  for (const table of ["organizations", "settings", "users", "requests", "crash_reports"]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(
       `anon still gets no ${table} rows after functions ran`,

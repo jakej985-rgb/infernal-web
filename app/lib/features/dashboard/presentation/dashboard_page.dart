@@ -7,6 +7,9 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
+import '../../../shared/domain/enums.dart';
+import '../../admin/presentation/platform_dashboard_page.dart';
 import '../data/stats_repository.dart';
 import 'widgets/metric_card.dart';
 import '../../../app/router.dart';
@@ -17,6 +20,16 @@ class DashboardPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final authState = ref.watch(authServiceProvider).value;
+    final isPlatformAdmin = authState?.maybeWhen(
+          authenticated: (user) => user.role == UserRole.su,
+          orElse: () => false,
+        ) ??
+        false;
+    if (isPlatformAdmin) {
+      return const PlatformDashboardPage();
+    }
+
     final statsAsync = ref.watch(dashboardStatsRepositoryProvider);
     final appointmentsAsync = ref.watch(dashboardTodayAppointmentsProvider);
     final useInfernal = ref.watch(labelModeProvider);
