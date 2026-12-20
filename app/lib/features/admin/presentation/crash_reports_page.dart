@@ -17,18 +17,53 @@ class CrashReportsPage extends ConsumerWidget {
     WidgetRef ref,
     CrashReport report,
   ) async {
-    final changed = await showDialog<bool>(
+    final action = await showDialog<_CrashReportAction>(
       context: context,
       builder: (_) => _CrashReportDialog(report: report),
     );
-    if (changed != true || !context.mounted) return;
+    if (action == null || !context.mounted) return;
     ref.invalidate(crashReportsProvider);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Crash report updated.'),
+      SnackBar(
+        content: Text(
+          action == _CrashReportAction.deleted
+              ? 'Crash report deleted.'
+              : 'Crash report updated.',
+        ),
         backgroundColor: InfernalColors.success,
       ),
     );
+  }
+
+  Future<void> _deleteReport(
+    BuildContext context,
+    WidgetRef ref,
+    CrashReport report,
+  ) async {
+    final confirmed = await _confirmDelete(
+      context,
+      _shortMessage(report.errorMessage),
+    );
+    if (!confirmed || !context.mounted) return;
+    try {
+      await deleteCrashReport(report.id);
+      if (!context.mounted) return;
+      ref.invalidate(crashReportsProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Crash report deleted.'),
+          backgroundColor: InfernalColors.success,
+        ),
+      );
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not delete crash report: $error'),
+          backgroundColor: InfernalColors.error,
+        ),
+      );
+    }
   }
 
   @override
@@ -157,7 +192,21 @@ class CrashReportsPage extends ConsumerWidget {
                         ],
                       ),
                     ),
-                    trailing: _StatusChip(resolved: report.resolved),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _StatusChip(resolved: report.resolved),
+                        IconButton(
+                          tooltip: 'Delete crash report',
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: InfernalColors.textMuted,
+                            size: 20,
+                          ),
+                          onPressed: () => _deleteReport(context, ref, report),
+                        ),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -256,7 +305,31 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
     });
     try {
       await setCrashReportResolved(widget.report.id, next);
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, _CrashReportAction.updated);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _isSaving = false;
+          _error = error.toString().replaceFirst('Exception: ', '');
+        });
+      }
+    }
+  }
+
+  Future<void> _deleteReport() async {
+    if (_isSaving) return;
+    final confirmed = await _confirmDelete(
+      context,
+      _shortMessage(widget.report.errorMessage),
+    );
+    if (!confirmed || !mounted) return;
+    setState(() {
+      _isSaving = true;
+      _error = null;
+    });
+    try {
+      await deleteCrashReport(widget.report.id);
+      if (mounted) Navigator.pop(context, _CrashReportAction.deleted);
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -365,8 +438,15 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+            onPressed: _isSaving ? null : () => Navigator.pop(context),
             child: const Text('CLOSE'),
+          ),
+          TextButton(
+            onPressed: _isSaving ? null : _deleteReport,
+            child: const Text(
+              'DELETE',
+              style: TextStyle(color: InfernalColors.error),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -387,6 +467,48 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
       ),
     );
   }
+}
+
+enum _CrashReportAction { updated, deleted }
+
+Future<bool> _confirmDelete(BuildContext context, String message) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'DELETE CRASH REPORT?',
+        style: TextStyle(
+          color: InfernalColors.error,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+      content: Text(
+        'Permanently remove "$message"? This cannot be undone.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: InfernalColors.error,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('DELETE'),
+        ),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
+String _shortMessage(String message) {
+  final trimmed = message.trim();
+  if (trimmed.isEmpty) return 'this report';
+  return trimmed.length <= 60 ? trimmed : '${trimmed.substring(0, 60)}...';
 }
 
 class _DetailRow extends StatelessWidget {

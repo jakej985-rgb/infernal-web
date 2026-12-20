@@ -1459,16 +1459,27 @@ async function main() {
     tamperCrashRows,
   );
 
-  const suCrashDelete = await userRest(
+  const shopCrashDelete = await userRest(
     "DELETE",
     `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
-    users.su.token,
+    users.adminA.token,
     { prefer: "return=representation" },
   );
   check(
-    "platform admin cannot delete crash reports directly",
-    blocked(suCrashDelete),
-    suCrashDelete,
+    "shop admin cannot delete crash reports",
+    blocked(shopCrashDelete),
+    shopCrashDelete,
+  );
+  const artistCrashDelete = await userRest(
+    "DELETE",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    users.artistA.token,
+    { prefer: "return=representation" },
+  );
+  check(
+    "artist cannot delete crash reports",
+    blocked(artistCrashDelete),
+    artistCrashDelete,
   );
   const anonCrashDelete = await anonRest(
     "DELETE",
@@ -1484,7 +1495,7 @@ async function main() {
     `id=eq.${enc(anonCrashId ?? "")}&select=id`,
   );
   check(
-    "crash report still exists after delete attempts",
+    "crash report still exists after blocked delete attempts",
     deleteCrashRows.length === 1,
     deleteCrashRows,
   );
@@ -1510,6 +1521,51 @@ async function main() {
     "artist cannot update crash reports",
     blocked(artistCrashUpdate),
     artistCrashUpdate,
+  );
+
+  const suCrashDelete = await userRest(
+    "DELETE",
+    `crash_reports?id=eq.${enc(userCrashId ?? "")}`,
+    users.su.token,
+    { prefer: "return=representation" },
+  );
+  check(
+    "platform admin can delete a crash report",
+    suCrashDelete.status === 200 &&
+      suCrashDelete.data.length === 1 &&
+      suCrashDelete.data[0].id === userCrashId,
+    suCrashDelete,
+  );
+  const deletedUserCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(userCrashId ?? "")}&select=id`,
+  );
+  check(
+    "deleted crash report is gone",
+    deletedUserCrashRows.length === 0,
+    deletedUserCrashRows,
+  );
+  const teamAdminCrashDelete = await userRest(
+    "DELETE",
+    `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
+    teamAdminToken,
+    { prefer: "return=representation" },
+  );
+  check(
+    "new platform admin can delete a crash report",
+    teamAdminCrashDelete.status === 200 &&
+      teamAdminCrashDelete.data.length === 1 &&
+      teamAdminCrashDelete.data[0].id === anonCrashId,
+    teamAdminCrashDelete,
+  );
+  const deletedTeamCrashRows = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(anonCrashId ?? "")}&select=id`,
+  );
+  check(
+    "crash report deleted by new platform admin is gone",
+    deletedTeamCrashRows.length === 0,
+    deletedTeamCrashRows,
   );
 
   // -------------------------------------------------------------------------

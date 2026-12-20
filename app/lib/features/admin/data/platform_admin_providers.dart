@@ -132,3 +132,8 @@ Future<void> setCrashReportResolved(String id, bool resolved) async {
     'resolved_at': resolved ? DateTime.now().toUtc().toIso8601String() : null,
   }).eq('id', id);
 }
+
+/// Deletes a crash report. RLS allows platform admins only.
+Future<void> deleteCrashReport(String id) async {
+  await sb.Supabase.instance.client.from('crash_reports').delete().eq('id', id);
+}
