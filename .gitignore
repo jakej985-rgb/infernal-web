@@ -57,6 +57,8 @@ pubsub-debug.log
 output.txt
 app/analyze_output.txt
 app/structure.txt
+supabase/.temp/
+supabase/.branches/
 
 # =========================
 # OS Files

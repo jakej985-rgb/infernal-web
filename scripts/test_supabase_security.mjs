@@ -1,0 +1,1428 @@
+#!/usr/bin/env node
+
+// Security checks for a Supabase test project.
+//
+// Local Supabase CLI:
+//   npm run test:supabase:local
+//   Starts the local stack, resets the database (applying all migrations),
+//   runs these checks, then stops the stack.
+//
+// Hosted test project:
+//   1. Apply all migrations in supabase/migrations/ to the test project.
+//   2. Deploy submit-shop-request and claim-shop-request with verify_jwt disabled
+//      (supabase/config.toml sets verify_jwt = false for both).
+//   3. Set the test project values:
+//        SUPABASE_URL=https://<test-ref>.supabase.co
+//        SUPABASE_ANON_KEY=...
+//        SUPABASE_SERVICE_ROLE_KEY=...
+//      SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY and
+//      SUPABASE_TEST_SERVICE_ROLE_KEY are also accepted and take precedence.
+//   4. Run: npm run test:supabase
+//
+// The script creates temporary orgs, users, settings, requests and auth
+// accounts, runs the checks, then removes them. It refuses to run against the
+// production project. It uses built-in fetch only; no packages are needed.
+
+import crypto from "node:crypto";
+
+const PROD_REF = "nmrnbwnyivxktbjukspu";
+const SUPABASE_URL = (
+  process.env.SUPABASE_TEST_URL ||
+  process.env.SUPABASE_URL ||
+  ""
+).replace(/\/+$/, "");
+const ANON_KEY =
+  process.env.SUPABASE_TEST_ANON_KEY || process.env.SUPABASE_ANON_KEY || "";
+const SERVICE_KEY =
+  process.env.SUPABASE_TEST_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  "";
+
+function configError(message) {
+  console.error(`Config error: ${message}`);
+  process.exit(1);
+}
+
+if (!SUPABASE_URL || !ANON_KEY || !SERVICE_KEY) {
+  configError(
+    "Set SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY " +
+      "(or the SUPABASE_TEST_* versions).",
+  );
+}
+if (SUPABASE_URL.includes(PROD_REF)) {
+  configError(
+    "Refusing to run against the production Supabase project. Use a test project.",
+  );
+}
+const parsedUrl = new URL(SUPABASE_URL);
+if (
+  parsedUrl.protocol !== "https:" &&
+  !["127.0.0.1", "localhost"].includes(parsedUrl.hostname)
+) {
+  configError("SUPABASE_URL must use https for a hosted test project.");
+}
+
+const runId = crypto.randomBytes(4).toString("hex");
+const tag = `reltest-${runId}`;
+const orgA = `${tag}-org-a`;
+const orgB = `${tag}-org-b`;
+const shopOne = `${tag}-shop-one`;
+const shopTwo = `${tag}-shop-two`;
+const shopThree = `${tag}-shop-three`;
+const rollbackShop = `${tag}-rollback`;
+const anonOrg = `${tag}-anon-org`;
+const shopOneName = `Test Shop One ${runId}`;
+const shopTwoName = `Test Shop Two ${runId}`;
+
+const createdOrgIds = new Set([anonOrg]);
+const createdRequestIds = new Set();
+const createdAuthUserIds = new Set();
+let passed = 0;
+
+const enc = encodeURIComponent;
+const isJwt = (key) => key.split(".").length === 3;
+
+function keyHeaders(key) {
+  const headers = { apikey: key };
+  if (isJwt(key)) headers.Authorization = `Bearer ${key}`;
+  return headers;
+}
+
+async function httpJson(url, { method = "GET", headers = {}, body, prefer } = {}) {
+  const finalHeaders = { ...headers };
+  if (body !== undefined) {
+    finalHeaders["Content-Type"] = finalHeaders["Content-Type"] || "application/json";
+  }
+  if (prefer) finalHeaders.Prefer = prefer;
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method,
+      headers: finalHeaders,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    throw new Error(`Network error: ${method} ${url}: ${error.message}`);
+  }
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+  }
+  return { status: res.status, data, text, headers: res.headers };
+}
+
+const restUrl = (path) => `${SUPABASE_URL}/rest/v1/${path}`;
+const authUrl = (path) => `${SUPABASE_URL}/auth/v1/${path}`;
+const fnUrl = (name) => `${SUPABASE_URL}/functions/v1/${name}`;
+
+// Anonymous REST calls send only the project API key. No user session token.
+const anonRest = (method, path, options = {}) =>
+  httpJson(restUrl(path), {
+    method,
+    ...options,
+    headers: { apikey: ANON_KEY, ...(options.headers || {}) },
+  });
+
+const userRest = (method, path, token, options = {}) =>
+  httpJson(restUrl(path), {
+    method,
+    ...options,
+    headers: {
+      apikey: ANON_KEY,
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+
+const serviceRest = (method, path, options = {}) =>
+  httpJson(restUrl(path), {
+    method,
+    ...options,
+    headers: { ...keyHeaders(SERVICE_KEY), ...(options.headers || {}) },
+  });
+
+const authAdmin = (method, path, options = {}) =>
+  httpJson(authUrl(path), {
+    method,
+    ...options,
+    headers: { ...keyHeaders(SERVICE_KEY), ...(options.headers || {}) },
+  });
+
+async function callFunction(name, body) {
+  const response = await httpJson(fnUrl(name), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body,
+  });
+  if (response.status === 401) {
+    throw new Error(
+      `${name} returned 401. Deploy it with verify_jwt = false on the test project.`,
+    );
+  }
+  return response;
+}
+
+function check(name, condition, detail) {
+  if (!condition) {
+    const suffix = detail === undefined ? "" : `\n  Got: ${JSON.stringify(detail)}`;
+    throw new Error(`FAIL: ${name}${suffix}`);
+  }
+  passed += 1;
+  console.log(`PASS ${name}`);
+}
+
+const blocked = (response) =>
+  response.status >= 400 ||
+  (Array.isArray(response.data) && response.data.length === 0);
+
+async function insertService(table, row) {
+  const response = await serviceRest("POST", table, {
+    body: row,
+    prefer: "return=representation",
+  });
+  if (![200, 201].includes(response.status)) {
+    throw new Error(
+      `Seed insert into ${table} failed: ${response.status} ${response.text}`,
+    );
+  }
+  return response.data;
+}
+
+async function serviceRows(table, query) {
+  const response = await serviceRest("GET", `${table}?${query}`);
+  if (response.status !== 200 || !Array.isArray(response.data)) {
+    throw new Error(
+      `Service read from ${table} failed: ${response.status} ${response.text}`,
+    );
+  }
+  return response.data;
+}
+
+async function createAuthUser(label) {
+  const email = `${tag}-${label}@example.com`;
+  const password = `TestPass!${runId}-${label}Aa1`;
+  const response = await authAdmin("POST", "admin/users", {
+    body: { email, password, email_confirm: true },
+  });
+  check(
+    `create ${label} auth user`,
+    [200, 201].includes(response.status) && Boolean(response.data?.id),
+    response,
+  );
+  const id = response.data.id;
+  createdAuthUserIds.add(id);
+  return { id, email, password };
+}
+
+async function signIn(email, password) {
+  const response = await httpJson(authUrl("token?grant_type=password"), {
+    method: "POST",
+    headers: keyHeaders(ANON_KEY),
+    body: { email, password },
+  });
+  if (response.status !== 200 || !response.data?.access_token) {
+    throw new Error(
+      `Sign-in failed for ${email}: ${response.status} ${response.text}`,
+    );
+  }
+  return response.data.access_token;
+}
+
+function openRequests(rows) {
+  return rows.filter((row) => ["pending", "approved"].includes(row.status));
+}
+
+async function cleanup() {
+  const errors = [];
+  const del = async (table, filter) => {
+    const response = await serviceRest("DELETE", `${table}?${filter}`);
+    if (response.status >= 300 && response.status !== 404) {
+      errors.push(`${table} ${filter}: ${response.status} ${response.text}`);
+    }
+  };
+
+  for (const requestId of createdRequestIds) {
+    await del("requests", `id=eq.${enc(requestId)}`);
+  }
+  for (const orgId of createdOrgIds) {
+    await del("settings", `org_id=eq.${enc(orgId)}`);
+    await del("users", `org_id=eq.${enc(orgId)}`);
+  }
+  for (const orgId of createdOrgIds) {
+    await del("organizations", `id=eq.${enc(orgId)}`);
+  }
+  for (const userId of createdAuthUserIds) {
+    const response = await authAdmin("DELETE", `admin/users/${enc(userId)}`);
+    if (response.status >= 300 && response.status !== 404) {
+      errors.push(`auth user ${userId}: ${response.status} ${response.text}`);
+    }
+  }
+  if (errors.length > 0) {
+    console.warn(`Cleanup warnings:\n${errors.join("\n")}`);
+  }
+}
+
+async function main() {
+  console.log(`Testing Supabase project: ${SUPABASE_URL} (run ${tag})`);
+
+  createdOrgIds.add(orgA);
+  createdOrgIds.add(orgB);
+
+  // -------------------------------------------------------------------------
+  // Seed two orgs, users, settings and one pending request.
+  // -------------------------------------------------------------------------
+  const users = {};
+  for (const [name, label] of [
+    ["adminA", "admin-a"],
+    ["adminB", "admin-b"],
+    ["artistA", "artist-a"],
+    ["artistB", "artist-b"],
+    ["su", "platform-su"],
+  ]) {
+    const user = await createAuthUser(label);
+    users[name] = {
+      ...user,
+      username: `${label}-${runId}`,
+      displayName: label.replace(/-/g, " "),
+    };
+  }
+
+  await insertService("organizations", { id: orgA, name: `Org A ${runId}` });
+  await insertService("organizations", { id: orgB, name: `Org B ${runId}` });
+  for (const [orgId, shopName] of [
+    [orgA, `Org A Shop ${runId}`],
+    [orgB, `Org B Shop ${runId}`],
+  ]) {
+    await insertService("settings", {
+      org_id: orgId,
+      shop_name: shopName,
+      logo_path: "",
+      accent_color: "#FF0000",
+      deposit_type: "percentage",
+      deposit_amount: 20,
+      tattoo_per_hour: 150,
+      piercing_single: 50,
+      piercing_multi: 80,
+      shop_minimum_rate: 80,
+      tax_rate: 0.08,
+    });
+  }
+  const nowIso = new Date().toISOString();
+  for (const [name, orgId, role] of [
+    ["adminA", orgA, "admin"],
+    ["adminB", orgB, "admin"],
+    ["artistA", orgA, "artist"],
+    ["artistB", orgB, "artist"],
+    ["su", orgA, "su"],
+  ]) {
+    await insertService("users", {
+      id: users[name].id,
+      org_id: orgId,
+      email: users[name].email,
+      username: users[name].username,
+      display_name: users[name].displayName,
+      role,
+      hourly_rate: role === "artist" ? 120 : 150,
+      is_deleted: false,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+  }
+  const seedRequestId = crypto.randomUUID();
+  createdRequestIds.add(seedRequestId);
+  await insertService("requests", {
+    id: seedRequestId,
+    email: `${tag}-seed@example.com`,
+    shop_name: `Seed Shop ${runId}`,
+    shop_id: `${tag}-seed`,
+    display_name: "Seed Owner",
+    status: "pending",
+  });
+
+  for (const user of Object.values(users)) {
+    user.token = await signIn(user.email, user.password);
+  }
+
+  // -------------------------------------------------------------------------
+  // Anonymous access is blocked.
+  // -------------------------------------------------------------------------
+  for (const table of ["organizations", "settings", "users", "requests"]) {
+    const response = await anonRest("GET", `${table}?select=*`);
+    check(`anon GET ${table} returns no rows`, blocked(response), response);
+  }
+
+  const anonRequestId = crypto.randomUUID();
+  createdRequestIds.add(anonRequestId);
+  const anonInserts = [
+    ["organizations", { id: anonOrg, name: "Anon Org" }],
+    ["settings", { org_id: orgA, shop_name: "Anon Shop" }],
+    [
+      "users",
+      {
+        id: crypto.randomUUID(),
+        org_id: orgA,
+        email: `${tag}-anon-user@example.com`,
+        username: `anon-${runId}`,
+        display_name: "Anon User",
+        role: "artist",
+      },
+    ],
+    [
+      "requests",
+      {
+        id: anonRequestId,
+        email: `${tag}-anon-request@example.com`,
+        shop_name: "Anon Request",
+        shop_id: `${tag}-anon-request`,
+        display_name: "Anon Requester",
+      },
+    ],
+  ];
+  for (const [table, body] of anonInserts) {
+    const response = await anonRest("POST", table, {
+      body,
+      prefer: "return=representation",
+    });
+    check(`anon INSERT ${table} blocked`, response.status >= 400, response);
+  }
+
+  const anonUpdate = await anonRest(
+    "PATCH",
+    `requests?id=eq.${enc(seedRequestId)}`,
+    { body: { status: "approved" }, prefer: "return=representation" },
+  );
+  check("anon UPDATE requests blocked", blocked(anonUpdate), anonUpdate);
+
+  const anonDelete = await anonRest(
+    "DELETE",
+    `requests?id=eq.${enc(seedRequestId)}`,
+    { prefer: "return=representation" },
+  );
+  check("anon DELETE requests blocked", blocked(anonDelete), anonDelete);
+
+  const seedAfterAnon = await serviceRows(
+    "requests",
+    `id=eq.${enc(seedRequestId)}&select=status`,
+  );
+  check(
+    "anon writes did not change seed request",
+    seedAfterAnon.length === 1 && seedAfterAnon[0].status === "pending",
+    seedAfterAnon,
+  );
+  const anonOrgRows = await serviceRows(
+    "organizations",
+    `id=eq.${enc(anonOrg)}&select=id`,
+  );
+  check("anon insert created no organization", anonOrgRows.length === 0, anonOrgRows);
+
+  // -------------------------------------------------------------------------
+  // Two orgs cannot see or change each other's data.
+  // -------------------------------------------------------------------------
+  for (const [label, token, orgId] of [
+    ["org A admin", users.adminA.token, orgA],
+    ["org B admin", users.adminB.token, orgB],
+  ]) {
+    const response = await userRest("GET", "organizations?select=id", token);
+    check(
+      `${label} sees only own organization`,
+      response.status === 200 &&
+        response.data.length === 1 &&
+        response.data[0].id === orgId,
+      response,
+    );
+  }
+
+  for (const [label, token, orgId] of [
+    ["org A admin", users.adminA.token, orgA],
+    ["org B admin", users.adminB.token, orgB],
+  ]) {
+    const response = await userRest(
+      "GET",
+      "settings?select=org_id,shop_name",
+      token,
+    );
+    check(
+      `${label} sees only own settings`,
+      response.status === 200 &&
+        response.data.length === 1 &&
+        response.data[0].org_id === orgId,
+      response,
+    );
+  }
+
+  const orgAUsers = await userRest(
+    "GET",
+    "users?select=id,org_id,role",
+    users.adminA.token,
+  );
+  check(
+    "org A admin sees only org A users",
+    orgAUsers.status === 200 &&
+      orgAUsers.data.length === 3 &&
+      orgAUsers.data.every((user) => user.org_id === orgA),
+    orgAUsers,
+  );
+  const orgBUsers = await userRest(
+    "GET",
+    "users?select=id,org_id,role",
+    users.adminB.token,
+  );
+  check(
+    "org B admin sees only org B users",
+    orgBUsers.status === 200 &&
+      orgBUsers.data.length === 2 &&
+      orgBUsers.data.every((user) => user.org_id === orgB),
+    orgBUsers,
+  );
+
+  const artistCross = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.artistB.id)}`,
+    users.artistA.token,
+    { body: { display_name: "HACKED" }, prefer: "return=representation" },
+  );
+  check("org A artist cannot update org B user", blocked(artistCross), artistCross);
+  const artistBAfter = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistB.id)}&select=display_name`,
+  );
+  check(
+    "org B user is unchanged",
+    artistBAfter[0]?.display_name === users.artistB.displayName,
+    artistBAfter,
+  );
+
+  const crossSettings = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgB)}`,
+    users.adminA.token,
+    { body: { shop_name: "HACKED BY A" }, prefer: "return=representation" },
+  );
+  check(
+    "org A admin cannot update org B settings",
+    blocked(crossSettings),
+    crossSettings,
+  );
+  const orgBSettingsAfter = await serviceRows(
+    "settings",
+    `org_id=eq.${enc(orgB)}&select=shop_name`,
+  );
+  check(
+    "org B settings unchanged",
+    orgBSettingsAfter[0]?.shop_name === `Org B Shop ${runId}`,
+    orgBSettingsAfter,
+  );
+
+  const ownSettings = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgA)}`,
+    users.adminA.token,
+    { body: { shop_name: "Org A Shop Updated" }, prefer: "return=representation" },
+  );
+  check(
+    "org A admin can update org A settings",
+    ownSettings.status === 200 &&
+      ownSettings.data.length === 1 &&
+      ownSettings.data[0].shop_name === "Org A Shop Updated",
+    ownSettings,
+  );
+  await userRest("PATCH", `settings?org_id=eq.${enc(orgA)}`, users.adminA.token, {
+    body: { shop_name: `Org A Shop ${runId}` },
+    prefer: "return=representation",
+  });
+
+  const crossOrg = await userRest(
+    "PATCH",
+    `organizations?id=eq.${enc(orgB)}`,
+    users.adminA.token,
+    { body: { name: "HACKED" }, prefer: "return=representation" },
+  );
+  check(
+    "org A admin cannot update org B organization",
+    blocked(crossOrg),
+    crossOrg,
+  );
+  const orgBAfter = await serviceRows(
+    "organizations",
+    `id=eq.${enc(orgB)}&select=name`,
+  );
+  check(
+    "org B organization unchanged",
+    orgBAfter[0]?.name === `Org B ${runId}`,
+    orgBAfter,
+  );
+
+  const crossSettingsInsert = await userRest("POST", "settings", users.adminA.token, {
+    body: { org_id: orgB, shop_name: "Injected" },
+    prefer: "return=representation",
+  });
+  check(
+    "org A admin cannot insert settings for org B",
+    crossSettingsInsert.status >= 400,
+    crossSettingsInsert,
+  );
+
+  const insertOrg = await userRest("POST", "organizations", users.adminA.token, {
+    body: { id: `${tag}-client-org`, name: "Injected" },
+    prefer: "return=representation",
+  });
+  check("client cannot insert organizations", insertOrg.status >= 400, insertOrg);
+
+  // -------------------------------------------------------------------------
+  // User admin policies and role escalation.
+  // -------------------------------------------------------------------------
+  const extra = await createAuthUser("extra");
+
+  const makeSu = await userRest("POST", "users", users.adminA.token, {
+    body: {
+      id: extra.id,
+      org_id: orgA,
+      email: extra.email,
+      username: `extra-${runId}`,
+      display_name: "Extra",
+      role: "su",
+    },
+    prefer: "return=representation",
+  });
+  check("org A admin cannot create a su user", makeSu.status >= 400, makeSu);
+
+  const crossUser = await userRest("POST", "users", users.adminA.token, {
+    body: {
+      id: extra.id,
+      org_id: orgB,
+      email: extra.email,
+      username: `extra-${runId}`,
+      display_name: "Extra",
+      role: "artist",
+    },
+    prefer: "return=representation",
+  });
+  check("org A admin cannot create an org B user", crossUser.status >= 400, crossUser);
+
+  const validUser = await userRest("POST", "users", users.adminA.token, {
+    body: {
+      id: extra.id,
+      org_id: orgA,
+      email: extra.email,
+      username: `extra-${runId}`,
+      display_name: "Extra",
+      role: "artist",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "org A admin can create an org A artist",
+    validUser.status === 201 &&
+      validUser.data.length === 1 &&
+      validUser.data[0].org_id === orgA,
+    validUser,
+  );
+  await serviceRest("DELETE", `users?id=eq.${enc(extra.id)}`);
+
+  const escalate = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.adminA.id)}`,
+    users.adminA.token,
+    { body: { role: "su" }, prefer: "return=representation" },
+  );
+  check("org A admin cannot promote themselves to su", escalate.status >= 400, escalate);
+  const adminARole = await serviceRows(
+    "users",
+    `id=eq.${enc(users.adminA.id)}&select=role`,
+  );
+  check("admin A role is still admin", adminARole[0]?.role === "admin", adminARole);
+
+  const artistInsert = await userRest("POST", "users", users.artistA.token, {
+    body: {
+      id: extra.id,
+      org_id: orgA,
+      email: extra.email,
+      username: `extra-${runId}`,
+      display_name: "Extra",
+      role: "artist",
+    },
+    prefer: "return=representation",
+  });
+  check("org A artist cannot create users", artistInsert.status >= 400, artistInsert);
+
+  // -------------------------------------------------------------------------
+  // Requests client policies.
+  // -------------------------------------------------------------------------
+  for (const [label, token] of [
+    ["org A admin", users.adminA.token],
+    ["org B admin", users.adminB.token],
+  ]) {
+    const response = await userRest("GET", "requests?select=id", token);
+    check(
+      `${label} sees no platform requests`,
+      response.status === 200 && response.data.length === 0,
+      response,
+    );
+  }
+  const suRequests = await userRest("GET", "requests?select=id", users.su.token);
+  check(
+    "platform su sees requests",
+    suRequests.status === 200 &&
+      suRequests.data.some((row) => row.id === seedRequestId),
+    suRequests,
+  );
+  const clientRequestInsert = await userRest(
+    "POST",
+    "requests",
+    users.adminA.token,
+    {
+      body: {
+        id: crypto.randomUUID(),
+        email: `${tag}-direct@example.com`,
+        shop_name: "Direct",
+        shop_id: `${tag}-direct`,
+        display_name: "Direct",
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "org A admin cannot insert requests directly",
+    clientRequestInsert.status >= 400,
+    clientRequestInsert,
+  );
+
+  // -------------------------------------------------------------------------
+  // submit-shop-request: anonymous calls and open duplicate rejection.
+  // -------------------------------------------------------------------------
+  const preflight = await httpJson(fnUrl("submit-shop-request"), {
+    method: "OPTIONS",
+    headers: { apikey: ANON_KEY },
+  });
+  check("submit accepts anonymous preflight", preflight.status === 200, preflight);
+
+  const owner1Email = `${tag}-owner1@example.com`;
+  const owner1Pass = `OwnerPass!${runId}-One1`;
+  const owner2Email = `${tag}-owner2@example.com`;
+  const owner2Pass = `OwnerPass!${runId}-Two2`;
+
+  const submitOne = await callFunction("submit-shop-request", {
+    email: owner1Email,
+    shopName: shopOneName,
+    shopId: shopOne,
+    displayName: "Owner One",
+  });
+  check(
+    "submit request 1 succeeds without user session",
+    submitOne.status === 200 &&
+      submitOne.data?.success === true &&
+      /^[0-9a-f-]{36}$/i.test(submitOne.data?.requestId ?? ""),
+    submitOne,
+  );
+  const request1 = submitOne.data.requestId;
+  createdRequestIds.add(request1);
+
+  const duplicatePending = await callFunction("submit-shop-request", {
+    email: owner1Email,
+    shopName: shopOneName,
+    shopId: shopOne,
+    displayName: "Owner One",
+  });
+  check(
+    "submit rejects duplicate pending shop code",
+    duplicatePending.status === 409 &&
+      /open request/i.test(duplicatePending.data?.error ?? ""),
+    duplicatePending,
+  );
+  const shopOnePendingRows = await serviceRows(
+    "requests",
+    `shop_id=eq.${enc(shopOne)}&select=id,status`,
+  );
+  check(
+    "duplicate pending submit wrote no extra request",
+    openRequests(shopOnePendingRows).length === 1 &&
+      shopOnePendingRows.length === 1,
+    shopOnePendingRows,
+  );
+
+  const submitTwo = await callFunction("submit-shop-request", {
+    email: owner2Email,
+    shopName: shopTwoName,
+    shopId: shopTwo,
+    displayName: "Owner Two",
+  });
+  check(
+    "submit request 2 succeeds without user session",
+    submitTwo.status === 200 &&
+      submitTwo.data?.success === true &&
+      /^[0-9a-f-]{36}$/i.test(submitTwo.data?.requestId ?? ""),
+    submitTwo,
+  );
+  const request2 = submitTwo.data.requestId;
+  createdRequestIds.add(request2);
+
+  const duplicateOrg = await callFunction("submit-shop-request", {
+    email: `${tag}-dup-org@example.com`,
+    shopName: "Duplicate Org",
+    shopId: orgA,
+    displayName: "Duplicate",
+  });
+  check("submit rejects existing organization shop code", duplicateOrg.status === 409, duplicateOrg);
+
+  const badEmail = await callFunction("submit-shop-request", {
+    email: "not-an-email",
+    shopName: "Bad",
+    shopId: `${tag}-bad-shop`,
+    displayName: "Bad",
+  });
+  check("submit validates email", badEmail.status === 400, badEmail);
+
+  const token1 = crypto.randomUUID();
+  const token2 = crypto.randomUUID();
+  const approve1 = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request1)}`,
+    users.su.token,
+    {
+      body: {
+        status: "approved",
+        invite_token: token1,
+        approved_at: new Date().toISOString(),
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su approves request 1",
+    approve1.status === 200 &&
+      approve1.data.length === 1 &&
+      approve1.data[0].status === "approved" &&
+      approve1.data[0].invite_token === token1,
+    approve1,
+  );
+
+  const duplicateApproved = await callFunction("submit-shop-request", {
+    email: owner1Email,
+    shopName: shopOneName,
+    shopId: shopOne,
+    displayName: "Owner One",
+  });
+  check(
+    "submit rejects duplicate approved shop code",
+    duplicateApproved.status === 409 &&
+      /open request/i.test(duplicateApproved.data?.error ?? ""),
+    duplicateApproved,
+  );
+  const shopOneOpenRows = await serviceRows(
+    "requests",
+    `shop_id=eq.${enc(shopOne)}&select=id,status`,
+  );
+  check(
+    "duplicate approved submit wrote no extra request",
+    openRequests(shopOneOpenRows).length === 1 && shopOneOpenRows.length === 1,
+    shopOneOpenRows,
+  );
+
+  // Two simultaneous submissions for one shop code must create one request.
+  const raceShop = `${tag}-race`;
+  const raceBody = {
+    email: `${tag}-race-a@example.com`,
+    shopName: `Race Shop ${runId}`,
+    shopId: raceShop,
+    displayName: "Race A",
+  };
+  const raceResponses = await Promise.all([
+    callFunction("submit-shop-request", raceBody),
+    callFunction("submit-shop-request", {
+      ...raceBody,
+      email: `${tag}-race-b@example.com`,
+      displayName: "Race B",
+    }),
+  ]);
+  for (const response of raceResponses) {
+    if (response.data?.requestId) createdRequestIds.add(response.data.requestId);
+  }
+  const raceStatuses = raceResponses.map((response) => response.status).sort();
+  check(
+    "two simultaneous submits create only one open request",
+    raceStatuses.length === 2 &&
+      raceStatuses[0] === 200 &&
+      raceStatuses[1] === 409,
+    raceResponses,
+  );
+  const raceConflict = raceResponses.find((response) => response.status === 409);
+  check(
+    "race conflict returns the open-request message",
+    /open request/i.test(raceConflict?.data?.error ?? ""),
+    raceConflict,
+  );
+  const raceRows = await serviceRows(
+    "requests",
+    `shop_id=eq.${enc(raceShop)}&select=id,status`,
+  );
+  check(
+    "race shop has exactly one open request",
+    raceRows.length === 1 && raceRows[0].status === "pending",
+    raceRows,
+  );
+
+  const raceDirectId = crypto.randomUUID();
+  createdRequestIds.add(raceDirectId);
+  const raceDirect = await serviceRest("POST", "requests", {
+    body: {
+      id: raceDirectId,
+      email: `${tag}-race-direct@example.com`,
+      shop_name: `Race Direct ${runId}`,
+      shop_id: raceShop,
+      display_name: "Race Direct",
+      status: "pending",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "database rejects a second open request for the same shop code",
+    raceDirect.status === 409,
+    raceDirect,
+  );
+
+  // A claimed request keeps the shop code reserved even before the
+  // organization row exists.
+  const claimedOnlyShop = `${tag}-claimed-only`;
+  const claimedOnlyId = crypto.randomUUID();
+  createdRequestIds.add(claimedOnlyId);
+  await insertService("requests", {
+    id: claimedOnlyId,
+    email: `${tag}-claimed-only@example.com`,
+    shop_name: `Claimed Only ${runId}`,
+    shop_id: claimedOnlyShop,
+    display_name: "Claimed Only",
+    status: "claimed",
+    claimed_at: new Date().toISOString(),
+  });
+  const submitClaimedOnly = await callFunction("submit-shop-request", {
+    email: `${tag}-claimed-only-submit@example.com`,
+    shopName: "Claimed Only Duplicate",
+    shopId: claimedOnlyShop,
+    displayName: "Claimed Only Duplicate",
+  });
+  check(
+    "submit rejects shop code with a claimed request",
+    submitClaimedOnly.status === 409,
+    submitClaimedOnly,
+  );
+
+  const shopThreeName = `Test Shop Three ${runId}`;
+  const submitThree = await callFunction("submit-shop-request", {
+    email: `${tag}-owner3@example.com`,
+    shopName: shopThreeName,
+    shopId: shopThree,
+    displayName: "Owner Three",
+  });
+  check(
+    "submit request 3 succeeds",
+    submitThree.status === 200 && submitThree.data?.success === true,
+    submitThree,
+  );
+  const request3 = submitThree.data.requestId;
+  createdRequestIds.add(request3);
+  const rejectThree = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request3)}`,
+    users.su.token,
+    {
+      body: { status: "rejected", rejected_at: new Date().toISOString() },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su rejects request 3",
+    rejectThree.status === 200 &&
+      rejectThree.data.length === 1 &&
+      rejectThree.data[0].status === "rejected",
+    rejectThree,
+  );
+  const submitThreeAgain = await callFunction("submit-shop-request", {
+    email: `${tag}-owner3b@example.com`,
+    shopName: shopThreeName,
+    shopId: shopThree,
+    displayName: "Owner Three B",
+  });
+  check(
+    "submit allows a new request after the old request is rejected",
+    submitThreeAgain.status === 200 &&
+      submitThreeAgain.data?.success === true &&
+      submitThreeAgain.data.requestId !== request3,
+    submitThreeAgain,
+  );
+  const request4 = submitThreeAgain.data.requestId;
+  createdRequestIds.add(request4);
+  const shopThreeRows = await serviceRows(
+    "requests",
+    `shop_id=eq.${enc(shopThree)}&select=id,status`,
+  );
+  check(
+    "rejected request stays closed and only the new request is open",
+    openRequests(shopThreeRows).length === 1 &&
+      shopThreeRows.length === 2 &&
+      shopThreeRows.some((row) => row.id === request3 && row.status === "rejected") &&
+      shopThreeRows.some((row) => row.id === request4 && row.status === "pending"),
+    shopThreeRows,
+  );
+
+  // -------------------------------------------------------------------------
+  // claim-shop-request: anonymous lookup, claim, sign-in and isolation.
+  // -------------------------------------------------------------------------
+  const stamp2 = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request2)}`,
+    users.su.token,
+    { body: { invite_token: token2 }, prefer: "return=representation" },
+  );
+  check(
+    "platform su sets invite token on pending request 2",
+    stamp2.status === 200 &&
+      stamp2.data.length === 1 &&
+      stamp2.data[0].status === "pending" &&
+      stamp2.data[0].invite_token === token2,
+    stamp2,
+  );
+
+  const lookup1 = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+    inviteToken: token1,
+  });
+  check(
+    "lookup succeeds anonymously with valid invite token",
+    lookup1.status === 200 &&
+      lookup1.data.email === owner1Email &&
+      lookup1.data.shopName === shopOneName &&
+      lookup1.data.shopId === shopOne &&
+      lookup1.data.displayName === "Owner One" &&
+      lookup1.data.status === "approved",
+    lookup1,
+  );
+  check(
+    "lookup does not return the invite token",
+    !("invite_token" in lookup1.data) && !("inviteToken" in lookup1.data),
+    lookup1,
+  );
+
+  const badLookup = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+    inviteToken: "wrong-token",
+  });
+  check("lookup rejects wrong invite token", badLookup.status === 404, badLookup);
+
+  const missingInvite = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+  });
+  check("lookup rejects missing invite token", missingInvite.status === 400, missingInvite);
+
+  const wrongClaim = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: "wrong-token",
+    password: owner1Pass,
+  });
+  check("claim rejects wrong invite token", wrongClaim.status === 404, wrongClaim);
+
+  const shortPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: token1,
+    password: "123",
+  });
+  check("claim rejects short password", shortPassword.status === 400, shortPassword);
+
+  const pendingClaim = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request2,
+    inviteToken: token2,
+    password: owner2Pass,
+  });
+  check(
+    "claim rejects request that is not approved",
+    pendingClaim.status === 400 && /approved/i.test(pendingClaim.data?.error ?? ""),
+    pendingClaim,
+  );
+  const request2Pending = await serviceRows(
+    "requests",
+    `id=eq.${enc(request2)}&select=status`,
+  );
+  check(
+    "pending request stays pending after rejected claim",
+    request2Pending[0]?.status === "pending",
+    request2Pending,
+  );
+
+  createdOrgIds.add(shopOne);
+  const claim1 = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: token1,
+    password: owner1Pass,
+  });
+  check(
+    "claim request 1 succeeds without user session",
+    claim1.status === 200 &&
+      claim1.data?.success === true &&
+      claim1.data.email === owner1Email &&
+      /^[0-9a-f-]{36}$/i.test(claim1.data?.userId ?? ""),
+    claim1,
+  );
+  const owner1AuthId = claim1.data.userId;
+  createdAuthUserIds.add(owner1AuthId);
+
+  const request1After = await serviceRows(
+    "requests",
+    `id=eq.${enc(request1)}&select=status,claimed_at,invite_token`,
+  );
+  check(
+    "request 1 is marked claimed with timestamp",
+    request1After[0]?.status === "claimed" &&
+      Boolean(request1After[0]?.claimed_at) &&
+      request1After[0]?.invite_token === token1,
+    request1After,
+  );
+  const orgOneRows = await serviceRows(
+    "organizations",
+    `id=eq.${enc(shopOne)}&select=id,name`,
+  );
+  check(
+    "claim created the organization",
+    orgOneRows.length === 1 && orgOneRows[0].name === shopOneName,
+    orgOneRows,
+  );
+  const settingsOneRows = await serviceRows(
+    "settings",
+    `org_id=eq.${enc(shopOne)}&select=*`,
+  );
+  check(
+    "claim created default settings",
+    settingsOneRows.length === 1 &&
+      settingsOneRows[0].shop_name === shopOneName &&
+      settingsOneRows[0].accent_color === "#FF0000" &&
+      Number(settingsOneRows[0].deposit_amount) === 20 &&
+      Number(settingsOneRows[0].tattoo_per_hour) === 150 &&
+      Number(settingsOneRows[0].piercing_single) === 50 &&
+      Number(settingsOneRows[0].piercing_multi) === 80 &&
+      Number(settingsOneRows[0].shop_minimum_rate) === 80 &&
+      Number(settingsOneRows[0].tax_rate) === 0.08,
+    settingsOneRows,
+  );
+  const profileOneRows = await serviceRows(
+    "users",
+    `id=eq.${enc(owner1AuthId)}&select=*`,
+  );
+  check(
+    "claim created owner profile with admin role",
+    profileOneRows.length === 1 &&
+      profileOneRows[0].org_id === shopOne &&
+      profileOneRows[0].email === owner1Email &&
+      profileOneRows[0].display_name === "Owner One" &&
+      profileOneRows[0].role === "admin" &&
+      profileOneRows[0].is_deleted === false,
+    profileOneRows,
+  );
+
+  const owner1Token = await signIn(owner1Email, owner1Pass);
+  check("claimed owner can sign in with password", owner1Token.length > 20);
+
+  const claimAgain = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: token1,
+    password: owner1Pass,
+  });
+  check("claim rejects already-claimed request", claimAgain.status === 409, claimAgain);
+
+  const owner1Orgs = await userRest(
+    "GET",
+    "organizations?select=id",
+    owner1Token,
+  );
+  check(
+    "claimed owner sees only own organization",
+    owner1Orgs.status === 200 &&
+      owner1Orgs.data.length === 1 &&
+      owner1Orgs.data[0].id === shopOne,
+    owner1Orgs,
+  );
+  const owner1Settings = await userRest(
+    "GET",
+    "settings?select=org_id,shop_name",
+    owner1Token,
+  );
+  check(
+    "claimed owner sees only own settings",
+    owner1Settings.status === 200 &&
+      owner1Settings.data.length === 1 &&
+      owner1Settings.data[0].org_id === shopOne,
+    owner1Settings,
+  );
+  const owner1Users = await userRest(
+    "GET",
+    "users?select=id,org_id,role",
+    owner1Token,
+  );
+  check(
+    "claimed owner sees only own users",
+    owner1Users.status === 200 &&
+      owner1Users.data.length === 1 &&
+      owner1Users.data[0].org_id === shopOne &&
+      owner1Users.data[0].role === "admin",
+    owner1Users,
+  );
+  const owner1Cross = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgA)}`,
+    owner1Token,
+    { body: { shop_name: "HACKED" }, prefer: "return=representation" },
+  );
+  check(
+    "claimed owner cannot update seed org settings",
+    blocked(owner1Cross),
+    owner1Cross,
+  );
+  const orgASettingsAfter = await serviceRows(
+    "settings",
+    `org_id=eq.${enc(orgA)}&select=shop_name`,
+  );
+  check(
+    "seed org A settings unchanged",
+    orgASettingsAfter[0]?.shop_name === `Org A Shop ${runId}`,
+    orgASettingsAfter,
+  );
+  const owner1Requests = await userRest(
+    "GET",
+    "requests?select=id",
+    owner1Token,
+  );
+  check(
+    "claimed owner cannot list platform requests",
+    owner1Requests.status === 200 && owner1Requests.data.length === 0,
+    owner1Requests,
+  );
+
+  const seedAOrgs = await userRest(
+    "GET",
+    "organizations?select=id",
+    users.adminA.token,
+  );
+  check(
+    "seed org A cannot see claimed org",
+    seedAOrgs.status === 200 &&
+      seedAOrgs.data.length === 1 &&
+      seedAOrgs.data[0].id === orgA,
+    seedAOrgs,
+  );
+  const seedAUsers = await userRest(
+    "GET",
+    "users?select=id,org_id",
+    users.adminA.token,
+  );
+  check(
+    "seed org A cannot see claimed owner",
+    seedAUsers.status === 200 &&
+      seedAUsers.data.length === 3 &&
+      seedAUsers.data.every((user) => user.org_id === orgA),
+    seedAUsers,
+  );
+
+  // Claim the second org and check isolation between both claimed orgs.
+  const approve2 = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request2)}`,
+    users.su.token,
+    {
+      body: { status: "approved", approved_at: new Date().toISOString() },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su approves request 2",
+    approve2.status === 200 &&
+      approve2.data.length === 1 &&
+      approve2.data[0].status === "approved",
+    approve2,
+  );
+  createdOrgIds.add(shopTwo);
+  const claim2 = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request2,
+    inviteToken: token2,
+    password: owner2Pass,
+  });
+  check(
+    "claim request 2 succeeds without user session",
+    claim2.status === 200 &&
+      claim2.data?.success === true &&
+      claim2.data.email === owner2Email,
+    claim2,
+  );
+  createdAuthUserIds.add(claim2.data.userId);
+  const owner2Token = await signIn(owner2Email, owner2Pass);
+
+  const owner2Orgs = await userRest(
+    "GET",
+    "organizations?select=id",
+    owner2Token,
+  );
+  check(
+    "claimed owner 2 sees only own organization",
+    owner2Orgs.status === 200 &&
+      owner2Orgs.data.length === 1 &&
+      owner2Orgs.data[0].id === shopTwo,
+    owner2Orgs,
+  );
+  const owner2Settings = await userRest(
+    "GET",
+    "settings?select=org_id",
+    owner2Token,
+  );
+  check(
+    "claimed owner 2 sees only own settings",
+    owner2Settings.status === 200 &&
+      owner2Settings.data.length === 1 &&
+      owner2Settings.data[0].org_id === shopTwo,
+    owner2Settings,
+  );
+  const owner2Users = await userRest(
+    "GET",
+    "users?select=id,org_id",
+    owner2Token,
+  );
+  check(
+    "claimed owner 2 sees only own users",
+    owner2Users.status === 200 &&
+      owner2Users.data.length === 1 &&
+      owner2Users.data[0].org_id === shopTwo,
+    owner2Users,
+  );
+  const owner1After2 = await userRest(
+    "GET",
+    "organizations?select=id",
+    owner1Token,
+  );
+  check(
+    "claimed owner 1 still sees only own organization",
+    owner1After2.status === 200 &&
+      owner1After2.data.length === 1 &&
+      owner1After2.data[0].id === shopOne,
+    owner1After2,
+  );
+  const owner2Cross = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(shopOne)}`,
+    owner2Token,
+    { body: { shop_name: "HACKED BY 2" }, prefer: "return=representation" },
+  );
+  check(
+    "claimed owner 2 cannot update owner 1 settings",
+    blocked(owner2Cross),
+    owner2Cross,
+  );
+  const shopOneSettingsAfter = await serviceRows(
+    "settings",
+    `org_id=eq.${enc(shopOne)}&select=shop_name`,
+  );
+  check(
+    "owner 1 settings unchanged",
+    shopOneSettingsAfter[0]?.shop_name === shopOneName,
+    shopOneSettingsAfter,
+  );
+
+  // -------------------------------------------------------------------------
+  // Failed claim rollback: duplicate email must not leave an org or settings.
+  // -------------------------------------------------------------------------
+  const rollbackRequestId = crypto.randomUUID();
+  createdRequestIds.add(rollbackRequestId);
+  const rollbackToken = crypto.randomUUID();
+  const createRollback = await userRest(
+    "POST",
+    "requests",
+    users.su.token,
+    {
+      body: {
+        id: rollbackRequestId,
+        email: users.adminA.email,
+        shop_name: "Rollback Shop",
+        shop_id: rollbackShop,
+        display_name: "Rollback",
+        status: "approved",
+        invite_token: rollbackToken,
+        approved_at: new Date().toISOString(),
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su creates approved request for rollback test",
+    createRollback.status === 201 &&
+      createRollback.data.length === 1 &&
+      createRollback.data[0].id === rollbackRequestId,
+    createRollback,
+  );
+  createdOrgIds.add(rollbackShop);
+  const rollbackClaim = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: rollbackRequestId,
+    inviteToken: rollbackToken,
+    password: `RollbackPass!${runId}`,
+  });
+  check("claim with duplicate email fails", rollbackClaim.status >= 400, rollbackClaim);
+  const rollbackAfter = await serviceRows(
+    "requests",
+    `id=eq.${enc(rollbackRequestId)}&select=status,claimed_at`,
+  );
+  check(
+    "failed claim released request back to approved",
+    rollbackAfter[0]?.status === "approved" && rollbackAfter[0]?.claimed_at === null,
+    rollbackAfter,
+  );
+  const rollbackOrgRows = await serviceRows(
+    "organizations",
+    `id=eq.${enc(rollbackShop)}&select=id`,
+  );
+  check(
+    "failed claim created no organization",
+    rollbackOrgRows.length === 0,
+    rollbackOrgRows,
+  );
+
+  // Anonymous access stays blocked after the functions ran.
+  for (const table of ["organizations", "settings", "users", "requests"]) {
+    const response = await anonRest("GET", `${table}?select=*`);
+    check(
+      `anon still gets no ${table} rows after functions ran`,
+      blocked(response),
+      response,
+    );
+  }
+  const anonOrg2 = `${tag}-anon-org-2`;
+  createdOrgIds.add(anonOrg2);
+  const anonInsertAfter = await anonRest("POST", "organizations", {
+    body: { id: anonOrg2, name: "Anon 2" },
+    prefer: "return=representation",
+  });
+  check(
+    "anon insert still blocked after functions ran",
+    anonInsertAfter.status >= 400,
+    anonInsertAfter,
+  );
+
+  console.log(`\nAll ${passed} Supabase security checks passed.`);
+}
+
+main()
+  .catch((error) => {
+    console.error(`\n${error.message || error}`);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await cleanup();
+  });

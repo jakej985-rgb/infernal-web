@@ -1,0 +1,9 @@
+project_id = "infernal-web"
+
+# These functions serve visitors who have no user session. They do all
+# database work with the service role and validate the request in code.
+[functions.submit-shop-request]
+verify_jwt = false
+
+[functions.claim-shop-request]
+verify_jwt = false
