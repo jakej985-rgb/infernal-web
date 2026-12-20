@@ -6,7 +6,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 // Crashes can happen before sign-in, so this function accepts calls without a
 // user session. The crash_reports table has no client insert policy; this
 // function validates the payload, resolves the signed-in reporter when a user
-// token is present, and inserts with the service role.
+// token is present, and stores the report with the service role.
+//
+// Duplicate protection and rate limiting run inside store_crash_report in the
+// database, keyed by the signed-in user or the request IP address.
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -28,6 +31,27 @@ function json(body: unknown, status = 200): Response {
 function cleanField(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.trim().slice(0, MAX_FIELD_LENGTH);
+}
+
+function getClientIp(req: Request): string {
+  const cfIp = req.headers.get("cf-connecting-ip")?.trim();
+  if (cfIp) return cfIp;
+  const forwarded = req.headers.get("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
+  return "unknown";
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
 }
 
 serve(async (req: Request) => {
@@ -90,25 +114,56 @@ serve(async (req: Request) => {
       }
     }
 
-    const { data: inserted, error: insertError } = await supabaseAdmin
-      .from("crash_reports")
-      .insert({
-        app_version: cleanField(payload.appVersion),
-        platform: cleanField(payload.platform),
-        route: cleanField(payload.route),
-        user_id: userId,
-        user_email: userEmail,
-        error_message: rawMessage,
-        stack_trace: rawStack,
-      })
-      .select("id")
-      .single();
+    const ipAddress = getClientIp(req);
+    const clientKey = await sha256Hex(userId ? `user:${userId}` : `ip:${ipAddress}`);
+    const dedupeKey = await sha256Hex(`${clientKey}\n${rawMessage}\n${rawStack}`);
 
-    if (insertError || !inserted) {
-      throw new Error(insertError?.message ?? "Failed to store crash report.");
+    const { data: stored, error: storeError } = await supabaseAdmin.rpc(
+      "store_crash_report",
+      {
+        p_client_key: clientKey,
+        p_dedupe_key: dedupeKey,
+        p_error_message: rawMessage,
+        p_stack_trace: rawStack,
+        p_app_version: cleanField(payload.appVersion),
+        p_platform: cleanField(payload.platform),
+        p_route: cleanField(payload.route),
+        p_user_id: userId,
+        p_user_email: userEmail,
+      },
+    );
+
+    if (storeError || !stored || typeof stored !== "object") {
+      throw new Error(storeError?.message ?? "Failed to store crash report.");
     }
 
-    return json({ success: true, id: inserted.id });
+    if (stored.status === "duplicate") {
+      return json({ success: true, id: stored.id, duplicate: true });
+    }
+
+    if (stored.status === "rate_limited") {
+      const retryAfter = Number(stored.retry_after_seconds) || 60;
+      return new Response(
+        JSON.stringify({
+          error: "Too many crash reports from this client. Try again later.",
+          retryAfterSeconds: retryAfter,
+        }),
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+            "Retry-After": String(retryAfter),
+          },
+        },
+      );
+    }
+
+    if (stored.status !== "stored" || !stored.id) {
+      throw new Error("Unexpected crash report result.");
+    }
+
+    return json({ success: true, id: stored.id });
   } catch (error) {
     console.error("report-crash error:", error);
     return json({ error: error instanceof Error ? error.message : "Request failed." }, 500);

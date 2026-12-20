@@ -1245,6 +1245,48 @@ async function main() {
     suCrashInsert,
   );
 
+  const crashStoreRpcBody = {
+    p_client_key: "test-client",
+    p_dedupe_key: "test-dedupe",
+    p_error_message: "Direct RPC crash",
+    p_stack_trace: "",
+    p_app_version: "1.0.3",
+    p_platform: "web",
+    p_route: "/",
+    p_user_id: null,
+    p_user_email: null,
+  };
+  const anonStoreCrashRpc = await anonRest("POST", "rpc/store_crash_report", {
+    body: crashStoreRpcBody,
+  });
+  check(
+    "anon cannot call store_crash_report",
+    anonStoreCrashRpc.status >= 400,
+    anonStoreCrashRpc,
+  );
+  const shopStoreCrashRpc = await userRest(
+    "POST",
+    "rpc/store_crash_report",
+    users.adminA.token,
+    { body: crashStoreRpcBody },
+  );
+  check(
+    "shop admin cannot call store_crash_report",
+    shopStoreCrashRpc.status >= 400,
+    shopStoreCrashRpc,
+  );
+  const suStoreCrashRpc = await userRest(
+    "POST",
+    "rpc/store_crash_report",
+    users.su.token,
+    { body: crashStoreRpcBody },
+  );
+  check(
+    "platform admin cannot call store_crash_report",
+    suStoreCrashRpc.status >= 400,
+    suStoreCrashRpc,
+  );
+
   const crashPreflight = await httpJson(fnUrl("report-crash"), {
     method: "OPTIONS",
     headers: { apikey: ANON_KEY },
@@ -1278,7 +1320,7 @@ async function main() {
   if (anonCrashId) createdCrashReportIds.add(anonCrashId);
   const anonCrashRows = await serviceRows(
     "crash_reports",
-    `id=eq.${enc(anonCrashId ?? "")}&select=created_at,error_message,stack_trace,app_version,platform,route,user_id,user_email,resolved`,
+    `id=eq.${enc(anonCrashId ?? "")}&select=created_at,error_message,stack_trace,app_version,platform,route,user_id,user_email,resolved,client_key,dedupe_key`,
   );
   check(
     "anonymous crash report saved the details",
@@ -1292,6 +1334,96 @@ async function main() {
       anonCrashRows[0].user_email === null &&
       anonCrashRows[0].resolved === false,
     anonCrashRows,
+  );
+  check(
+    "crash report stores hashed client and dedupe keys",
+    /^[0-9a-f]{64}$/.test(anonCrashRows[0]?.client_key ?? "") &&
+      /^[0-9a-f]{64}$/.test(anonCrashRows[0]?.dedupe_key ?? "") &&
+      anonCrashRows[0].client_key !== anonCrashRows[0].dedupe_key,
+    anonCrashRows,
+  );
+
+  // Duplicate protection: the same error from the same client reuses the row.
+  const anonDuplicate = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: {
+      errorMessage: anonCrashMessage,
+      stackTrace: "Error: boom\n    at main (main.dart:1:1)",
+      appVersion: "1.0.3",
+      platform: "web",
+      route: "/login",
+    },
+  });
+  check(
+    "duplicate crash report returns the stored report",
+    anonDuplicate.status === 200 &&
+      anonDuplicate.data?.success === true &&
+      anonDuplicate.data?.duplicate === true &&
+      anonDuplicate.data?.id === anonCrashId,
+    anonDuplicate,
+  );
+  const duplicateCrashRows = await serviceRows(
+    "crash_reports",
+    `error_message=eq.${enc(anonCrashMessage)}&select=id`,
+  );
+  check(
+    "duplicate crash report was not stored twice",
+    duplicateCrashRows.length === 1 && duplicateCrashRows[0].id === anonCrashId,
+    duplicateCrashRows,
+  );
+
+  // Rate limit: 5 new reports per client in 5 minutes.
+  for (let index = 1; index <= 4; index += 1) {
+    const distinctCrash = await httpJson(fnUrl("report-crash"), {
+      method: "POST",
+      headers: { apikey: ANON_KEY },
+      body: {
+        errorMessage: `Rate test crash ${runId} ${index}`,
+        stackTrace: `Error: rate ${index}`,
+        appVersion: "1.0.3",
+        platform: "web",
+        route: "/home",
+      },
+    });
+    check(
+      `crash report ${index + 1} of 5 from one client is stored`,
+      distinctCrash.status === 200 &&
+        distinctCrash.data?.success === true &&
+        distinctCrash.data?.duplicate !== true,
+      distinctCrash,
+    );
+    if (distinctCrash.data?.id) createdCrashReportIds.add(distinctCrash.data.id);
+  }
+
+  const limitedCrashMessage = `Rate test crash ${runId} 6`;
+  const rateLimitedCrash = await httpJson(fnUrl("report-crash"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: {
+      errorMessage: limitedCrashMessage,
+      stackTrace: "Error: rate limited",
+      appVersion: "1.0.3",
+      platform: "web",
+      route: "/home",
+    },
+  });
+  const retryAfterHeader = rateLimitedCrash.headers.get("retry-after");
+  check(
+    "crash report flood from one client is rate limited",
+    rateLimitedCrash.status === 429 &&
+      typeof rateLimitedCrash.data?.error === "string" &&
+      Number(retryAfterHeader) > 0,
+    rateLimitedCrash,
+  );
+  const limitedCrashRows = await serviceRows(
+    "crash_reports",
+    `error_message=eq.${enc(limitedCrashMessage)}&select=id`,
+  );
+  check(
+    "rate-limited crash report was not stored",
+    limitedCrashRows.length === 0,
+    limitedCrashRows,
   );
 
   const userCrashMessage = `Signed in crash ${runId}`;
