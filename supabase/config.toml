@@ -7,3 +7,7 @@ verify_jwt = false
 
 [functions.claim-shop-request]
 verify_jwt = false
+
+# Signed-in endpoint. Callers must be active platform admins (role su).
+[functions.create-platform-admin]
+verify_jwt = true

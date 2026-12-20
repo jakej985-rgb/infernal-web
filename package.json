@@ -5,6 +5,7 @@
     "scripts": {
         "build": "bash build-vercel.sh",
         "test:supabase": "node scripts/test_supabase_security.mjs",
-        "test:supabase:local": "bash scripts/test_supabase_local.sh"
+        "test:supabase:local": "bash scripts/test_supabase_local.sh",
+        "setup:platform-admin": "node scripts/setup_platform_admin.mjs"
     }
 }

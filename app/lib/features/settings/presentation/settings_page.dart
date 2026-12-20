@@ -141,6 +141,13 @@ class SettingsPage extends ConsumerWidget {
                 icon: Icons.reviews,
                 onTap: () => context.go(AppRoutes.adminRequests),
               ),
+            if (isSystemAdmin)
+              _SettingsItem(
+                title: 'Platform Admins',
+                subtitle: 'App-wide admin team',
+                icon: Icons.shield_outlined,
+                onTap: () => context.go(AppRoutes.platformAdmins),
+              ),
             _SettingsItem(
               title: 'User Management',
               subtitle: 'Artists and admins',

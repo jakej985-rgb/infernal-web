@@ -77,6 +77,7 @@ const shopTwoName = `Test Shop Two ${runId}`;
 const createdOrgIds = new Set([anonOrg]);
 const createdRequestIds = new Set();
 const createdAuthUserIds = new Set();
+const createdUserProfileIds = new Set();
 let passed = 0;
 
 const enc = encodeURIComponent;
@@ -256,6 +257,9 @@ async function cleanup() {
   }
   for (const orgId of createdOrgIds) {
     await del("organizations", `id=eq.${enc(orgId)}`);
+  }
+  for (const userId of createdUserProfileIds) {
+    await del("users", `id=eq.${enc(userId)}`);
   }
   for (const userId of createdAuthUserIds) {
     const response = await authAdmin("DELETE", `admin/users/${enc(userId)}`);
@@ -708,6 +712,477 @@ async function main() {
     prefer: "return=representation",
   });
   check("org A artist cannot create users", artistInsert.status >= 400, artistInsert);
+
+  // -------------------------------------------------------------------------
+  // Platform admin team and setup rules.
+  // -------------------------------------------------------------------------
+  const suHelper = await createAuthUser("su-helper");
+  const suInsert = await userRest("POST", "users", users.su.token, {
+    body: {
+      id: suHelper.id,
+      org_id: null,
+      email: suHelper.email,
+      username: `su-helper-${runId}`,
+      display_name: "SU Helper",
+      role: "su",
+      hourly_rate: 0,
+      is_deleted: false,
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "platform admin can add a platform admin profile",
+    suInsert.status === 201 &&
+      suInsert.data.length === 1 &&
+      suInsert.data[0].role === "su" &&
+      suInsert.data[0].org_id === null,
+    suInsert,
+  );
+  createdUserProfileIds.add(suHelper.id);
+
+  const suInsertWithOrg = await userRest("POST", "users", users.su.token, {
+    body: {
+      id: extra.id,
+      org_id: orgA,
+      email: extra.email,
+      username: `extra-su-${runId}`,
+      display_name: "Extra SU",
+      role: "su",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "platform admin cannot attach a new platform admin to a shop org",
+    suInsertWithOrg.status >= 400,
+    suInsertWithOrg,
+  );
+
+  const suList = await userRest(
+    "GET",
+    "users?select=id,role,org_id&role=eq.su",
+    users.su.token,
+  );
+  check(
+    "platform admin sees platform admins across orgs",
+    suList.status === 200 &&
+      suList.data.some((row) => row.id === suHelper.id) &&
+      suList.data.some((row) => row.id === users.su.id) &&
+      suList.data.every((row) => row.role === "su"),
+    suList,
+  );
+
+  const suUpdate = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(suHelper.id)}`,
+    users.su.token,
+    { body: { display_name: "SU Helper Updated" }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot edit another platform admin profile",
+    blocked(suUpdate),
+    suUpdate,
+  );
+
+  const suDemote = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(suHelper.id)}`,
+    users.su.token,
+    { body: { role: "admin" }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot change a platform admin role",
+    blocked(suDemote),
+    suDemote,
+  );
+  const suHelperAfter = await serviceRows(
+    "users",
+    `id=eq.${enc(suHelper.id)}&select=role,display_name`,
+  );
+  check(
+    "platform admin profile unchanged by edit attempts",
+    suHelperAfter[0]?.role === "su" &&
+      suHelperAfter[0]?.display_name === "SU Helper",
+    suHelperAfter,
+  );
+
+  const shopAdminTouchSu = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.su.id)}`,
+    users.adminA.token,
+    { body: { display_name: "HACKED SU" }, prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot update a platform admin in their org",
+    blocked(shopAdminTouchSu),
+    shopAdminTouchSu,
+  );
+  const shopAdminDemoteSu = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.su.id)}`,
+    users.adminA.token,
+    { body: { role: "artist" }, prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot demote a platform admin",
+    blocked(shopAdminDemoteSu),
+    shopAdminDemoteSu,
+  );
+  const suSeedAfter = await serviceRows(
+    "users",
+    `id=eq.${enc(users.su.id)}&select=role,display_name,is_deleted`,
+  );
+  check(
+    "platform admin profile unchanged by shop admin",
+    suSeedAfter[0]?.role === "su" &&
+      suSeedAfter[0]?.display_name === users.su.displayName &&
+      suSeedAfter[0]?.is_deleted === false,
+    suSeedAfter,
+  );
+
+  const artistSuInsert = await userRest("POST", "users", users.artistA.token, {
+    body: {
+      id: extra.id,
+      org_id: null,
+      email: extra.email,
+      username: `extra-su-artist-${runId}`,
+      display_name: "Extra SU Artist",
+      role: "su",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "artist cannot add a platform admin",
+    artistSuInsert.status >= 400,
+    artistSuInsert,
+  );
+
+  const suPromote = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.artistA.id)}`,
+    users.su.token,
+    { body: { role: "su" }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot promote a shop user by profile edit",
+    blocked(suPromote),
+    suPromote,
+  );
+  const suPromoteWithOrgClear = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.artistA.id)}`,
+    users.su.token,
+    { body: { role: "su", org_id: null }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot promote a shop user by clearing their org",
+    blocked(suPromoteWithOrgClear),
+    suPromoteWithOrgClear,
+  );
+  const artistASuAttempt = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistA.id)}&select=role,org_id`,
+  );
+  check(
+    "artist A role and org unchanged by promotion attempts",
+    artistASuAttempt[0]?.role === "artist" &&
+      artistASuAttempt[0]?.org_id === orgA,
+    artistASuAttempt,
+  );
+
+  // Setup step: promote_platform_admin runs only for the service role.
+  const setupEmail = `${tag}-setup-platform@example.com`;
+  const setupBefore = await serviceRest("POST", "rpc/promote_platform_admin", {
+    body: { p_email: setupEmail },
+  });
+  check(
+    "platform admin setup is a safe no-op before the auth account exists",
+    setupBefore.status === 200 && setupBefore.data === false,
+    setupBefore,
+  );
+  const setupBeforeRows = await serviceRows(
+    "users",
+    `email=eq.${enc(setupEmail)}&select=id`,
+  );
+  check(
+    "platform admin setup creates no profile before the auth account exists",
+    setupBeforeRows.length === 0,
+    setupBeforeRows,
+  );
+
+  const setupAnon = await httpJson(restUrl("rpc/promote_platform_admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, "Content-Type": "application/json" },
+    body: { p_email: setupEmail },
+  });
+  check("anon cannot run platform admin setup", setupAnon.status >= 400, setupAnon);
+  const setupShopAdmin = await userRest(
+    "POST",
+    "rpc/promote_platform_admin",
+    users.adminA.token,
+    { body: { p_email: setupEmail } },
+  );
+  check(
+    "shop admin cannot run platform admin setup",
+    setupShopAdmin.status >= 400,
+    setupShopAdmin,
+  );
+  const setupArtist = await userRest(
+    "POST",
+    "rpc/promote_platform_admin",
+    users.artistA.token,
+    { body: { p_email: setupEmail } },
+  );
+  check("artist cannot run platform admin setup", setupArtist.status >= 400, setupArtist);
+
+  const mainAdminPassword = `Platform!${runId}-Aa1`;
+  const mainAdminCreated = await authAdmin("POST", "admin/users", {
+    body: { email: setupEmail, password: mainAdminPassword, email_confirm: true },
+  });
+  check(
+    "create platform admin setup auth account",
+    [200, 201].includes(mainAdminCreated.status) && Boolean(mainAdminCreated.data?.id),
+    mainAdminCreated,
+  );
+  const mainAdminId = mainAdminCreated.data.id;
+  createdAuthUserIds.add(mainAdminId);
+
+  const setupAfter = await serviceRest("POST", "rpc/promote_platform_admin", {
+    body: { p_email: setupEmail },
+  });
+  check(
+    "platform admin setup promotes the account once it exists",
+    setupAfter.status === 200 && setupAfter.data === true,
+    setupAfter,
+  );
+  const mainAdminRows = await serviceRows(
+    "users",
+    `id=eq.${enc(mainAdminId)}&select=email,role,org_id,is_deleted`,
+  );
+  check(
+    "setup platform admin profile has role su and no shop org",
+    mainAdminRows.length === 1 &&
+      mainAdminRows[0].email === setupEmail &&
+      mainAdminRows[0].role === "su" &&
+      mainAdminRows[0].org_id === null &&
+      mainAdminRows[0].is_deleted === false,
+    mainAdminRows,
+  );
+  createdUserProfileIds.add(mainAdminId);
+  const setupAgain = await serviceRest("POST", "rpc/promote_platform_admin", {
+    body: { p_email: setupEmail },
+  });
+  check(
+    "platform admin setup is idempotent",
+    setupAgain.status === 200 && setupAgain.data === true,
+    setupAgain,
+  );
+  const mainAdminToken = await signIn(setupEmail, mainAdminPassword);
+  check("setup platform admin can sign in", mainAdminToken.length > 20);
+
+  const promoteExisting = await createAuthUser("promote-existing");
+  createdUserProfileIds.add(promoteExisting.id);
+  await insertService("users", {
+    id: promoteExisting.id,
+    org_id: orgA,
+    email: promoteExisting.email,
+    username: `promote-${runId}`,
+    display_name: "Promote Existing",
+    role: "artist",
+    hourly_rate: 120,
+    is_deleted: false,
+  });
+  const promoteExistingCall = await serviceRest("POST", "rpc/promote_platform_admin", {
+    body: { p_email: ` ${promoteExisting.email.toUpperCase()} ` },
+  });
+  check(
+    "platform admin setup promotes an existing profile",
+    promoteExistingCall.status === 200 && promoteExistingCall.data === true,
+    promoteExistingCall,
+  );
+  const promotedRows = await serviceRows(
+    "users",
+    `id=eq.${enc(promoteExisting.id)}&select=role,org_id,display_name`,
+  );
+  check(
+    "promoted existing profile keeps its org and display name",
+    promotedRows[0]?.role === "su" &&
+      promotedRows[0]?.org_id === orgA &&
+      promotedRows[0]?.display_name === "Promote Existing",
+    promotedRows,
+  );
+  await serviceRest("DELETE", `users?id=eq.${enc(promoteExisting.id)}`);
+
+  // create-platform-admin: platform admins add other platform admins.
+  const createAdminAnon = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: {
+      email: `${tag}-anon-admin@example.com`,
+      password: "AnonPass123!",
+      displayName: "Anon Admin",
+    },
+  });
+  check(
+    "create-platform-admin requires a signed-in platform admin",
+    createAdminAnon.status === 401,
+    createAdminAnon,
+  );
+
+  const createAdminShopAdmin = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.adminA.token}` },
+    body: {
+      email: `${tag}-shop-admin-attempt@example.com`,
+      password: "ShopPass123!",
+      displayName: "Attempt",
+    },
+  });
+  check(
+    "shop admin cannot add a platform admin through the function",
+    createAdminShopAdmin.status === 403,
+    createAdminShopAdmin,
+  );
+
+  const createAdminArtist = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.artistA.token}` },
+    body: {
+      email: `${tag}-artist-attempt@example.com`,
+      password: "ArtistPass123!",
+      displayName: "Attempt",
+    },
+  });
+  check(
+    "artist cannot add a platform admin through the function",
+    createAdminArtist.status === 403,
+    createAdminArtist,
+  );
+
+  const deletedSu = await createAuthUser("deleted-su");
+  createdUserProfileIds.add(deletedSu.id);
+  await insertService("users", {
+    id: deletedSu.id,
+    org_id: null,
+    email: deletedSu.email,
+    username: `deleted-su-${runId}`,
+    display_name: "Deleted SU",
+    role: "su",
+    hourly_rate: 0,
+    is_deleted: true,
+  });
+  const deletedSuToken = await signIn(deletedSu.email, deletedSu.password);
+  const createAdminDeletedSu = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${deletedSuToken}` },
+    body: {
+      email: `${tag}-deleted-su-attempt@example.com`,
+      password: "DeletedPass123!",
+      displayName: "Attempt",
+    },
+  });
+  check(
+    "deleted platform admin cannot add a platform admin through the function",
+    createAdminDeletedSu.status === 403,
+    createAdminDeletedSu,
+  );
+
+  const teamAdminEmail = `${tag}-team-admin@example.com`;
+  const teamAdminPassword = `TeamPass!${runId}-Aa1`;
+  const createAdminOk = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: teamAdminEmail,
+      password: teamAdminPassword,
+      displayName: "Team Admin",
+    },
+  });
+  check(
+    "platform admin adds another platform admin through the function",
+    createAdminOk.status === 200 &&
+      createAdminOk.data?.success === true &&
+      /^[0-9a-f-]{36}$/i.test(createAdminOk.data?.userId ?? ""),
+    createAdminOk,
+  );
+  const teamAdminId = createAdminOk.data.userId;
+  createdAuthUserIds.add(teamAdminId);
+  createdUserProfileIds.add(teamAdminId);
+  const teamAdminRows = await serviceRows(
+    "users",
+    `id=eq.${enc(teamAdminId)}&select=email,role,org_id,display_name,is_deleted`,
+  );
+  check(
+    "new platform admin profile has role su and no shop org",
+    teamAdminRows.length === 1 &&
+      teamAdminRows[0].email === teamAdminEmail &&
+      teamAdminRows[0].role === "su" &&
+      teamAdminRows[0].org_id === null &&
+      teamAdminRows[0].display_name === "Team Admin" &&
+      teamAdminRows[0].is_deleted === false,
+    teamAdminRows,
+  );
+  const teamAdminToken = await signIn(teamAdminEmail, teamAdminPassword);
+  const teamAdminSecond = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${teamAdminToken}` },
+    body: {
+      email: `${tag}-team-admin-2@example.com`,
+      password: `TeamPass!${runId}-Bb2`,
+      displayName: "Team Admin 2",
+    },
+  });
+  check(
+    "new platform admin can add another platform admin",
+    teamAdminSecond.status === 200 && teamAdminSecond.data?.success === true,
+    teamAdminSecond,
+  );
+  if (teamAdminSecond.data?.userId) {
+    createdAuthUserIds.add(teamAdminSecond.data.userId);
+    createdUserProfileIds.add(teamAdminSecond.data.userId);
+  }
+
+  const createAdminDuplicate = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: teamAdminEmail,
+      password: "DuplicatePass123!",
+      displayName: "Duplicate",
+    },
+  });
+  check(
+    "create-platform-admin rejects a duplicate email",
+    createAdminDuplicate.status === 409,
+    createAdminDuplicate,
+  );
+  const createAdminBadEmail = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: "not-an-email",
+      password: "ValidPass123!",
+      displayName: "Bad Email",
+    },
+  });
+  check(
+    "create-platform-admin validates the email",
+    createAdminBadEmail.status === 400,
+    createAdminBadEmail,
+  );
+  const createAdminShortPassword = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: `${tag}-short-pass@example.com`,
+      password: "short",
+      displayName: "Short Pass",
+    },
+  });
+  check(
+    "create-platform-admin validates the password",
+    createAdminShortPassword.status === 400,
+    createAdminShortPassword,
+  );
 
   // -------------------------------------------------------------------------
   // Requests client policies.

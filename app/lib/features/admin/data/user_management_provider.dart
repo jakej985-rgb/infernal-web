@@ -13,6 +13,12 @@ Stream<List<domain.User>> allUsers(Ref ref) {
 }
 
 @riverpod
+Future<List<domain.User>> platformAdmins(Ref ref) {
+  final userService = ref.watch(userServiceProvider);
+  return userService.fetchPlatformAdmins();
+}
+
+@riverpod
 UserManagementService userManagementService(Ref ref) {
   return UserManagementService(ref);
 }
@@ -58,6 +64,35 @@ class UserManagementService {
       );
     } finally {
       // SupabaseClient doesn't require explicit disposal on standard HTTP clients
+    }
+  }
+
+  Future<void> createPlatformAdmin({
+    required String email,
+    required String password,
+    required String displayName,
+  }) async {
+    final client = Supabase.instance.client;
+    try {
+      await client.functions.invoke(
+        'create-platform-admin',
+        body: {
+          'email': email.trim().toLowerCase(),
+          'password': password,
+          'displayName': displayName.trim(),
+        },
+      );
+    } catch (e) {
+      String? message;
+      try {
+        final dynamic details = (e as dynamic).details;
+        if (details is Map && details['error'] is String) {
+          message = details['error'] as String;
+        } else if (details is String && details.isNotEmpty) {
+          message = details;
+        }
+      } catch (_) {}
+      throw Exception(message ?? e.toString());
     }
   }
 

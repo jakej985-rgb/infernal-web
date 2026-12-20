@@ -37,6 +37,20 @@ class UserService {
         });
   }
 
+  Future<List<domain.User>> fetchPlatformAdmins() async {
+    final client = sb.Supabase.instance.client;
+    final rows = await client
+        .from('users')
+        .select()
+        .eq('role', 'su')
+        .eq('is_deleted', false);
+    final list = <domain.User>[];
+    for (final row in rows) {
+      list.add(await _mapRowToUser(row, _idMapper));
+    }
+    return list;
+  }
+
   Future<domain.User?> getUserById(String uid, [String? orgId]) async {
     final client = sb.Supabase.instance.client;
     final row = await client.from('users').select().eq('id', uid).maybeSingle();
