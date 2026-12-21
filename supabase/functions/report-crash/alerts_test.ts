@@ -4,8 +4,10 @@ import {
   DEFAULT_ALERT_COOLDOWN_MINUTES,
   type FetchLike,
   hasCrashAlertChannel,
+  isCrashAlertRegression,
   notifyNewCrashReport,
   resolveAlertCooldownMinutes,
+  resolveCrashReportLink,
   resolveEmailConfig,
 } from "./alerts.ts";
 
@@ -218,16 +220,17 @@ Deno.test("hasCrashAlertChannel needs a complete alert channel", () => {
 
 Deno.test("notifyNewCrashReport sends nothing when no secret is set", async () => {
   const { calls, fetchImpl } = makeFetch();
-  await notifyNewCrashReport(
+  const outcome = await notifyNewCrashReport(
     { id: "id", errorMessage: "Boom" },
     { env: envFrom({}), fetchImpl },
   );
   assertEquals(calls.length, 0, "no requests");
+  assertEquals(outcome, { ok: true, error: null, channels: [] }, "outcome");
 });
 
 Deno.test("notifyNewCrashReport sends to chat and email when both are set", async () => {
   const { calls, fetchImpl } = makeFetch();
-  await notifyNewCrashReport(
+  const outcome = await notifyNewCrashReport(
     {
       id: "id-1",
       errorMessage: "Boom",
@@ -241,18 +244,25 @@ Deno.test("notifyNewCrashReport sends to chat and email when both are set", asyn
         RESEND_API_KEY: "re_test_key",
         CRASH_ALERT_EMAIL_TO: "ops@example.com, owner@example.com",
         CRASH_ALERT_EMAIL_FROM: "Infernal Alerts <alerts@example.com>",
+        CRASH_ALERT_DASHBOARD_URL: "https://app.example.com/",
       }),
       fetchImpl,
     },
   );
 
   assertEquals(calls.length, 2, "two requests");
+  assertEquals(outcome.ok, true, "outcome is ok");
+  assertEquals(outcome.channels.length, 2, "two channel results");
   const chat = calls.find((call) => call.url.includes("hooks.slack.com"));
   assert(chat !== undefined, "chat request exists");
   const chatText = String(chat!.body.text ?? "");
   assert(chatText.length > 0, "chat text exists");
   assert(chatText.includes("New crash report"), "chat has title");
   assert(chatText.includes("Report ID: id-1"), "chat has report id");
+  assert(
+    chatText.includes("Review it: https://app.example.com/admin/crash-reports"),
+    "chat has the Crash Reports link",
+  );
   assert(!chatText.includes("re_test_key"), "chat has no api key");
 
   const email = calls.find((call) =>
@@ -302,7 +312,7 @@ Deno.test("chat failure does not stop email or throw", async () => {
     url.includes("hooks.slack.com") ? 503 : 200
   );
   const errors: string[] = [];
-  await notifyNewCrashReport(
+  const outcome = await notifyNewCrashReport(
     { id: "id-3", errorMessage: "Boom" },
     {
       env: envFrom({
@@ -314,10 +324,11 @@ Deno.test("chat failure does not stop email or throw", async () => {
       }),
       fetchImpl,
       logError: (message) => errors.push(message),
+      retryDelayMs: 0,
     },
   );
 
-  assertEquals(calls.length, 2, "email still sent");
+  assertEquals(calls.length, 3, "chat retried once, email still sent");
   assert(
     calls.some((call) => call.url === "https://api.resend.com/emails"),
     "email request",
@@ -325,6 +336,17 @@ Deno.test("chat failure does not stop email or throw", async () => {
   assertEquals(errors.length, 1, "one error logged");
   assert(errors[0].includes("HTTP 503"), "error has status");
   assert(!errors[0].includes("secret-token"), "error has no webhook token");
+  assertEquals(outcome.ok, false, "outcome is failed");
+  assertEquals(
+    outcome.error,
+    "chat: HTTP 503",
+    "outcome keeps the channel error",
+  );
+  assertEquals(
+    outcome.channels.map((channel) => [channel.channel, channel.ok]),
+    [["chat", false], ["email", true]],
+    "channel results",
+  );
 });
 
 Deno.test("partial email settings are skipped with a warning", async () => {
@@ -345,9 +367,12 @@ Deno.test("partial email settings are skipped with a warning", async () => {
 });
 
 Deno.test("email failure is logged and does not throw", async () => {
-  const { fetchImpl } = makeFetch(() => 422, '{"message":"invalid from"}');
+  const { calls, fetchImpl } = makeFetch(
+    () => 422,
+    '{"message":"invalid from"}',
+  );
   const errors: string[] = [];
-  await notifyNewCrashReport(
+  const outcome = await notifyNewCrashReport(
     { id: "id-5", errorMessage: "Boom" },
     {
       env: envFrom({
@@ -357,10 +382,124 @@ Deno.test("email failure is logged and does not throw", async () => {
       }),
       fetchImpl,
       logError: (message) => errors.push(message),
+      retryDelayMs: 0,
     },
   );
 
+  assertEquals(calls.length, 2, "email retried once");
   assertEquals(errors.length, 1, "one error logged");
   assert(errors[0].includes("HTTP 422"), "error has status");
   assert(errors[0].includes("invalid from"), "error has response detail");
+  assertEquals(outcome.ok, false, "outcome is failed");
+  assert(outcome.error!.includes("HTTP 422"), "outcome has status");
+  assert(outcome.error!.includes("invalid from"), "outcome has detail");
+});
+
+Deno.test("notifyNewCrashReport retries a failed channel once", async () => {
+  let attempts = 0;
+  const { calls, fetchImpl } = makeFetch(() => (attempts++ === 0 ? 503 : 200));
+  const errors: string[] = [];
+  const outcome = await notifyNewCrashReport(
+    { id: "id-6", errorMessage: "Boom" },
+    {
+      env: envFrom({
+        CRASH_ALERT_WEBHOOK_URL: "https://hooks.slack.com/services/T/B/X",
+      }),
+      fetchImpl,
+      logError: (message) => errors.push(message),
+      retryDelayMs: 0,
+    },
+  );
+
+  assertEquals(calls.length, 2, "two attempts");
+  assertEquals(errors.length, 0, "no error logged after the retry");
+  assertEquals(outcome.ok, true, "outcome is ok");
+  assertEquals(
+    outcome.channels,
+    [{ channel: "chat", ok: true, error: null }],
+    "channel result",
+  );
+});
+
+Deno.test("notifyNewCrashReport falls back to the plain review line", async () => {
+  const { calls, fetchImpl } = makeFetch();
+  await notifyNewCrashReport(
+    { id: "id-7", errorMessage: "Boom" },
+    {
+      env: envFrom({
+        CRASH_ALERT_WEBHOOK_URL: "https://hooks.slack.com/services/T/B/X",
+      }),
+      fetchImpl,
+    },
+  );
+  const chatText = String(calls[0].body.text ?? "");
+  assert(
+    chatText.includes(
+      "Open the Crash Reports page in the admin dashboard to review it.",
+    ),
+    "default review line",
+  );
+  assert(!chatText.includes("Review it:"), "no link line");
+});
+
+Deno.test("buildCrashAlertText includes the link when given", () => {
+  const text = buildCrashAlertText(
+    { id: "id", errorMessage: "Boom" },
+    "https://app.example.com/admin/crash-reports",
+  );
+  assert(
+    text.includes("Review it: https://app.example.com/admin/crash-reports"),
+    "link line",
+  );
+  assert(
+    !text.includes("Open the Crash Reports page"),
+    "default line is replaced",
+  );
+});
+
+Deno.test("resolveCrashReportLink builds a safe Crash Reports link", () => {
+  assertEquals(
+    resolveCrashReportLink(
+      envFrom({ CRASH_ALERT_DASHBOARD_URL: "https://app.example.com/" }),
+    ),
+    "https://app.example.com/admin/crash-reports",
+    "trailing slash",
+  );
+  assertEquals(
+    resolveCrashReportLink(
+      envFrom({ CRASH_ALERT_DASHBOARD_URL: "https://app.example.com/base" }),
+    ),
+    "https://app.example.com/base/admin/crash-reports",
+    "base path",
+  );
+  assertEquals(
+    resolveCrashReportLink(envFrom({ CRASH_ALERT_DASHBOARD_URL: " " })),
+    null,
+    "missing url",
+  );
+  assertEquals(
+    resolveCrashReportLink(
+      envFrom({ CRASH_ALERT_DASHBOARD_URL: "javascript:alert(1)" }),
+    ),
+    null,
+    "non-http url",
+  );
+  assertEquals(
+    resolveCrashReportLink(
+      envFrom({ CRASH_ALERT_DASHBOARD_URL: "not a url" }),
+    ),
+    null,
+    "bad url",
+  );
+});
+
+Deno.test("isCrashAlertRegression needs only resolved reports before", () => {
+  assertEquals(isCrashAlertRegression([]), false, "empty group");
+  assertEquals(isCrashAlertRegression([true, true]), true, "all resolved");
+  assertEquals(
+    isCrashAlertRegression([true, false]),
+    false,
+    "open report in group",
+  );
+  assertEquals(isCrashAlertRegression([false]), false, "open group");
 });

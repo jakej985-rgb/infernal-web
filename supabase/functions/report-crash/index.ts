@@ -2,6 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   hasCrashAlertChannel,
+  isCrashAlertRegression,
   logPartialEmailSetup,
   notifyNewCrashReport,
   resolveAlertCooldownMinutes,
@@ -174,7 +175,9 @@ serve(async (req: Request) => {
 
     // Send optional alerts after the report is stored. Duplicates and
     // rate-limited requests return above and never send an alert. Alerts are
-    // limited to one per error group until the cooldown time has passed.
+    // limited to one per error group until the cooldown time has passed. A
+    // regression in a fully resolved group skips the cooldown. A failed send
+    // frees the cooldown so the next report in the group can alert again.
     const getEnv = (name: string) => Deno.env.get(name);
     const alertPromise = (async () => {
       if (!hasCrashAlertChannel(getEnv)) {
@@ -184,16 +187,44 @@ serve(async (req: Request) => {
 
       const groupKey = await sha256Hex(rawMessage);
       const cooldownSeconds = resolveAlertCooldownMinutes(getEnv) * 60;
+
+      // A new report in a group that was fully resolved before this report
+      // is a regression. Regressions skip the cooldown.
+      let force = false;
+      const { data: previousReports, error: regressionError } =
+        await supabaseAdmin
+          .from("crash_reports")
+          .select("resolved")
+          .eq("error_message", rawMessage)
+          .neq("id", stored.id);
+      if (regressionError) {
+        console.warn(
+          "report-crash regression check failed:",
+          regressionError.message,
+        );
+      } else {
+        force = isCrashAlertRegression(
+          (previousReports ?? []).map((
+            row: { resolved?: boolean | null },
+          ) => row.resolved === true),
+        );
+      }
+
       const { data: claimed, error: claimError } = await supabaseAdmin.rpc(
         "claim_crash_alert",
-        { p_group_key: groupKey, p_cooldown_seconds: cooldownSeconds },
+        {
+          p_group_key: groupKey,
+          p_cooldown_seconds: cooldownSeconds,
+          p_error_message: rawMessage,
+          p_force: force,
+        },
       );
       if (claimError) {
         throw new Error(`alert cooldown check failed: ${claimError.message}`);
       }
       if (claimed !== true) return;
 
-      await notifyNewCrashReport({
+      const outcome = await notifyNewCrashReport({
         id: String(stored.id),
         errorMessage: rawMessage,
         platform,
@@ -201,6 +232,34 @@ serve(async (req: Request) => {
         route,
         occurredAt: new Date().toISOString(),
       });
+
+      const attemptedAt = new Date().toISOString();
+      const stateUpdate = outcome.ok
+        ? {
+          last_status: "sent",
+          last_error: null,
+          last_attempt_at: attemptedAt,
+        }
+        : {
+          last_status: "failed",
+          last_error: outcome.error,
+          last_attempt_at: attemptedAt,
+          // Old time frees the cooldown for the next report in this group.
+          last_alerted_at: new Date(0).toISOString(),
+        };
+      const { error: stateError } = await supabaseAdmin
+        .from("crash_alert_state")
+        .update(stateUpdate)
+        .eq("group_key", groupKey);
+      if (stateError) {
+        console.warn(
+          "report-crash alert state save failed:",
+          stateError.message,
+        );
+      }
+      if (!outcome.ok) {
+        throw new Error(`alert send failed: ${outcome.error}`);
+      }
     })().catch((error) => {
       console.error(
         "report-crash alert error:",

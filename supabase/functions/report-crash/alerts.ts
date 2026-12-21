@@ -4,6 +4,7 @@
 //   Chat:     CRASH_ALERT_WEBHOOK_URL (Slack, Discord, or Google Chat webhook)
 //   Email:    RESEND_API_KEY, CRASH_ALERT_EMAIL_TO, CRASH_ALERT_EMAIL_FROM
 //   Cooldown: CRASH_ALERT_COOLDOWN_MINUTES (default 60)
+//   Link:     CRASH_ALERT_DASHBOARD_URL (optional app base URL)
 //
 // Alerts are best effort. A failed alert must never stop crash report storage.
 
@@ -29,18 +30,33 @@ export type EmailConfig = {
   recipients: string[];
 };
 
+export type AlertChannelOutcome = {
+  channel: "chat" | "email";
+  ok: boolean;
+  error: string | null;
+};
+
+export type AlertOutcome = {
+  ok: boolean;
+  error: string | null;
+  channels: AlertChannelOutcome[];
+};
+
 type NotifyOptions = {
   env?: AlertEnv;
   fetchImpl?: FetchLike;
   logError?: AlertLogger;
   logWarn?: AlertLogger;
+  retryDelayMs?: number;
 };
 
 const ALERT_TIMEOUT_MS = 5000;
+const ALERT_RETRY_DELAY_MS = 1000;
 const MAX_ERROR_PREVIEW = 300;
 const MAX_CHAT_TEXT = 4000;
 const MAX_DISCORD_TEXT = 2000;
 const RESEND_API_URL = "https://api.resend.com/emails";
+const CRASH_REPORTS_PATH = "/admin/crash-reports";
 export const DEFAULT_ALERT_COOLDOWN_MINUTES = 60;
 const MAX_ALERT_COOLDOWN_MINUTES = 43200;
 
@@ -63,7 +79,33 @@ export function resolveAlertCooldownMinutes(env: AlertEnv): number {
   return minutes;
 }
 
-export function buildCrashAlertText(report: CrashAlertReport): string {
+// Link to the Crash Reports page, or null when the base URL is missing or not
+// http(s).
+export function resolveCrashReportLink(env: AlertEnv): string | null {
+  const raw = clean(env("CRASH_ALERT_DASHBOARD_URL"));
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+  const basePath = url.pathname.replace(/\/+$/, "");
+  return `${url.origin}${basePath}${CRASH_REPORTS_PATH}`;
+}
+
+// A regression is a new report in a group that only had resolved reports
+// before this report.
+export function isCrashAlertRegression(previousResolved: boolean[]): boolean {
+  return previousResolved.length > 0 &&
+    previousResolved.every((resolved) => resolved === true);
+}
+
+export function buildCrashAlertText(
+  report: CrashAlertReport,
+  link?: string | null,
+): string {
   const error = collapse(report.errorMessage);
   const preview = error.length > MAX_ERROR_PREVIEW
     ? `${error.slice(0, MAX_ERROR_PREVIEW - 3)}...`
@@ -84,9 +126,14 @@ export function buildCrashAlertText(report: CrashAlertReport): string {
   if (appVersion) lines.push(`App version: ${appVersion}`);
   if (route) lines.push(`Route: ${route}`);
   if (occurredAt) lines.push(`Time: ${occurredAt}`);
-  lines.push(
-    "Open the Crash Reports page in the admin dashboard to review it.",
-  );
+  const cleanLink = clean(link);
+  if (cleanLink) {
+    lines.push(`Review it: ${cleanLink}`);
+  } else {
+    lines.push(
+      "Open the Crash Reports page in the admin dashboard to review it.",
+    );
+  }
 
   return lines.join("\n");
 }
@@ -218,6 +265,27 @@ async function sendEmailAlert(
   }
 }
 
+// Runs one channel. A failed send is tried once more after a short pause.
+async function runChannel(
+  channel: "chat" | "email",
+  send: () => Promise<void>,
+  retryDelayMs: number,
+): Promise<AlertChannelOutcome> {
+  let lastError = "Unknown error";
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await send();
+      return { channel, ok: true, error: null };
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      if (attempt === 0 && retryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      }
+    }
+  }
+  return { channel, ok: false, error: lastError };
+}
+
 function defaultEnv(name: string): string | undefined {
   return typeof Deno !== "undefined" ? Deno.env.get(name) : undefined;
 }
@@ -225,7 +293,7 @@ function defaultEnv(name: string): string | undefined {
 export async function notifyNewCrashReport(
   report: CrashAlertReport,
   options: NotifyOptions = {},
-): Promise<void> {
+): Promise<AlertOutcome> {
   const env = options.env ?? defaultEnv;
   const fetchImpl: FetchLike = options.fetchImpl ??
     ((input, init) => fetch(input, init));
@@ -233,17 +301,19 @@ export async function notifyNewCrashReport(
     ((message: string) => console.error(message));
   const logWarn = options.logWarn ??
     ((message: string) => console.warn(message));
+  const retryDelayMs = options.retryDelayMs ?? ALERT_RETRY_DELAY_MS;
 
-  const text = buildCrashAlertText(report);
-  const jobs: Promise<void>[] = [];
+  const text = buildCrashAlertText(report, resolveCrashReportLink(env));
+  const jobs: Promise<AlertChannelOutcome>[] = [];
 
   const webhookUrl = clean(env("CRASH_ALERT_WEBHOOK_URL"));
   if (webhookUrl) {
     jobs.push(
-      sendChatAlert(webhookUrl, text, fetchImpl).catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error);
-        logError(`Crash chat alert failed: ${detail}`);
-      }),
+      runChannel(
+        "chat",
+        () => sendChatAlert(webhookUrl, text, fetchImpl),
+        retryDelayMs,
+      ),
     );
   }
 
@@ -251,12 +321,27 @@ export async function notifyNewCrashReport(
   logPartialEmailSetup(env, logWarn);
   if (emailConfig) {
     jobs.push(
-      sendEmailAlert(emailConfig, text, report, fetchImpl).catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error);
-        logError(`Crash email alert failed: ${detail}`);
-      }),
+      runChannel(
+        "email",
+        () => sendEmailAlert(emailConfig, text, report, fetchImpl),
+        retryDelayMs,
+      ),
     );
   }
 
-  await Promise.all(jobs);
+  const channels = await Promise.all(jobs);
+  const failed = channels.filter((channel) => !channel.ok);
+  for (const channel of failed) {
+    logError(`Crash ${channel.channel} alert failed: ${channel.error}`);
+  }
+
+  return {
+    ok: failed.length === 0,
+    error: failed.length === 0
+      ? null
+      : failed.map((channel) => `${channel.channel}: ${channel.error}`).join(
+        "; ",
+      ),
+    channels,
+  };
 }

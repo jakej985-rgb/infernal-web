@@ -1291,22 +1291,25 @@ async function main() {
     suStoreCrashRpc,
   );
 
-  // Alert cooldown state: private to the service role.
-  for (const [label, request] of [
-    ["shop admin", () =>
-      userRest("GET", "crash_alert_state?select=*", users.adminA.token)],
-    ["platform admin", () =>
-      userRest("GET", "crash_alert_state?select=*", users.su.token)],
-  ]) {
-    const response = await request();
-    check(`${label} cannot read crash alert state`, blocked(response), response);
-  }
+  // Alert state: platform admins read it; only the service role writes it.
+  const shopAlertState = await userRest(
+    "GET",
+    "crash_alert_state?select=*",
+    users.adminA.token,
+  );
+  check(
+    "shop admin cannot read crash alert state",
+    blocked(shopAlertState),
+    shopAlertState,
+  );
 
   const crashAlertGroupKey = `${tag}-alert-group-${runId}`;
   createdAlertGroupKeys.add(crashAlertGroupKey);
+  const crashAlertErrorMessage = `Alert test crash ${runId}`;
   const crashAlertRpcBody = {
     p_group_key: crashAlertGroupKey,
     p_cooldown_seconds: 3600,
+    p_error_message: crashAlertErrorMessage,
   };
   const anonClaimCrashAlert = await anonRest("POST", "rpc/claim_crash_alert", {
     body: crashAlertRpcBody,
@@ -1348,6 +1351,38 @@ async function main() {
     firstCrashAlertClaim.status === 200 && firstCrashAlertClaim.data === true,
     firstCrashAlertClaim,
   );
+  const alertStateRows = await userRest(
+    "GET",
+    `crash_alert_state?group_key=eq.${enc(crashAlertGroupKey)}&select=group_key,error_message,last_alerted_at,last_status,last_error,last_attempt_at`,
+    users.su.token,
+  );
+  check(
+    "platform admin reads crash alert state",
+    alertStateRows.status === 200 &&
+      alertStateRows.data.length === 1 &&
+      alertStateRows.data[0].error_message === crashAlertErrorMessage &&
+      Boolean(alertStateRows.data[0].last_alerted_at),
+    alertStateRows,
+  );
+  const suAlertStateUpdate = await userRest(
+    "PATCH",
+    `crash_alert_state?group_key=eq.${enc(crashAlertGroupKey)}`,
+    users.su.token,
+    { body: { last_status: "sent" }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot update crash alert state",
+    blocked(suAlertStateUpdate),
+    suAlertStateUpdate,
+  );
+  const anonAlertStateInsert = await anonRest("POST", "crash_alert_state", {
+    body: { group_key: `${tag}-anon-alert` },
+  });
+  check(
+    "anon cannot insert crash alert state",
+    anonAlertStateInsert.status >= 400,
+    anonAlertStateInsert,
+  );
   const quietCrashAlertClaim = await serviceRest(
     "POST",
     "rpc/claim_crash_alert",
@@ -1357,6 +1392,16 @@ async function main() {
     "crash alert group stays quiet during cooldown",
     quietCrashAlertClaim.status === 200 && quietCrashAlertClaim.data === false,
     quietCrashAlertClaim,
+  );
+  const forcedCrashAlertClaim = await serviceRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    { body: { ...crashAlertRpcBody, p_force: true } },
+  );
+  check(
+    "forced claim alerts during cooldown for a regression",
+    forcedCrashAlertClaim.status === 200 && forcedCrashAlertClaim.data === true,
+    forcedCrashAlertClaim,
   );
   const agedCrashAlertState = await serviceRest(
     "PATCH",
@@ -1665,6 +1710,38 @@ async function main() {
       reopenCrash.data[0].resolved_at === null,
     reopenCrash,
   );
+  const bulkResolve = await userRest(
+    "PATCH",
+    `crash_reports?id=in.(${enc(anonCrashId)},${enc(userCrashId)})`,
+    users.su.token,
+    {
+      body: { resolved: true, resolved_at: new Date().toISOString() },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin can resolve a group of crash reports",
+    bulkResolve.status === 200 &&
+      bulkResolve.data.length === 2 &&
+      bulkResolve.data.every((row) => row.resolved === true),
+    bulkResolve,
+  );
+  const bulkReopen = await userRest(
+    "PATCH",
+    `crash_reports?id=in.(${enc(anonCrashId)},${enc(userCrashId)})`,
+    users.su.token,
+    {
+      body: { resolved: false, resolved_at: null },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin can reopen a group of crash reports",
+    bulkReopen.status === 200 &&
+      bulkReopen.data.length === 2 &&
+      bulkReopen.data.every((row) => row.resolved === false),
+    bulkReopen,
+  );
   const tamperCrash = await userRest(
     "PATCH",
     `crash_reports?id=eq.${enc(anonCrashId ?? "")}`,
@@ -1804,6 +1881,65 @@ async function main() {
     "crash report deleted by new platform admin is gone",
     deletedTeamCrashRows.length === 0,
     deletedTeamCrashRows,
+  );
+
+  // Old resolved reports can be cleaned up with existing delete rights.
+  const oldResolvedCrash = await insertService("crash_reports", {
+    error_message: `Old resolved crash ${runId}`,
+    resolved: true,
+    resolved_at: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000).toISOString(),
+    created_at: new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString(),
+  });
+  const oldResolvedRow = Array.isArray(oldResolvedCrash)
+    ? oldResolvedCrash[0]
+    : oldResolvedCrash;
+  const oldResolvedCrashId = oldResolvedRow?.id;
+  if (oldResolvedCrashId) createdCrashReportIds.add(oldResolvedCrashId);
+  const recentResolvedCrash = await insertService("crash_reports", {
+    error_message: `Recent resolved crash ${runId}`,
+    resolved: true,
+    resolved_at: new Date().toISOString(),
+  });
+  const recentResolvedRow = Array.isArray(recentResolvedCrash)
+    ? recentResolvedCrash[0]
+    : recentResolvedCrash;
+  const recentResolvedCrashId = recentResolvedRow?.id;
+  if (recentResolvedCrashId) createdCrashReportIds.add(recentResolvedCrashId);
+  const pruneCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+    .toISOString();
+  const pruneFilter = `crash_reports?resolved=eq.true&resolved_at=lt.${enc(pruneCutoff)}`;
+  const shopPrune = await userRest(
+    "DELETE",
+    pruneFilter,
+    users.adminA.token,
+    { prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot clean up old resolved crash reports",
+    blocked(shopPrune),
+    shopPrune,
+  );
+  const suPrune = await userRest(
+    "DELETE",
+    pruneFilter,
+    users.su.token,
+    { prefer: "return=representation" },
+  );
+  check(
+    "platform admin can clean up old resolved crash reports",
+    suPrune.status === 200 &&
+      suPrune.data.some((row) => row.id === oldResolvedCrashId) &&
+      !suPrune.data.some((row) => row.id === recentResolvedCrashId),
+    suPrune,
+  );
+  const remainingRecentResolved = await serviceRows(
+    "crash_reports",
+    `id=eq.${enc(recentResolvedCrashId ?? "")}&select=id`,
+  );
+  check(
+    "recent resolved crash report is kept by cleanup",
+    remainingRecentResolved.length === 1,
+    remainingRecentResolved,
   );
 
   // -------------------------------------------------------------------------

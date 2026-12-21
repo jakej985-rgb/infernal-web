@@ -174,13 +174,47 @@ final platformShopRequestsProvider =
   }).toList();
 });
 
-/// Crash reports, newest first. Readable by platform admins through RLS.
+/// Last alert result for one crash error group.
+class CrashAlertState {
+  final String errorMessage;
+  final DateTime? lastAlertedAt;
+  final DateTime? lastAttemptAt;
+  final String? lastStatus;
+  final String? lastError;
+
+  const CrashAlertState({
+    required this.errorMessage,
+    this.lastAlertedAt,
+    this.lastAttemptAt,
+    this.lastStatus,
+    this.lastError,
+  });
+
+  bool get failed => lastStatus == 'failed';
+
+  factory CrashAlertState.fromRow(Map<String, dynamic> row) {
+    final error = row['error_message'];
+    final status = row['last_status'];
+    final lastError = row['last_error'];
+    return CrashAlertState(
+      errorMessage: error is String ? error.trim() : '',
+      lastAlertedAt: _parseTime(row['last_alerted_at']),
+      lastAttemptAt: _parseTime(row['last_attempt_at']),
+      lastStatus: status is String && status.isNotEmpty ? status : null,
+      lastError: lastError is String && lastError.isNotEmpty ? lastError : null,
+    );
+  }
+}
+
+/// Crash reports without stack traces, newest first. Readable by platform
+/// admins through RLS. Load the stack trace with [fetchCrashReport] when a
+/// report is opened.
 final crashReportsProvider = FutureProvider<List<CrashReport>>((ref) async {
   final rows = await sb.Supabase.instance.client
       .from('crash_reports')
       .select(
         'id, created_at, app_version, platform, route, user_email, '
-        'error_message, stack_trace, resolved',
+        'error_message, resolved',
       )
       .order('created_at', ascending: false);
   return rows
@@ -188,15 +222,99 @@ final crashReportsProvider = FutureProvider<List<CrashReport>>((ref) async {
       .toList();
 });
 
+/// Crash alert state per error group, keyed by trimmed error message.
+/// Readable by platform admins through RLS. Writes are service role only.
+final crashAlertStatesProvider =
+    FutureProvider<Map<String, CrashAlertState>>((ref) async {
+  final rows = await sb.Supabase.instance.client
+      .from('crash_alert_state')
+      .select(
+        'error_message, last_alerted_at, last_attempt_at, last_status, '
+        'last_error',
+      )
+      .not('error_message', 'is', null);
+  final states = <String, CrashAlertState>{};
+  for (final row in rows) {
+    final state = CrashAlertState.fromRow(Map<String, dynamic>.from(row));
+    if (state.errorMessage.isNotEmpty) states[state.errorMessage] = state;
+  }
+  return states;
+});
+
+/// Loads one full crash report, including its stack trace.
+Future<CrashReport> fetchCrashReport(String id) async {
+  final row = await sb.Supabase.instance.client
+      .from('crash_reports')
+      .select(
+        'id, created_at, app_version, platform, route, user_email, '
+        'error_message, stack_trace, resolved',
+      )
+      .eq('id', id)
+      .single();
+  return CrashReport.fromRow(Map<String, dynamic>.from(row));
+}
+
 /// Marks a crash report resolved or reopens it. RLS allows platform admins only.
-Future<void> setCrashReportResolved(String id, bool resolved) async {
+Future<void> setCrashReportResolved(String id, bool resolved) =>
+    setCrashReportsResolved([id], resolved);
+
+/// Marks several crash reports resolved or reopens them.
+Future<void> setCrashReportsResolved(
+  Iterable<String> ids,
+  bool resolved,
+) async {
+  final list = ids.toList();
+  if (list.isEmpty) return;
   await sb.Supabase.instance.client.from('crash_reports').update({
     'resolved': resolved,
     'resolved_at': resolved ? DateTime.now().toUtc().toIso8601String() : null,
-  }).eq('id', id);
+  }).inFilter('id', list);
 }
 
 /// Deletes a crash report. RLS allows platform admins only.
-Future<void> deleteCrashReport(String id) async {
-  await sb.Supabase.instance.client.from('crash_reports').delete().eq('id', id);
+Future<void> deleteCrashReport(String id) => deleteCrashReports([id]);
+
+/// Deletes several crash reports.
+Future<void> deleteCrashReports(Iterable<String> ids) async {
+  final list = ids.toList();
+  if (list.isEmpty) return;
+  await sb.Supabase.instance.client
+      .from('crash_reports')
+      .delete()
+      .inFilter('id', list);
 }
+
+/// Deletes resolved crash reports resolved before [cutoff].
+/// Returns the number of deleted reports.
+Future<int> deleteResolvedCrashReportsBefore(DateTime cutoff) async {
+  final rows = await sb.Supabase.instance.client
+      .from('crash_reports')
+      .delete()
+      .eq('resolved', true)
+      .lt('resolved_at', cutoff.toUtc().toIso8601String())
+      .select('id');
+  return rows.length;
+}
+
+/// Crash report actions. Pages read this provider so tests can replace it.
+class CrashReportActions {
+  const CrashReportActions();
+
+  Future<CrashReport> fetchFull(String id) => fetchCrashReport(id);
+
+  Future<void> setResolved(String id, bool resolved) =>
+      setCrashReportResolved(id, resolved);
+
+  Future<void> delete(String id) => deleteCrashReport(id);
+
+  Future<void> setGroupResolved(Iterable<String> ids, bool resolved) =>
+      setCrashReportsResolved(ids, resolved);
+
+  Future<void> deleteGroup(Iterable<String> ids) => deleteCrashReports(ids);
+
+  Future<int> deleteResolvedBefore(DateTime cutoff) =>
+      deleteResolvedCrashReportsBefore(cutoff);
+}
+
+final crashReportActionsProvider =
+    Provider<CrashReportActions>((ref) => const CrashReportActions());
