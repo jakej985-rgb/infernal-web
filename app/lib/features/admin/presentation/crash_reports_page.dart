@@ -89,6 +89,7 @@ class CrashReportsPage extends ConsumerWidget {
     }
 
     final reportsAsync = ref.watch(crashReportsProvider);
+    final isNarrow = MediaQuery.sizeOf(context).width < 800;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -96,6 +97,13 @@ class CrashReportsPage extends ConsumerWidget {
         title: const Text('CRASH REPORTS'),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
+        leading: isNarrow
+            ? IconButton(
+                tooltip: 'Open navigation menu',
+                icon: const Icon(Icons.menu),
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              )
+            : null,
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -134,31 +142,38 @@ class CrashReportsPage extends ConsumerWidget {
                 // The error state shows the failure with a retry button.
               }
             },
-            child: ListView.separated(
-              padding: const EdgeInsets.all(InfernalSpacing.md),
-              itemCount: groups.length + 1,
-              separatorBuilder: (_, _) =>
-                  const SizedBox(height: InfernalSpacing.sm),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Text(
-                    '$groupLabel · $reportLabel',
-                    style: const TextStyle(
-                      color: InfernalColors.textMuted,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  );
-                }
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                child: ListView.separated(
+                  padding: const EdgeInsets.all(InfernalSpacing.md),
+                  itemCount: groups.length + 1,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: InfernalSpacing.sm),
+                  itemBuilder: (context, index) {
+                    if (index == 0) {
+                      return Text(
+                        '$groupLabel · $reportLabel',
+                        style: const TextStyle(
+                          color: InfernalColors.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      );
+                    }
 
-                final group = groups[index - 1];
-                return _CrashGroupCard(
-                  group: group,
-                  onShowDetails: (report) => _showDetails(context, ref, report),
-                  onDeleteReport: (report) =>
-                      _deleteReport(context, ref, report),
-                );
-              },
+                    final group = groups[index - 1];
+                    return _CrashGroupCard(
+                      key: PageStorageKey<String>(group.errorMessage),
+                      group: group,
+                      onShowDetails: (report) =>
+                          _showDetails(context, ref, report),
+                      onDeleteReport: (report) =>
+                          _deleteReport(context, ref, report),
+                    );
+                  },
+                ),
+              ),
             ),
           );
         },
@@ -196,6 +211,7 @@ class CrashReportsPage extends ConsumerWidget {
 
 class _CrashGroupCard extends StatelessWidget {
   const _CrashGroupCard({
+    super.key,
     required this.group,
     required this.onShowDetails,
     required this.onDeleteReport,
@@ -495,6 +511,10 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
       canPop: !_isSaving,
       child: AlertDialog(
         backgroundColor: InfernalColors.surface,
+        insetPadding: const EdgeInsets.symmetric(
+          horizontal: InfernalSpacing.md,
+          vertical: InfernalSpacing.lg,
+        ),
         title: Row(
           children: [
             const Expanded(
