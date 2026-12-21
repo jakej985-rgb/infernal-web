@@ -78,6 +78,7 @@ const shopTwoName = `Test Shop Two ${runId}`;
 const createdOrgIds = new Set([anonOrg]);
 const createdRequestIds = new Set();
 const createdCrashReportIds = new Set();
+const createdAlertGroupKeys = new Set();
 const createdAuthUserIds = new Set();
 const createdUserProfileIds = new Set();
 let passed = 0;
@@ -256,6 +257,9 @@ async function cleanup() {
   for (const crashId of createdCrashReportIds) {
     await del("crash_reports", `id=eq.${enc(crashId)}`);
   }
+  for (const groupKey of createdAlertGroupKeys) {
+    await del("crash_alert_state", `group_key=eq.${enc(groupKey)}`);
+  }
   for (const orgId of createdOrgIds) {
     await del("settings", `org_id=eq.${enc(orgId)}`);
     await del("users", `org_id=eq.${enc(orgId)}`);
@@ -361,7 +365,7 @@ async function main() {
   // -------------------------------------------------------------------------
   // Anonymous access is blocked.
   // -------------------------------------------------------------------------
-  for (const table of ["organizations", "settings", "users", "requests", "crash_reports"]) {
+  for (const table of ["organizations", "settings", "users", "requests", "crash_reports", "crash_alert_state"]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(`anon GET ${table} returns no rows`, blocked(response), response);
   }
@@ -1285,6 +1289,108 @@ async function main() {
     "platform admin cannot call store_crash_report",
     suStoreCrashRpc.status >= 400,
     suStoreCrashRpc,
+  );
+
+  // Alert cooldown state: private to the service role.
+  for (const [label, request] of [
+    ["shop admin", () =>
+      userRest("GET", "crash_alert_state?select=*", users.adminA.token)],
+    ["platform admin", () =>
+      userRest("GET", "crash_alert_state?select=*", users.su.token)],
+  ]) {
+    const response = await request();
+    check(`${label} cannot read crash alert state`, blocked(response), response);
+  }
+
+  const crashAlertGroupKey = `${tag}-alert-group-${runId}`;
+  createdAlertGroupKeys.add(crashAlertGroupKey);
+  const crashAlertRpcBody = {
+    p_group_key: crashAlertGroupKey,
+    p_cooldown_seconds: 3600,
+  };
+  const anonClaimCrashAlert = await anonRest("POST", "rpc/claim_crash_alert", {
+    body: crashAlertRpcBody,
+  });
+  check(
+    "anon cannot call claim_crash_alert",
+    anonClaimCrashAlert.status >= 400,
+    anonClaimCrashAlert,
+  );
+  const shopClaimCrashAlert = await userRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    users.adminA.token,
+    { body: crashAlertRpcBody },
+  );
+  check(
+    "shop admin cannot call claim_crash_alert",
+    shopClaimCrashAlert.status >= 400,
+    shopClaimCrashAlert,
+  );
+  const suClaimCrashAlert = await userRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    users.su.token,
+    { body: crashAlertRpcBody },
+  );
+  check(
+    "platform admin cannot call claim_crash_alert",
+    suClaimCrashAlert.status >= 400,
+    suClaimCrashAlert,
+  );
+  const firstCrashAlertClaim = await serviceRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    { body: crashAlertRpcBody },
+  );
+  check(
+    "service role claims a new crash alert group",
+    firstCrashAlertClaim.status === 200 && firstCrashAlertClaim.data === true,
+    firstCrashAlertClaim,
+  );
+  const quietCrashAlertClaim = await serviceRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    { body: crashAlertRpcBody },
+  );
+  check(
+    "crash alert group stays quiet during cooldown",
+    quietCrashAlertClaim.status === 200 && quietCrashAlertClaim.data === false,
+    quietCrashAlertClaim,
+  );
+  const agedCrashAlertState = await serviceRest(
+    "PATCH",
+    `crash_alert_state?group_key=eq.${enc(crashAlertGroupKey)}`,
+    {
+      body: {
+        last_alerted_at: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      },
+    },
+  );
+  if (agedCrashAlertState.status >= 300) {
+    throw new Error(
+      `Could not age crash alert state: ${agedCrashAlertState.status} ${agedCrashAlertState.text}`,
+    );
+  }
+  const laterCrashAlertClaim = await serviceRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    { body: crashAlertRpcBody },
+  );
+  check(
+    "crash alert group alerts again after cooldown",
+    laterCrashAlertClaim.status === 200 && laterCrashAlertClaim.data === true,
+    laterCrashAlertClaim,
+  );
+  const emptyCrashAlertClaim = await serviceRest(
+    "POST",
+    "rpc/claim_crash_alert",
+    { body: { p_group_key: "  ", p_cooldown_seconds: 3600 } },
+  );
+  check(
+    "empty crash alert group key cannot claim an alert",
+    emptyCrashAlertClaim.status === 200 && emptyCrashAlertClaim.data === false,
+    emptyCrashAlertClaim,
   );
 
   const crashPreflight = await httpJson(fnUrl("report-crash"), {
@@ -2444,7 +2550,7 @@ async function main() {
   );
 
   // Anonymous access stays blocked after the functions ran.
-  for (const table of ["organizations", "settings", "users", "requests", "crash_reports"]) {
+  for (const table of ["organizations", "settings", "users", "requests", "crash_reports", "crash_alert_state"]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(
       `anon still gets no ${table} rows after functions ran`,

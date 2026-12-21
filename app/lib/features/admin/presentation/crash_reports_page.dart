@@ -69,7 +69,8 @@ class CrashReportsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authServiceProvider).value;
-    final isPlatformAdmin = authState?.maybeWhen(
+    final isPlatformAdmin =
+        authState?.maybeWhen(
           authenticated: (user) => user.role == UserRole.su,
           orElse: () => false,
         ) ??
@@ -114,6 +115,14 @@ class CrashReportsPage extends ConsumerWidget {
             );
           }
 
+          final groups = groupCrashReports(reports);
+          final groupLabel = groups.length == 1
+              ? '1 error group'
+              : '${groups.length} error groups';
+          final reportLabel = reports.length == 1
+              ? '1 report'
+              : '${reports.length} reports';
+
           return RefreshIndicator(
             color: InfernalColors.blood,
             backgroundColor: InfernalColors.surface,
@@ -127,87 +136,27 @@ class CrashReportsPage extends ConsumerWidget {
             },
             child: ListView.separated(
               padding: const EdgeInsets.all(InfernalSpacing.md),
-              itemCount: reports.length,
+              itemCount: groups.length + 1,
               separatorBuilder: (_, _) =>
                   const SizedBox(height: InfernalSpacing.sm),
               itemBuilder: (context, index) {
-                final report = reports[index];
-                final statusColor = report.resolved
-                    ? InfernalColors.success
-                    : InfernalColors.error;
-                final meta = [
-                  DateFormat('MMM d, yyyy HH:mm').format(report.createdAt),
-                  report.platform.isEmpty ? 'unknown platform' : report.platform,
-                  report.appVersion.isEmpty
-                      ? 'unknown version'
-                      : 'v${report.appVersion}',
-                ].join(' · ');
+                if (index == 0) {
+                  return Text(
+                    '$groupLabel · $reportLabel',
+                    style: const TextStyle(
+                      color: InfernalColors.textMuted,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  );
+                }
 
-                return Card(
-                  color: InfernalColors.surface,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(InfernalRadius.lg),
-                    side: BorderSide(
-                      color: statusColor.withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: ListTile(
-                    onTap: () => _showDetails(context, ref, report),
-                    leading: Icon(
-                      report.resolved
-                          ? Icons.check_circle_outline
-                          : Icons.bug_report_outlined,
-                      color: statusColor,
-                    ),
-                    title: Text(
-                      report.errorMessage,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: InfernalColors.textPrimary,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            meta,
-                            style: const TextStyle(
-                              color: InfernalColors.textMuted,
-                              fontSize: 12,
-                            ),
-                          ),
-                          if (report.userEmail != null)
-                            Text(
-                              'Reporter: ${report.userEmail}',
-                              style: const TextStyle(
-                                color: InfernalColors.textMuted,
-                                fontSize: 12,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _StatusChip(resolved: report.resolved),
-                        IconButton(
-                          tooltip: 'Delete crash report',
-                          icon: const Icon(
-                            Icons.delete_outline,
-                            color: InfernalColors.textMuted,
-                            size: 20,
-                          ),
-                          onPressed: () => _deleteReport(context, ref, report),
-                        ),
-                      ],
-                    ),
-                  ),
+                final group = groups[index - 1];
+                return _CrashGroupCard(
+                  group: group,
+                  onShowDetails: (report) => _showDetails(context, ref, report),
+                  onDeleteReport: (report) =>
+                      _deleteReport(context, ref, report),
                 );
               },
             ),
@@ -245,10 +194,209 @@ class CrashReportsPage extends ConsumerWidget {
   }
 }
 
+class _CrashGroupCard extends StatelessWidget {
+  const _CrashGroupCard({
+    required this.group,
+    required this.onShowDetails,
+    required this.onDeleteReport,
+  });
+
+  final CrashReportGroup group;
+  final ValueChanged<CrashReport> onShowDetails;
+  final ValueChanged<CrashReport> onDeleteReport;
+
+  String get _versionsLabel {
+    final labels = group.affectedVersions
+        .map((version) => version.trim().isEmpty ? 'unknown' : 'v$version')
+        .toList();
+    return labels.isEmpty ? 'unknown' : labels.join(', ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = group.allResolved
+        ? InfernalColors.success
+        : InfernalColors.error;
+    final countLabel = group.count == 1 ? '1 report' : '${group.count} reports';
+    final openLabel = group.allResolved
+        ? 'all resolved'
+        : '${group.unresolvedCount} open';
+    final timeFormat = DateFormat('MMM d, yyyy HH:mm');
+    const metaStyle = TextStyle(color: InfernalColors.textMuted, fontSize: 12);
+
+    return Card(
+      color: InfernalColors.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(InfernalRadius.lg),
+        side: BorderSide(color: statusColor.withValues(alpha: 0.3)),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          shape: const Border(),
+          collapsedShape: const Border(),
+          iconColor: InfernalColors.textSecondary,
+          collapsedIconColor: InfernalColors.textMuted,
+          leading: Icon(
+            group.allResolved
+                ? Icons.check_circle_outline
+                : Icons.bug_report_outlined,
+            color: statusColor,
+          ),
+          title: Text(
+            group.errorMessage.isEmpty
+                ? '(empty error message)'
+                : group.errorMessage,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: InfernalColors.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontSize: 14,
+            ),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: InfernalSpacing.sm,
+                  runSpacing: InfernalSpacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '$countLabel · $openLabel',
+                      style: const TextStyle(
+                        color: InfernalColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    _StatusChip(
+                      resolved: group.allResolved,
+                      label: group.allResolved ? 'RESOLVED' : 'OPEN',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: InfernalSpacing.xs),
+                Text('Versions: $_versionsLabel', style: metaStyle),
+                Text(
+                  'First seen: ${timeFormat.format(group.firstSeen)}',
+                  style: metaStyle,
+                ),
+                Text(
+                  'Last seen: ${timeFormat.format(group.lastSeen)}',
+                  style: metaStyle,
+                ),
+              ],
+            ),
+          ),
+          children: [
+            const Divider(height: 1, color: InfernalColors.divider),
+            for (var i = 0; i < group.reports.length; i++) ...[
+              _CrashOccurrenceTile(
+                report: group.reports[i],
+                onTap: () => onShowDetails(group.reports[i]),
+                onDelete: () => onDeleteReport(group.reports[i]),
+              ),
+              if (i < group.reports.length - 1)
+                const Divider(
+                  height: 1,
+                  indent: 16,
+                  endIndent: 16,
+                  color: InfernalColors.divider,
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CrashOccurrenceTile extends StatelessWidget {
+  const _CrashOccurrenceTile({
+    required this.report,
+    required this.onTap,
+    required this.onDelete,
+  });
+
+  final CrashReport report;
+  final VoidCallback onTap;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final statusColor = report.resolved
+        ? InfernalColors.success
+        : InfernalColors.error;
+    final meta = [
+      DateFormat('MMM d, yyyy HH:mm').format(report.createdAt),
+      report.platform.isEmpty ? 'unknown platform' : report.platform,
+      report.appVersion.isEmpty ? 'unknown version' : 'v${report.appVersion}',
+    ].join(' · ');
+
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+        child: Row(
+          children: [
+            Icon(
+              report.resolved
+                  ? Icons.check_circle_outline
+                  : Icons.bug_report_outlined,
+              color: statusColor,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    meta,
+                    style: const TextStyle(
+                      color: InfernalColors.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  if (report.userEmail != null)
+                    Text(
+                      'Reporter: ${report.userEmail}',
+                      style: const TextStyle(
+                        color: InfernalColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.xs),
+            _StatusChip(resolved: report.resolved),
+            IconButton(
+              tooltip: 'Delete crash report',
+              icon: const Icon(
+                Icons.delete_outline,
+                color: InfernalColors.textMuted,
+                size: 20,
+              ),
+              onPressed: onDelete,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _StatusChip extends StatelessWidget {
-  const _StatusChip({required this.resolved});
+  const _StatusChip({required this.resolved, this.label});
 
   final bool resolved;
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -264,7 +412,7 @@ class _StatusChip extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.5)),
       ),
       child: Text(
-        resolved ? 'RESOLVED' : 'NEW',
+        label ?? (resolved ? 'RESOLVED' : 'NEW'),
         style: TextStyle(
           color: color,
           fontSize: 10,
@@ -368,13 +516,15 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
               children: [
                 _DetailRow(
                   label: 'Received',
-                  value: DateFormat('MMM d, yyyy HH:mm:ss')
-                      .format(report.createdAt),
+                  value: DateFormat(
+                    'MMM d, yyyy HH:mm:ss',
+                  ).format(report.createdAt),
                 ),
                 _DetailRow(
                   label: 'App version',
-                  value:
-                      report.appVersion.isEmpty ? 'Unknown' : report.appVersion,
+                  value: report.appVersion.isEmpty
+                      ? 'Unknown'
+                      : report.appVersion,
                 ),
                 _DetailRow(
                   label: 'Platform',
@@ -450,8 +600,9 @@ class _CrashReportDialogState extends ConsumerState<_CrashReportDialog> {
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor:
-                  _resolved ? InfernalColors.textMuted : InfernalColors.success,
+              backgroundColor: _resolved
+                  ? InfernalColors.textMuted
+                  : InfernalColors.success,
               foregroundColor: Colors.white,
             ),
             onPressed: _isSaving ? null : _toggleResolved,
@@ -483,9 +634,7 @@ Future<bool> _confirmDelete(BuildContext context, String message) async {
           fontWeight: FontWeight.bold,
         ),
       ),
-      content: Text(
-        'Permanently remove "$message"? This cannot be undone.',
-      ),
+      content: Text('Permanently remove "$message"? This cannot be undone.'),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx, false),

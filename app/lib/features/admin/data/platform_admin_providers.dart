@@ -72,6 +72,69 @@ class CrashReport {
   }
 }
 
+/// One error message with all matching crash reports.
+class CrashReportGroup {
+  final String errorMessage;
+  final List<CrashReport> reports;
+  final List<String> affectedVersions;
+  final DateTime firstSeen;
+  final DateTime lastSeen;
+
+  const CrashReportGroup({
+    required this.errorMessage,
+    required this.reports,
+    required this.affectedVersions,
+    required this.firstSeen,
+    required this.lastSeen,
+  });
+
+  int get count => reports.length;
+
+  int get unresolvedCount => reports.where((report) => !report.resolved).length;
+
+  bool get allResolved => unresolvedCount == 0;
+}
+
+/// Groups crash reports by trimmed error message, newest group first.
+List<CrashReportGroup> groupCrashReports(List<CrashReport> reports) {
+  final byError = <String, List<CrashReport>>{};
+  for (final report in reports) {
+    final key = report.errorMessage.trim();
+    byError.putIfAbsent(key, () => []).add(report);
+  }
+
+  final groups = <CrashReportGroup>[];
+  for (final entry in byError.entries) {
+    final grouped = entry.value;
+    var firstSeen = grouped.first.createdAt;
+    var lastSeen = grouped.first.createdAt;
+    final versions = <String>[];
+    for (final report in grouped) {
+      if (report.createdAt.isBefore(firstSeen)) firstSeen = report.createdAt;
+      if (report.createdAt.isAfter(lastSeen)) lastSeen = report.createdAt;
+      if (!versions.contains(report.appVersion)) {
+        versions.add(report.appVersion);
+      }
+    }
+    groups.add(
+      CrashReportGroup(
+        errorMessage: entry.key,
+        reports: grouped,
+        affectedVersions: versions,
+        firstSeen: firstSeen,
+        lastSeen: lastSeen,
+      ),
+    );
+  }
+
+  groups.sort((a, b) {
+    final byLastSeen = b.lastSeen.compareTo(a.lastSeen);
+    if (byLastSeen != 0) return byLastSeen;
+    return a.errorMessage.compareTo(b.errorMessage);
+  });
+  return groups;
+}
+
 DateTime? _parseTime(Object? value) =>
     value is String ? DateTime.tryParse(value)?.toLocal() : null;
 

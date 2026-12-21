@@ -1,5 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  hasCrashAlertChannel,
+  logPartialEmailSetup,
+  notifyNewCrashReport,
+  resolveAlertCooldownMinutes,
+} from "./alerts.ts";
 
 // Anonymous endpoint for app crash reports.
 //
@@ -114,6 +120,9 @@ serve(async (req: Request) => {
       }
     }
 
+    const appVersion = cleanField(payload.appVersion);
+    const platform = cleanField(payload.platform);
+    const route = cleanField(payload.route);
     const ipAddress = getClientIp(req);
     const clientKey = await sha256Hex(userId ? `user:${userId}` : `ip:${ipAddress}`);
     const dedupeKey = await sha256Hex(`${clientKey}\n${rawMessage}\n${rawStack}`);
@@ -125,9 +134,9 @@ serve(async (req: Request) => {
         p_dedupe_key: dedupeKey,
         p_error_message: rawMessage,
         p_stack_trace: rawStack,
-        p_app_version: cleanField(payload.appVersion),
-        p_platform: cleanField(payload.platform),
-        p_route: cleanField(payload.route),
+        p_app_version: appVersion,
+        p_platform: platform,
+        p_route: route,
         p_user_id: userId,
         p_user_email: userEmail,
       },
@@ -161,6 +170,53 @@ serve(async (req: Request) => {
 
     if (stored.status !== "stored" || !stored.id) {
       throw new Error("Unexpected crash report result.");
+    }
+
+    // Send optional alerts after the report is stored. Duplicates and
+    // rate-limited requests return above and never send an alert. Alerts are
+    // limited to one per error group until the cooldown time has passed.
+    const getEnv = (name: string) => Deno.env.get(name);
+    const alertPromise = (async () => {
+      if (!hasCrashAlertChannel(getEnv)) {
+        logPartialEmailSetup(getEnv, (message) => console.warn(message));
+        return;
+      }
+
+      const groupKey = await sha256Hex(rawMessage);
+      const cooldownSeconds = resolveAlertCooldownMinutes(getEnv) * 60;
+      const { data: claimed, error: claimError } = await supabaseAdmin.rpc(
+        "claim_crash_alert",
+        { p_group_key: groupKey, p_cooldown_seconds: cooldownSeconds },
+      );
+      if (claimError) {
+        throw new Error(`alert cooldown check failed: ${claimError.message}`);
+      }
+      if (claimed !== true) return;
+
+      await notifyNewCrashReport({
+        id: String(stored.id),
+        errorMessage: rawMessage,
+        platform,
+        appVersion,
+        route,
+        occurredAt: new Date().toISOString(),
+      });
+    })().catch((error) => {
+      console.error(
+        "report-crash alert error:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+
+    const edgeRuntime = (
+      globalThis as {
+        EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+      }
+    ).EdgeRuntime;
+    if (edgeRuntime?.waitUntil) {
+      edgeRuntime.waitUntil(alertPromise);
+    } else {
+      await alertPromise;
     }
 
     return json({ success: true, id: stored.id });
