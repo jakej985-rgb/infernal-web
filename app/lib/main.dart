@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'app/app.dart';
+import 'shared/config/supabase_config.dart';
 import 'shared/core/services/crash_reporter.dart';
 import 'shared/util/shared_prefs_provider.dart';
 import 'shared/util/app_version_helper.dart';
@@ -33,13 +34,18 @@ void main() async {
       handleHashRedirect();
       usePathUrlStrategy();
 
-      try {
-        await Supabase.initialize(
-          url: 'https://nmrnbwnyivxktbjukspu.supabase.co',
-          publishableKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5tcm5id255aXZ4a3RianVrc3B1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODE0OTkyOTgsImV4cCI6MjA5NzA3NTI5OH0.v1rtUEOKUMs38TgXBEg03WQeWLE9DjDVyNgpLlLm2fU',
-        );
-      } catch (e) {
-        debugPrint('Supabase initialization failed: $e');
+      final supabaseConfigError = SupabaseConfig.configurationError;
+      if (supabaseConfigError == null) {
+        try {
+          await Supabase.initialize(
+            url: SupabaseConfig.url,
+            publishableKey: SupabaseConfig.key,
+          );
+        } catch (e) {
+          debugPrint('Supabase initialization failed: $e');
+        }
+      } else {
+        debugPrint('Supabase initialization skipped: $supabaseConfigError');
       }
 
       // Version check (kills 90% of bugs)

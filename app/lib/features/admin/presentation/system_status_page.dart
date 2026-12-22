@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../shared/config/supabase_config.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 
@@ -31,7 +32,6 @@ class SystemStatusPage extends ConsumerStatefulWidget {
 class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
   bool _isDbOnline = false;
   bool _isChecking = true;
-  String _supabaseUrl = '';
 
   @override
   void initState() {
@@ -46,8 +46,7 @@ class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
 
     try {
       final client = Supabase.instance.client;
-      _supabaseUrl = 'https://nmrnbwnyivxktbjukspu.supabase.co';
-      
+
       // Ping database via lightweight select against public table
       await client.from('organizations').select('id').limit(1);
       if (mounted) {
@@ -178,7 +177,9 @@ class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
           ),
           _InfoRow(
             label: 'Supabase Endpoint',
-            value: _supabaseUrl.isNotEmpty ? _supabaseUrl : 'Initializing...',
+            value: SupabaseConfig.url.isNotEmpty
+                ? SupabaseConfig.url
+                : 'Not configured',
           ),
           const _InfoRow(label: 'Platform Version', value: 'v1.0.3 (Flutter Web)'),
           const _InfoRow(label: 'Spirit Sync Mode', value: 'Offline-First + Cloud Hybrid'),

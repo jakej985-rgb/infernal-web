@@ -1,6 +1,11 @@
 name: CI
 
 on:
+  push:
+    branches:
+      - main
+      - rc
+      - nightly
   pull_request:
 
 permissions:
@@ -40,6 +45,14 @@ jobs:
       - name: Run Flutter tests
         working-directory: app
         run: flutter test
+
+      - name: Test Vercel web build with preview settings
+        env:
+          VERCEL_ENV: preview
+          VERCEL_GIT_COMMIT_REF: nightly
+          SUPABASE_URL: https://example.supabase.co
+          SUPABASE_PUBLISHABLE_KEY: ci-test-key
+        run: bash build-vercel.sh
 
   deno:
     name: Deno alert tests
