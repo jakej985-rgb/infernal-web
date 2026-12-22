@@ -2,17 +2,18 @@
 
 Project: `nmrnbwnyivxktbjukspu`
 
-This checklist covers migrations `13` to `20`, the `submit-shop-request`,
+This checklist covers migrations `13` to `21`, the `submit-shop-request`,
 `claim-shop-request`, `report-crash`, and `create-platform-admin` Edge
 Functions, and the web app deploy.
 
 ## Production state (2026-12-22)
 
 - [x] Migrations `13` to `20` are applied and recorded in the production migration history.
+- [x] Migration `21_google_integration_ids.sql` is recorded as applied in production history. Production already has `appointments.google_event_id` and `clients.google_contact_resource_name` from the old remote entry `20260617201530`.
 - [x] Local migrations `00` and `12` are recorded as applied because production already has the base tables and integration secrets.
 - [x] The old remote-only history entries `20260617195506`, `20260617201444`, `20260617201449`, and `20260617201530` are marked reverted in the history table only. Their schema changes stay in production.
 - [x] `submit-shop-request`, `claim-shop-request`, `report-crash`, and `create-platform-admin` are deployed.
-- [x] `npx --yes supabase@3.7.0 migration list --remote` shows `00` to `20` matched.
+- [x] `npx --yes supabase@3.7.0 migration list --remote` shows `00` to `21` matched.
 - [x] `npx --yes supabase@3.7.0 db push --dry-run --remote` reports `Remote database is up to date.`
 
 Production stores `public.users.id` and `public.requests.id` as `text`.
@@ -27,7 +28,7 @@ must also work with the `uuid` columns in the local baseline.
 - [ ] Keep the database password and service role key out of commits, logs, and shell history.
 - [ ] Do not run `supabase db reset` or `npm run test:supabase` against production.
 
-## 1. Apply migrations 13 to 20
+## 1. Apply migrations 13 to 21
 
 - [ ] Log in to the Supabase CLI: `npx --yes supabase@3.7.0 login`
 - [ ] Link the production project: `npx --yes supabase@3.7.0 link --project-ref nmrnbwnyivxktbjukspu`
@@ -54,6 +55,7 @@ must also work with the `uuid` columns in the local baseline.
   - `18_crash_report_throttle.sql`: throttle columns, indexes, updated guard trigger, `store_crash_report` RPC
   - `19_crash_alert_cooldown.sql`: `crash_alert_state` table and service-role-only `claim_crash_alert` RPC
   - `20_crash_alert_state.sql`: alert result columns, platform admin read policy for `crash_alert_state`, and `claim_crash_alert` with `p_error_message` and `p_force`
+  - `21_google_integration_ids.sql`: `appointments.google_event_id` and `clients.google_contact_resource_name` (already present in production)
 - [ ] Apply the pending migrations:
   ```bash
   npx --yes supabase@3.7.0 db push --remote
@@ -63,7 +65,7 @@ must also work with the `uuid` columns in the local baseline.
   ```bash
   npx --yes supabase@3.7.0 db query --remote --yes "notify pgrst, 'reload schema';"
   ```
-- [ ] Confirm `migration list --remote` shows `00` to `20` matched and `db push --dry-run --remote` reports `Remote database is up to date.`
+- [ ] Confirm `migration list --remote` shows `00` to `21` matched and `db push --dry-run --remote` reports `Remote database is up to date.`
 - [ ] Do not deploy `report-crash` before migrations `18`, `19`, and `20` are applied. It calls `store_crash_report` and `claim_crash_alert`.
 
 ## 2. Promote the main platform admin
