@@ -10,6 +10,8 @@ import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
 import '../features/auth/domain/auth_service.dart';
 import '../features/admin/presentation/admin_requests_page.dart';
+import '../features/admin/presentation/platform_admins_page.dart';
+import '../features/admin/presentation/crash_reports_page.dart';
 import '../features/auth/domain/auth_state.dart';
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/appointments/presentation/appointments_list_page.dart';
@@ -43,6 +45,8 @@ abstract final class AppRoutes {
   static const String register = '/register';
   static const String registerClaim = '/register/claim';
   static const String adminRequests = '/admin/requests';
+  static const String platformAdmins = '/admin/platform-admins';
+  static const String crashReports = '/admin/crash-reports';
   static const String dashboard = '/home';
   static const String appointments = '/calendar';
   static const String clients = '/contacts';
@@ -264,6 +268,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: AppRoutes.adminRequests,
             name: 'adminRequests',
             builder: (context, state) => const AdminRequestsPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.platformAdmins,
+            name: 'platformAdmins',
+            builder: (context, state) => const PlatformAdminsPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.crashReports,
+            name: 'crashReports',
+            builder: (context, state) => const CrashReportsPage(),
           ),
           GoRoute(
             path: AppRoutes.adminUsers,

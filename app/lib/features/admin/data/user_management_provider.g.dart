@@ -50,6 +50,47 @@ final class AllUsersProvider
 
 String _$allUsersHash() => r'5639961834be5c8591b12fc9ab9e2d796bdec478';
 
+@ProviderFor(platformAdmins)
+final platformAdminsProvider = PlatformAdminsProvider._();
+
+final class PlatformAdminsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<domain.User>>,
+          List<domain.User>,
+          FutureOr<List<domain.User>>
+        >
+    with
+        $FutureModifier<List<domain.User>>,
+        $FutureProvider<List<domain.User>> {
+  PlatformAdminsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'platformAdminsProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$platformAdminsHash();
+
+  @$internal
+  @override
+  $FutureProviderElement<List<domain.User>> $createElement(
+    $ProviderPointer pointer,
+  ) => $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<List<domain.User>> create(Ref ref) {
+    return platformAdmins(ref);
+  }
+}
+
+String _$platformAdminsHash() => r'96afc14bfbdd768fb1149ff057e967e1244f2e48';
+
 @ProviderFor(userManagementService)
 final userManagementServiceProvider = UserManagementServiceProvider._();
 

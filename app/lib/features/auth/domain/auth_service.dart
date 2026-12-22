@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:uuid/uuid.dart' as uuid;
 import '../../../shared/cache/id_mapper.dart';
 import '../../../shared/core/services/user_service.dart';
 import '../../../shared/domain/user.dart';
@@ -91,75 +89,46 @@ class AuthService extends _$AuthService {
     return completer.future;
   }
 
-  /// Explicitly initialize user profile document in Supabase after sign-up/login if missing.
-  Future<void> initializeUserProfile(String uid, String email, [String? orgId]) async {
-    final resolvedOrgId = orgId ?? 'tester';
+  /// Load the profile for a signed-in user.
+  ///
+  /// Profiles are created by the `claim-shop-request` Edge Function (new shops)
+  /// or by a shop admin in User Management. The app does not create
+  /// organizations or profiles for other accounts.
+  Future<void> initializeUserProfile(String uid, String email) async {
     final userService = ref.read(userServiceProvider);
-    var existing = await userService.getUserById(uid);
-    if (existing == null) {
-      final isAdmin = email == 'admin.ink.steel@gmail.com' || email == 'admin@inkandsteel.xyz';
-      
-      // Ensure organization exists to satisfy foreign key constraints
-      try {
-        await sb.Supabase.instance.client.from('organizations').upsert({
-          'id': resolvedOrgId,
-          'name': resolvedOrgId == 'tester' ? 'Tester Sanctum' : 'Shop Sanctum',
-        });
-      } catch (e) {
-        debugPrint('initializeUserProfile: Failed to upsert organization $resolvedOrgId: $e');
-      }
-
-      await userService.createUserWithUid(
-        uid: uid,
-        email: email,
-        displayName: email.split('@').first,
-        role: isAdmin ? 'admin' : 'artist',
-        hourlyRate: 150.0,
-        orgId: resolvedOrgId,
+    final existing = await userService.getUserById(uid);
+    if (existing == null || existing.isDeleted) {
+      throw Exception(
+        'No active profile found for $email. Ask a shop admin to add your account.',
       );
-      existing = await userService.getUserById(uid);
     }
 
-    if (existing != null && !existing.isDeleted) {
-      ref.read(idMapperProvider).registerUuid('user', uid);
-      final user = User(
-        id: existing.id,
-        username: existing.username,
-        email: existing.email,
-        displayName: existing.displayName,
-        orgId: resolvedOrgId,
-        passwordHash: '',
-        role: existing.role,
-        hourlyRate: existing.hourlyRate,
-        createdAt: existing.createdAt,
-        updatedAt: existing.updatedAt,
-      );
-      state = AsyncValue.data(AuthState.authenticated(user));
-    }
+    ref.read(idMapperProvider).registerUuid('user', uid);
+    final user = User(
+      id: existing.id,
+      username: existing.username,
+      email: existing.email,
+      displayName: existing.displayName,
+      orgId: existing.orgId,
+      passwordHash: '',
+      role: existing.role,
+      hourlyRate: existing.hourlyRate,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+    );
+    state = AsyncValue.data(AuthState.authenticated(user));
   }
 
-  Future<void> login(String username, String password) async {
+  Future<void> login(String email, String password) async {
     state = const AsyncValue.data(AuthState.loading());
 
     try {
-      String resolvedEmail = username;
-      final client = sb.Supabase.instance.client;
-      if (!username.contains('@')) {
-        // Query users table to find user by username
-        final userQuery = await client
-            .from('users')
-            .select('email')
-            .eq('username', username)
-            .maybeSingle();
-        if (userQuery == null) {
-          throw Exception('No user found with username: $username');
-        }
-        resolvedEmail = userQuery['email'] as String? ?? '';
-        if (resolvedEmail.isEmpty) {
-          throw Exception('No email address associated with username: $username');
-        }
+      final resolvedEmail = email.trim();
+      if (!resolvedEmail.contains('@')) {
+        throw Exception('Enter your email address to sign in.');
       }
 
+      final client = sb.Supabase.instance.client;
       final response = await client.auth.signInWithPassword(
         email: resolvedEmail,
         password: password,
@@ -167,16 +136,7 @@ class AuthService extends _$AuthService {
 
       final sbUser = response.user;
       if (sbUser != null) {
-        // Resolve profile profile from users table
-        final userMap = await client
-            .from('users')
-            .select('org_id')
-            .eq('id', sbUser.id)
-            .maybeSingle();
-        final resolvedOrgId = userMap != null ? (userMap['org_id'] as String? ?? 'tester') : 'tester';
-
-        // Explicitly initialize profile to ensure it exists
-        await initializeUserProfile(sbUser.id, sbUser.email ?? resolvedEmail, resolvedOrgId);
+        await initializeUserProfile(sbUser.id, sbUser.email ?? resolvedEmail);
       }
     } catch (e) {
       state = AsyncValue.data(AuthState.error(e.toString()));
@@ -192,39 +152,6 @@ class AuthService extends _$AuthService {
     }
   }
 
-  Future<void> seedAdmin() async {
-    try {
-      final client = sb.Supabase.instance.client;
-      try {
-        await client.auth.signInWithPassword(
-          email: 'admin.ink.steel@gmail.com',
-          password: 'adminadmin',
-        );
-      } catch (_) {
-        // Sign in failed, try to sign up
-        final response = await client.auth.signUp(
-          email: 'admin.ink.steel@gmail.com',
-          password: 'adminadmin',
-        );
-        final sbUser = response.user;
-        if (sbUser != null) {
-          final userService = ref.read(userServiceProvider);
-          await userService.createUserWithUid(
-            uid: sbUser.id,
-            email: 'admin.ink.steel@gmail.com',
-            displayName: 'admin',
-            role: 'admin',
-            hourlyRate: 150.0,
-            orgId: 'tester',
-            username: 'admin',
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('seedAdmin failed: $e');
-    }
-  }
-
   Future<void> submitShopRequest({
     required String email,
     required String shopName,
@@ -233,16 +160,11 @@ class AuthService extends _$AuthService {
   }) async {
     state = const AsyncValue.data(AuthState.loading());
     try {
-      final client = sb.Supabase.instance.client;
-      final newId = const uuid.Uuid().v4();
-      await client.from('requests').insert({
-        'id': newId,
+      await _invokeShopRequestFunction('submit-shop-request', {
         'email': email,
-        'shop_name': shopName,
-        'shop_id': shopId,
-        'display_name': displayName,
-        'status': 'pending',
-        'requested_at': DateTime.now().toUtc().toIso8601String(),
+        'shopName': shopName,
+        'shopId': shopId,
+        'displayName': displayName,
       });
       state = const AsyncValue.data(AuthState.unauthenticated());
     } catch (e) {
@@ -283,94 +205,86 @@ class AuthService extends _$AuthService {
   }) async {
     state = const AsyncValue.data(AuthState.loading());
     try {
+      // The Edge Function creates the account, organization, settings and
+      // owner profile with the service role, then marks the request claimed.
+      final data = await _invokeShopRequestFunction('claim-shop-request', {
+        'action': 'claim',
+        'requestId': requestId,
+        'inviteToken': inviteToken,
+        'password': password,
+      });
+      final email = data['email'] as String?;
+      if (email == null || email.isEmpty) {
+        throw Exception('Setup finished but no email was returned. Try logging in.');
+      }
+
       final client = sb.Supabase.instance.client;
-      // 1. Fetch and validate the request
-      final data = await client.from('requests').select().eq('id', requestId).maybeSingle();
-      if (data == null) {
-        throw Exception('Sanctum request not found.');
-      }
-      if (data['status'] != 'approved') {
-        throw Exception('This request has not been approved yet.');
-      }
-      if (data['invite_token'] != inviteToken) {
-        throw Exception('Invalid invitation token.');
-      }
-
-      final email = data['email'] as String;
-      final orgId = data['shop_id'] as String;
-      final orgName = data['shop_name'] as String;
-      final displayName = data['display_name'] as String;
-
-      // 2. Create account in Supabase Auth
-      final response = await client.auth.signUp(
+      final response = await client.auth.signInWithPassword(
         email: email,
         password: password,
       );
-
       final sbUser = response.user;
       if (sbUser == null) {
-        throw Exception('User registration failed - Auth credential not created.');
+        throw Exception('Account created, but sign-in failed. Try logging in.');
       }
 
-      // 3. Create the organization row
-      await client.from('organizations').insert({
-        'id': orgId,
-        'name': orgName,
-      });
-
-      // 4. Create default settings
-      await client.from('settings').insert({
-        'org_id': orgId,
-        'shop_name': orgName,
-        'logo_path': '',
-        'accent_color': '#FF0000',
-        'deposit_type': 'percentage',
-        'deposit_amount': 20.0,
-        'tattoo_per_hour': 150.0,
-        'piercing_single': 50.0,
-        'piercing_multi': 80.0,
-        'shop_minimum_rate': 80.0,
-        'tax_rate': 0.08,
-      });
-
-      // 5. Create the profile
-      final userService = ref.read(userServiceProvider);
-      await userService.createUserWithUid(
-        uid: sbUser.id,
-        email: email,
-        displayName: displayName,
-        role: 'owner',
-        hourlyRate: 150.0,
-        orgId: orgId,
-      );
-
-      // 6. Mark request as claimed in Supabase
-      await client.from('requests').update({
-        'status': 'claimed',
-        'claimed_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', requestId);
-
-      // 7. Initialize profile mapping to bind user session state
-      await initializeUserProfile(sbUser.id, email, orgId);
-
+      await initializeUserProfile(sbUser.id, email);
     } catch (e) {
       state = AsyncValue.data(AuthState.error(e.toString()));
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>?> getShopRequest(String requestId) async {
+  Future<Map<String, dynamic>?> getShopRequest(
+    String requestId,
+    String inviteToken,
+  ) async {
+    try {
+      final data = await _invokeShopRequestFunction('claim-shop-request', {
+        'action': 'lookup',
+        'requestId': requestId,
+        'inviteToken': inviteToken,
+      });
+      return {
+        'status': data['status'],
+        'email': data['email'],
+        'shopName': data['shopName'],
+        'shopId': data['shopId'],
+        'displayName': data['displayName'],
+      };
+    } on _ShopRequestError catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  /// Calls a shop-request Edge Function and turns its JSON error body into a
+  /// readable message.
+  Future<Map<String, dynamic>> _invokeShopRequestFunction(
+    String name,
+    Map<String, dynamic> body,
+  ) async {
     final client = sb.Supabase.instance.client;
-    final data = await client.from('requests').select().eq('id', requestId).maybeSingle();
-    if (data == null) return null;
-    return {
-      'status': data['status'],
-      'inviteToken': data['invite_token'],
-      'email': data['email'],
-      'shopName': data['shop_name'],
-      'shopId': data['shop_id'],
-      'displayName': data['display_name'],
-    };
+    try {
+      final response = await client.functions.invoke(name, body: body);
+      final data = response.data;
+      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+    } catch (e) {
+      String? message;
+      int? status;
+      try {
+        final dynamic details = (e as dynamic).details;
+        if (details is Map && details['error'] is String) {
+          message = details['error'] as String;
+        } else if (details is String && details.isNotEmpty) {
+          message = details;
+        }
+      } catch (_) {}
+      try {
+        status = (e as dynamic).status as int?;
+      } catch (_) {}
+      throw _ShopRequestError(message ?? e.toString(), status);
+    }
   }
 
   Stream<List<Map<String, dynamic>>> watchRequests() {
@@ -389,4 +303,14 @@ class AuthService extends _$AuthService {
               'displayName': data['display_name'],
             }).toList());
   }
+}
+
+class _ShopRequestError implements Exception {
+  final String message;
+  final int? status;
+
+  _ShopRequestError(this.message, this.status);
+
+  @override
+  String toString() => message;
 }

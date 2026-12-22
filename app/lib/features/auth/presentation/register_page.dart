@@ -74,7 +74,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
     });
 
     try {
-      final data = await ref.read(authServiceProvider.notifier).getShopRequest(id);
+      final data = await ref.read(authServiceProvider.notifier).getShopRequest(id, token);
       if (data == null) {
         setState(() {
           _validationError = 'Sanctum invitation link not found.';
@@ -97,14 +97,6 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
         });
         return;
       }
-      if (data['inviteToken'] != token) {
-        setState(() {
-          _validationError = 'Invalid invitation authorization token.';
-          _isValidatingToken = false;
-        });
-        return;
-      }
-
       setState(() {
         _emailController.text = data['email'] ?? '';
         _shopNameController.text = data['shopName'] ?? '';

@@ -43,19 +43,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     }
   }
 
-  void _seedAdmin() {
-    ref.read(authServiceProvider.notifier).seedAdmin().then((_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Admin user created (admin/adminadmin). Please login.'),
-            backgroundColor: InfernalColors.success,
-          ),
-        );
-      }
-    });
-  }
-
   void _handleKeyPress(KeyEvent event) {
     if (event is KeyDownEvent) {
       final isControlPressed = HardwareKeyboard.instance.isControlPressed;
@@ -185,11 +172,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         TextFormField(
                           controller: _usernameController,
                           decoration: const InputDecoration(
-                            labelText: 'Email / Username',
+                            labelText: 'Email',
                             prefixIcon: Icon(Icons.person_outline),
                           ),
                           validator: (value) => value == null || value.isEmpty
-                              ? 'Email or Username required'
+                              ? 'Email required'
                               : null,
                           onFieldSubmitted: (_) => _login(),
                         ),
@@ -239,18 +226,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       foregroundColor: InfernalColors.arcane,
                     ),
                     child: const Text('CREATE NEW SANCTUM (REGISTER SHOP)'),
-                  ),
-
-                  const SizedBox(height: InfernalSpacing.xl),
-
-                  // Dev / Seed tools
-                  TextButton.icon(
-                    onPressed: _isLoading ? null : _seedAdmin,
-                    icon: const Icon(Icons.build, size: 16),
-                    label: const Text('Initialize Demo Admin'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: InfernalColors.textMuted,
-                    ),
                   ),
                 ],
               ),
