@@ -69,7 +69,7 @@ SET search_path = public, auth
 AS $$
 DECLARE
   normalized_email text := lower(btrim(coalesce(p_email, '')));
-  target_id uuid;
+  target_id text;
   current_role text;
   current_deleted boolean;
 BEGIN
@@ -77,7 +77,7 @@ BEGIN
     RETURN false;
   END IF;
 
-  SELECT id INTO target_id
+  SELECT id::text INTO target_id
   FROM auth.users
   WHERE lower(email) = normalized_email
   LIMIT 1;
@@ -88,7 +88,7 @@ BEGIN
 
   SELECT lower(role), is_deleted INTO current_role, current_deleted
   FROM public.users
-  WHERE id = target_id;
+  WHERE id::text = target_id;
 
   IF FOUND THEN
     IF current_role = 'su' AND current_deleted = false THEN
@@ -96,16 +96,31 @@ BEGIN
     END IF;
     UPDATE public.users
     SET role = 'su', is_deleted = false, updated_at = now()
-    WHERE id = target_id;
+    WHERE id::text = target_id;
   ELSE
-    INSERT INTO public.users (
-      id, org_id, email, username, display_name, role, hourly_rate,
-      is_deleted, created_at, updated_at
-    )
-    VALUES (
-      target_id, NULL, normalized_email, split_part(normalized_email, '@', 1),
-      split_part(normalized_email, '@', 1), 'su', 0, false, now(), now()
-    );
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'users'
+        AND column_name = 'id' AND data_type = 'uuid'
+    ) THEN
+      INSERT INTO public.users (
+        id, org_id, email, username, display_name, role, hourly_rate,
+        is_deleted, created_at, updated_at
+      )
+      VALUES (
+        target_id::uuid, NULL, normalized_email, split_part(normalized_email, '@', 1),
+        split_part(normalized_email, '@', 1), 'su', 0, false, now(), now()
+      );
+    ELSE
+      INSERT INTO public.users (
+        id, org_id, email, username, display_name, role, hourly_rate,
+        is_deleted, created_at, updated_at
+      )
+      VALUES (
+        target_id, NULL, normalized_email, split_part(normalized_email, '@', 1),
+        split_part(normalized_email, '@', 1), 'su', 0, false, now(), now()
+      );
+    END IF;
   END IF;
 
   RETURN true;

@@ -20,7 +20,7 @@ SET search_path = public
 AS $$
   SELECT org_id
   FROM public.users
-  WHERE id = auth.uid()
+  WHERE id::text = auth.uid()::text
     AND is_deleted = false
   LIMIT 1;
 $$;
@@ -36,7 +36,7 @@ AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.users
-    WHERE id = auth.uid()
+    WHERE id::text = auth.uid()::text
       AND is_deleted = false
       AND lower(role) IN ('su', 'admin', 'owner')
   );
@@ -53,7 +53,7 @@ AS $$
   SELECT EXISTS (
     SELECT 1
     FROM public.users
-    WHERE id = auth.uid()
+    WHERE id::text = auth.uid()::text
       AND is_deleted = false
       AND lower(role) = 'su'
   );
@@ -134,7 +134,7 @@ ON public.users
 FOR SELECT
 TO authenticated
 USING (
-  id = auth.uid()
+  id::text = auth.uid()::text
   OR org_id = public.current_org_id()
 );
 
