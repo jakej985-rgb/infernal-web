@@ -10,6 +10,7 @@ import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
 import '../features/auth/domain/auth_service.dart';
 import '../features/admin/presentation/admin_requests_page.dart';
+import '../features/admin/presentation/platform_shops_page.dart';
 import '../features/admin/presentation/platform_admins_page.dart';
 import '../features/admin/presentation/crash_reports_page.dart';
 import '../features/auth/domain/auth_state.dart';
@@ -45,6 +46,7 @@ abstract final class AppRoutes {
   static const String register = '/register';
   static const String registerClaim = '/register/claim';
   static const String adminRequests = '/admin/requests';
+  static const String adminShops = '/admin/shops';
   static const String platformAdmins = '/admin/platform-admins';
   static const String crashReports = '/admin/crash-reports';
   static const String dashboard = '/home';
@@ -263,6 +265,11 @@ final routerProvider = Provider<GoRouter>((ref) {
                 builder: (context, state) => const IntegrationsPage(),
               ),
             ],
+          ),
+          GoRoute(
+            path: AppRoutes.adminShops,
+            name: 'adminShops',
+            builder: (context, state) => const PlatformShopsPage(),
           ),
           GoRoute(
             path: AppRoutes.adminRequests,

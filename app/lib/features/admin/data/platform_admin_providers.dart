@@ -11,6 +11,63 @@ class PlatformShop {
   const PlatformShop({required this.id, required this.name, this.createdAt});
 }
 
+/// Editable shop settings shown on the platform admin Shops page.
+class PlatformShopSettings {
+  final String shopName;
+  final String accentColor;
+  final String depositType;
+  final double depositAmount;
+  final double tattooPerHour;
+  final double piercingSingle;
+  final double piercingMulti;
+  final double shopMinimumRate;
+  final double taxRate;
+
+  const PlatformShopSettings({
+    this.shopName = '',
+    this.accentColor = '#FF0000',
+    this.depositType = 'percentage',
+    this.depositAmount = 20,
+    this.tattooPerHour = 150,
+    this.piercingSingle = 50,
+    this.piercingMulti = 80,
+    this.shopMinimumRate = 80,
+    this.taxRate = 0.08,
+  });
+
+  factory PlatformShopSettings.fromRow(Map<String, dynamic> row) {
+    final depositType = row['deposit_type'];
+    return PlatformShopSettings(
+      shopName: row['shop_name'] as String? ?? '',
+      accentColor: row['accent_color'] as String? ?? '#FF0000',
+      depositType: depositType == 'fixed' ? 'fixed' : 'percentage',
+      depositAmount: (row['deposit_amount'] as num?)?.toDouble() ?? 20,
+      tattooPerHour: (row['tattoo_per_hour'] as num?)?.toDouble() ?? 150,
+      piercingSingle: (row['piercing_single'] as num?)?.toDouble() ?? 50,
+      piercingMulti: (row['piercing_multi'] as num?)?.toDouble() ?? 80,
+      shopMinimumRate:
+          (row['shop_minimum_rate'] as num?)?.toDouble() ?? 80,
+      taxRate: (row['tax_rate'] as num?)?.toDouble() ?? 0.08,
+    );
+  }
+
+  Map<String, dynamic> toRow(String shopId) {
+    final trimmedName = shopName.trim();
+    return {
+      'org_id': shopId,
+      'shop_name': trimmedName.isEmpty ? null : trimmedName,
+      'accent_color': accentColor.trim(),
+      'deposit_type': depositType,
+      'deposit_amount': depositAmount,
+      'tattoo_per_hour': tattooPerHour,
+      'piercing_single': piercingSingle,
+      'piercing_multi': piercingMulti,
+      'shop_minimum_rate': shopMinimumRate,
+      'tax_rate': taxRate,
+    };
+  }
+}
+
 class PlatformShopRequest {
   final String id;
   final String shopName;
@@ -153,6 +210,43 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
     );
   }).toList();
 });
+
+/// Reads and saves existing shops from the Shops page. RLS allows platform
+/// admins to update any organization and its settings (migration 22).
+class PlatformShopActions {
+  const PlatformShopActions();
+
+  Future<PlatformShopSettings> fetchSettings(String shopId) async {
+    final row = await sb.Supabase.instance.client
+        .from('settings')
+        .select(
+          'org_id, shop_name, accent_color, deposit_type, deposit_amount, '
+          'tattoo_per_hour, piercing_single, piercing_multi, '
+          'shop_minimum_rate, tax_rate',
+        )
+        .eq('org_id', shopId)
+        .maybeSingle();
+    return row == null
+        ? const PlatformShopSettings()
+        : PlatformShopSettings.fromRow(Map<String, dynamic>.from(row));
+  }
+
+  Future<void> saveShop({
+    required String shopId,
+    required String organizationName,
+    required PlatformShopSettings settings,
+  }) async {
+    final client = sb.Supabase.instance.client;
+    await client
+        .from('organizations')
+        .update({'name': organizationName.trim()}).eq('id', shopId);
+    await client.from('settings').upsert(settings.toRow(shopId));
+  }
+}
+
+/// Shop actions. The Shops page reads this provider so tests can replace it.
+final platformShopActionsProvider =
+    Provider<PlatformShopActions>((ref) => const PlatformShopActions());
 
 /// Shop requests, newest first. Readable by platform admins through RLS.
 final platformShopRequestsProvider =

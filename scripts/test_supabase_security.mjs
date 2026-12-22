@@ -67,6 +67,7 @@ const runId = crypto.randomBytes(4).toString("hex");
 const tag = `reltest-${runId}`;
 const orgA = `${tag}-org-a`;
 const orgB = `${tag}-org-b`;
+const orgC = `${tag}-org-c`;
 const shopOne = `${tag}-shop-one`;
 const shopTwo = `${tag}-shop-two`;
 const shopThree = `${tag}-shop-three`;
@@ -286,6 +287,7 @@ async function main() {
 
   createdOrgIds.add(orgA);
   createdOrgIds.add(orgB);
+  createdOrgIds.add(orgC);
 
   // -------------------------------------------------------------------------
   // Seed two orgs, users, settings and one pending request.
@@ -308,6 +310,7 @@ async function main() {
 
   await insertService("organizations", { id: orgA, name: `Org A ${runId}` });
   await insertService("organizations", { id: orgB, name: `Org B ${runId}` });
+  await insertService("organizations", { id: orgC, name: `Org C ${runId}` });
   for (const [orgId, shopName] of [
     [orgA, `Org A Shop ${runId}`],
     [orgB, `Org B Shop ${runId}`],
@@ -418,6 +421,20 @@ async function main() {
     { prefer: "return=representation" },
   );
   check("anon DELETE requests blocked", blocked(anonDelete), anonDelete);
+
+  const anonSettingsUpdate = await anonRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgA)}`,
+    { body: { shop_name: "ANON HACKED" }, prefer: "return=representation" },
+  );
+  check("anon UPDATE settings blocked", blocked(anonSettingsUpdate), anonSettingsUpdate);
+
+  const anonOrgUpdate = await anonRest(
+    "PATCH",
+    `organizations?id=eq.${enc(orgA)}`,
+    { body: { name: "ANON HACKED" }, prefer: "return=representation" },
+  );
+  check("anon UPDATE organizations blocked", blocked(anonOrgUpdate), anonOrgUpdate);
 
   const seedAfterAnon = await serviceRows(
     "requests",
@@ -787,6 +804,82 @@ async function main() {
       suOrgs.data.some((row) => row.id === orgA) &&
       suOrgs.data.some((row) => row.id === orgB),
     suOrgs,
+  );
+
+  const suOrgUpdate = await userRest(
+    "PATCH",
+    `organizations?id=eq.${enc(orgB)}`,
+    users.su.token,
+    { body: { name: `Org B ${runId} Platform Edit` }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin can update another shop organization",
+    suOrgUpdate.status === 200 &&
+      suOrgUpdate.data.length === 1 &&
+      suOrgUpdate.data[0].name === `Org B ${runId} Platform Edit`,
+    suOrgUpdate,
+  );
+  await userRest("PATCH", `organizations?id=eq.${enc(orgB)}`, users.su.token, {
+    body: { name: `Org B ${runId}` },
+    prefer: "return=representation",
+  });
+
+  const suSettingsRead = await userRest(
+    "GET",
+    "settings?select=org_id,shop_name",
+    users.su.token,
+  );
+  check(
+    "platform admin sees settings across shops",
+    suSettingsRead.status === 200 &&
+      suSettingsRead.data.some((row) => row.org_id === orgA) &&
+      suSettingsRead.data.some((row) => row.org_id === orgB),
+    suSettingsRead,
+  );
+
+  const suSettingsUpdate = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgB)}`,
+    users.su.token,
+    {
+      body: { shop_name: "Platform Edited Shop", tattoo_per_hour: 175 },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin can update another shop settings",
+    suSettingsUpdate.status === 200 &&
+      suSettingsUpdate.data.length === 1 &&
+      suSettingsUpdate.data[0].shop_name === "Platform Edited Shop" &&
+      Number(suSettingsUpdate.data[0].tattoo_per_hour) === 175,
+    suSettingsUpdate,
+  );
+  await userRest("PATCH", `settings?org_id=eq.${enc(orgB)}`, users.su.token, {
+    body: { shop_name: `Org B Shop ${runId}`, tattoo_per_hour: 150 },
+    prefer: "return=representation",
+  });
+
+  const suSettingsInsert = await userRest("POST", "settings", users.su.token, {
+    body: { org_id: orgC, shop_name: "Platform New Shop" },
+    prefer: "return=representation",
+  });
+  check(
+    "platform admin can create settings for a shop",
+    suSettingsInsert.status === 201 &&
+      suSettingsInsert.data.length === 1 &&
+      suSettingsInsert.data[0].org_id === orgC,
+    suSettingsInsert,
+  );
+  const shopAdminCrossSettings = await userRest(
+    "PATCH",
+    `settings?org_id=eq.${enc(orgC)}`,
+    users.adminA.token,
+    { body: { shop_name: "HACKED BY SHOP ADMIN" }, prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot update another shop settings after platform edit policy",
+    blocked(shopAdminCrossSettings),
+    shopAdminCrossSettings,
   );
 
   const suUpdate = await userRest(

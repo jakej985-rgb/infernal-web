@@ -2,7 +2,7 @@
 
 Project: `nmrnbwnyivxktbjukspu`
 
-This checklist covers migrations `13` to `21`, the `submit-shop-request`,
+This checklist covers migrations `13` to `22`, the `submit-shop-request`,
 `claim-shop-request`, `report-crash`, and `create-platform-admin` Edge
 Functions, and the web app deploy.
 
@@ -15,6 +15,7 @@ Functions, and the web app deploy.
 - [x] `submit-shop-request`, `claim-shop-request`, `report-crash`, and `create-platform-admin` are deployed.
 - [x] `npx --yes supabase@3.7.0 migration list --remote` shows `00` to `21` matched.
 - [x] `npx --yes supabase@3.7.0 db push --dry-run --remote` reports `Remote database is up to date.`
+- [ ] Migration `22_platform_admin_shop_management.sql` is pending. Apply it before you deploy the separate Shops page. It lets platform admins view and edit settings and organization records for existing shops.
 
 Production stores `public.users.id` and `public.requests.id` as `text`.
 Migrations `13` and `15` cast IDs to `text`. Keep these casts: the same files
@@ -28,7 +29,7 @@ must also work with the `uuid` columns in the local baseline.
 - [ ] Keep the database password and service role key out of commits, logs, and shell history.
 - [ ] Do not run `supabase db reset` or `npm run test:supabase` against production.
 
-## 1. Apply migrations 13 to 21
+## 1. Apply migrations 13 to 22
 
 - [ ] Log in to the Supabase CLI: `npx --yes supabase@3.7.0 login`
 - [ ] Link the production project: `npx --yes supabase@3.7.0 link --project-ref nmrnbwnyivxktbjukspu`
@@ -56,6 +57,7 @@ must also work with the `uuid` columns in the local baseline.
   - `19_crash_alert_cooldown.sql`: `crash_alert_state` table and service-role-only `claim_crash_alert` RPC
   - `20_crash_alert_state.sql`: alert result columns, platform admin read policy for `crash_alert_state`, and `claim_crash_alert` with `p_error_message` and `p_force`
   - `21_google_integration_ids.sql`: `appointments.google_event_id` and `clients.google_contact_resource_name` (already present in production)
+  - `22_platform_admin_shop_management.sql`: platform admin select, insert, and update policies on `settings`, and update policy on `organizations`
 - [ ] Apply the pending migrations:
   ```bash
   npx --yes supabase@3.7.0 db push --remote
@@ -65,7 +67,7 @@ must also work with the `uuid` columns in the local baseline.
   ```bash
   npx --yes supabase@3.7.0 db query --remote --yes "notify pgrst, 'reload schema';"
   ```
-- [ ] Confirm `migration list --remote` shows `00` to `21` matched and `db push --dry-run --remote` reports `Remote database is up to date.`
+- [ ] Confirm `migration list --remote` shows `00` to `22` matched and `db push --dry-run --remote` reports `Remote database is up to date.`
 - [ ] Do not deploy `report-crash` before migrations `18`, `19`, and `20` are applied. It calls `store_crash_report` and `claim_crash_alert`.
 
 ## 2. Promote the main platform admin

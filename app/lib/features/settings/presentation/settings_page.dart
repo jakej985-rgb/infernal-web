@@ -137,6 +137,13 @@ class SettingsPage extends ConsumerWidget {
           items: [
             if (isSystemAdmin)
               _SettingsItem(
+                title: 'Shops',
+                subtitle: 'View and edit existing shops',
+                icon: Icons.storefront,
+                onTap: () => context.go(AppRoutes.adminShops),
+              ),
+            if (isSystemAdmin)
+              _SettingsItem(
                 title: 'Shop Requests',
                 subtitle: 'Review & approve new tenant requests',
                 icon: Icons.reviews,

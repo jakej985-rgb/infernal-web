@@ -92,6 +92,13 @@ const platformNavItems = [
     route: AppRoutes.dashboard,
   ),
   NavItem(
+    id: 'platform_shops',
+    label: 'Shops',
+    icon: Icons.storefront_outlined,
+    selectedIcon: Icons.storefront,
+    route: AppRoutes.adminShops,
+  ),
+  NavItem(
     id: 'platform_requests',
     label: 'Shop Requests',
     icon: Icons.assignment_outlined,

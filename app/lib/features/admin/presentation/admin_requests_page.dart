@@ -372,17 +372,22 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              shopName.toUpperCase(),
-                              style: const TextStyle(
-                                color: InfernalColors.textPrimary,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                                letterSpacing: 1.5,
+                            Expanded(
+                              child: Text(
+                                shopName.toUpperCase(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: InfernalColors.textPrimary,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                  letterSpacing: 1.5,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: InfernalSpacing.sm),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                               decoration: BoxDecoration(
@@ -402,15 +407,16 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                         Text('Owner: $displayName ($email)', style: const TextStyle(color: InfernalColors.textSecondary)),
                         const SizedBox(height: InfernalSpacing.md),
                         if (status == 'pending') ...[
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                          Wrap(
+                            alignment: WrapAlignment.end,
+                            spacing: InfernalSpacing.sm,
+                            runSpacing: InfernalSpacing.sm,
                             children: [
                               TextButton(
                                 onPressed: () => _reject(id),
                                 style: TextButton.styleFrom(foregroundColor: InfernalColors.error),
                                 child: const Text('REJECT'),
                               ),
-                              const SizedBox(width: InfernalSpacing.md),
                               ElevatedButton(
                                 onPressed: () => _approve(id),
                                 style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.success),
@@ -419,39 +425,34 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                             ],
                           )
                         ] else if (status == 'approved') ...[
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          const Text(
+                            'Share claim link with owner.',
+                            style: TextStyle(color: InfernalColors.textMuted, fontStyle: FontStyle.italic),
+                          ),
+                          const SizedBox(height: InfernalSpacing.sm),
+                          Wrap(
+                            spacing: InfernalSpacing.sm,
+                            runSpacing: InfernalSpacing.sm,
                             children: [
-                              const Expanded(
-                                child: Text(
-                                  'Share claim link with owner.',
-                                  style: TextStyle(color: InfernalColors.textMuted, fontStyle: FontStyle.italic),
-                                ),
+                              ElevatedButton.icon(
+                                onPressed: () => _copyLink(id, inviteToken),
+                                style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.success),
+                                icon: const Icon(Icons.copy, size: 16),
+                                label: const Text('COPY LINK'),
                               ),
-                              Row(
-                                children: [
-                                  ElevatedButton.icon(
-                                    onPressed: () => _copyLink(id, inviteToken),
-                                    style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.success),
-                                    icon: const Icon(Icons.copy, size: 16),
-                                    label: const Text('COPY LINK'),
-                                  ),
-                                  const SizedBox(width: InfernalSpacing.sm),
-                                  ElevatedButton.icon(
-                                    onPressed: () => _resendInviteEmail(
-                                      email: email,
-                                      shopName: shopName,
-                                      id: id,
-                                      token: inviteToken,
-                                    ),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: InfernalColors.gold,
-                                      foregroundColor: Colors.black,
-                                    ),
-                                    icon: const Icon(Icons.email, size: 16),
-                                    label: const Text('EMAIL INVITE'),
-                                  ),
-                                ],
+                              ElevatedButton.icon(
+                                onPressed: () => _resendInviteEmail(
+                                  email: email,
+                                  shopName: shopName,
+                                  id: id,
+                                  token: inviteToken,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: InfernalColors.gold,
+                                  foregroundColor: Colors.black,
+                                ),
+                                icon: const Icon(Icons.email, size: 16),
+                                label: const Text('EMAIL INVITE'),
                               ),
                             ],
                           )

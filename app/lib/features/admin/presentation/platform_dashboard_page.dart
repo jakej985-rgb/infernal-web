@@ -164,7 +164,7 @@ class PlatformDashboardPage extends ConsumerWidget {
                         icon: Icons.storefront,
                         color: InfernalColors.blood,
                         loading: shopsAsync.isLoading && !shopsAsync.hasValue,
-                        onTap: () => context.go(AppRoutes.adminRequests),
+                        onTap: () => context.go(AppRoutes.adminShops),
                       ),
                     ),
                     SizedBox(
@@ -200,8 +200,8 @@ class PlatformDashboardPage extends ConsumerWidget {
               title: 'Shop Management',
               icon: Icons.storefront,
               color: InfernalColors.blood,
-              actionLabel: 'SHOP REQUESTS',
-              onAction: () => context.go(AppRoutes.adminRequests),
+              actionLabel: 'ALL SHOPS',
+              onAction: () => context.go(AppRoutes.adminShops),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -216,21 +216,54 @@ class PlatformDashboardPage extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: InfernalSpacing.md),
-                  const _SubHeading('RECENT SHOP REQUESTS'),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: _SubHeading('RECENT SHOP REQUESTS'),
+                      ),
+                      TextButton(
+                        onPressed: () => context.go(AppRoutes.adminRequests),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: InfernalSpacing.sm,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          'REVIEW REQUESTS',
+                          style: TextStyle(
+                            color: InfernalColors.gold,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: InfernalSpacing.xs),
                   if (requests.isEmpty)
                     const _EmptyLine('No shop requests received yet.')
                   else
-                    ...requests
-                        .take(5)
-                        .map((request) => _RequestRow(request: request)),
+                    ...requests.take(5).map(
+                          (request) => _RequestRow(
+                            request: request,
+                            onTap: () => context.go(AppRoutes.adminRequests),
+                          ),
+                        ),
                   const SizedBox(height: InfernalSpacing.md),
                   const _SubHeading('SHOPS'),
                   const SizedBox(height: InfernalSpacing.xs),
                   if (shops.isEmpty)
                     const _EmptyLine('No shops found yet.')
                   else
-                    ...shops.take(5).map((shop) => _ShopRow(shop: shop)),
+                    ...shops.take(5).map(
+                          (shop) => _ShopRow(
+                            shop: shop,
+                            onTap: () => context.go(AppRoutes.adminShops),
+                          ),
+                        ),
                   if (shops.length > 5)
                     Padding(
                       padding: const EdgeInsets.only(top: InfernalSpacing.xs),
@@ -525,9 +558,10 @@ class _StatusPill extends StatelessWidget {
 }
 
 class _RequestRow extends StatelessWidget {
-  const _RequestRow({required this.request});
+  const _RequestRow({required this.request, this.onTap});
 
   final PlatformShopRequest request;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -535,9 +569,11 @@ class _RequestRow extends StatelessWidget {
     final details = [request.displayName, request.email]
         .where((value) => value.trim().isNotEmpty)
         .join(' · ');
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
@@ -574,21 +610,25 @@ class _RequestRow extends StatelessWidget {
           const SizedBox(width: InfernalSpacing.sm),
           _StatusPill(label: request.status.toUpperCase(), color: color),
         ],
+        ),
       ),
     );
   }
 }
 
 class _ShopRow extends StatelessWidget {
-  const _ShopRow({required this.shop});
+  const _ShopRow({required this.shop, this.onTap});
 
   final PlatformShop shop;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
         children: [
           const Icon(
             Icons.storefront_outlined,
@@ -618,7 +658,13 @@ class _ShopRow extends StatelessWidget {
               ],
             ),
           ),
+          const Icon(
+            Icons.chevron_right,
+            color: InfernalColors.textMuted,
+            size: 18,
+          ),
         ],
+        ),
       ),
     );
   }
