@@ -1,8 +1,13 @@
 # Branch Environments: nightly, rc, and main
 
-This repo is ready for a three-branch flow. The branches and remote settings
-are not created yet. Use this guide to finish the setup in GitHub, Vercel, and
-Supabase.
+This repo uses three long-lived branches:
+
+- `nightly`: integration branch for new work and experiments.
+- `rc`: release candidate branch for final testing.
+- `main`: production branch.
+
+Local `nightly` and `rc` branches are created from `main`. Finish the remote
+settings below before you enable branch protection.
 
 ## Branch roles
 
@@ -12,21 +17,65 @@ Supabase.
 | `rc` | Preview deployment | Persistent branch `rc` (or a separate test project) | Release candidate testing |
 | `main` | Production deployment | Production project `nmrnbwnyivxktbjukspu` | Live app |
 
-Feature pull requests go to `nightly`. Promote with pull requests from
-`nightly` to `rc`, then from `rc` to `main`. Use merge commits between these
-long-lived branches. Do not squash them.
+## Remote GitHub settings
 
-CI runs on pull requests and on pushes to `main`, `rc`, and `nightly`. The
-required checks are:
+Set these in the GitHub repository settings.
 
-- `Flutter analyze and tests`
-- `Deno alert tests`
-- `Supabase security checks`
+1. **Settings → General → Default branch:** set it to `nightly`. New pull
+   requests will target `nightly` by default.
+2. **Settings → Branches:** add branch protection rules or rulesets for
+   `main`, `rc`, and `nightly`:
+   - Block force pushes.
+   - Block branch deletion.
+   - Turn on **Do not allow bypassing the above settings** (for rulesets, keep
+     the bypass list empty). This makes the rules apply to admins too.
+   - Require a pull request before merging. Set required approvals to `0` if
+     you work alone. Raise it when you add reviewers.
+   - Require these status checks:
+     - `Flutter analyze and tests`
+     - `Deno alert tests`
+     - `Supabase security checks`
+     - `Promotion flow`
+   - Turn on "Require branches to be up to date before merging" for `rc` and
+     `main`.
+   - Do not turn on "Require linear history". Promotions use merge commits.
+3. **Settings → General → Pull requests:** keep **Allow merge commits** on.
+   Use **Create a merge commit** for `nightly → rc` and `rc → main`. Do not
+   squash or rebase between these long-lived branches.
+4. **Vercel → Project Settings → Git → Production Branch:** set it to `main`.
+5. **Supabase:** keep the production project on `main`. Create the persistent
+   `rc` and `nightly` branches in Supabase before you use their Vercel previews.
 
-Protect all three branches from force pushes and deletion. Require the CI
-checks before merging into `rc` and `main`. If you make `nightly` the GitHub
-default branch, set the Vercel **Production Branch** to `main` in the Vercel
-project settings.
+The `Promotion flow` check in `.github/workflows/ci.yml` rejects pull requests
+into `main` unless the source branch is `rc`. It also rejects pull requests
+into `rc` unless the source branch is `nightly`. Promotion pull requests must
+come from branches in this repository. Pull requests from forks cannot promote
+into `rc` or `main`.
+
+### First remote setup order
+
+Push the three branches before you enable branch protection, because the
+protection rules block direct pushes. Do not use force push.
+
+```bash
+git push -u origin main
+git push -u origin rc
+git push -u origin nightly
+```
+
+Then make `nightly` the default branch and add the protection rules.
+
+## Promotion flow
+
+1. Create a feature or fix branch from `nightly`. Open a pull request into
+   `nightly`. Merge it after the checks pass.
+2. Open a pull request from `nightly` into `rc`. Only `nightly` can open this
+   pull request. Merge it with a merge commit after the checks pass.
+3. Open a pull request from `rc` into `main`. Only `rc` can open this pull
+   request. Merge it with a merge commit after the checks pass.
+4. Tag the release on `main`, for example `v1.2.0`.
+
+Do not merge feature branches directly into `rc` or `main`.
 
 ## Build-time Supabase settings
 

@@ -84,3 +84,33 @@ jobs:
 
       - name: Run local Supabase security checks
         run: npm run test:supabase:local
+
+  promotion:
+    name: Promotion flow
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check promotion source branch
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ "$BASE_REF" = "main" ] || [ "$BASE_REF" = "rc" ]; then
+            if [ "$HEAD_REPO" != "$REPOSITORY" ]; then
+              echo "::error::Promotion pull requests into $BASE_REF must come from a branch in $REPOSITORY."
+              exit 1
+            fi
+          fi
+          if [ "$BASE_REF" = "main" ] && [ "$HEAD_REF" != "rc" ]; then
+            echo "::error::Only the rc branch can open a pull request to main (got: $HEAD_REF)."
+            exit 1
+          fi
+          if [ "$BASE_REF" = "rc" ] && [ "$HEAD_REF" != "nightly" ]; then
+            echo "::error::Only the nightly branch can open a pull request to rc (got: $HEAD_REF)."
+            exit 1
+          fi
+          echo "Promotion check passed: $HEAD_REF -> $BASE_REF"
