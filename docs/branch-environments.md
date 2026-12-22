@@ -6,8 +6,8 @@ This repo uses three long-lived branches:
 - `rc`: release candidate branch for final testing.
 - `main`: production branch.
 
-Local `nightly` and `rc` branches are created from `main`. Finish the remote
-settings below before you enable branch protection.
+`nightly`, `rc`, and `main` are pushed to `origin`. `nightly` is the GitHub
+default branch. Branch protection is live on all three branches.
 
 ## Branch roles
 
@@ -17,53 +17,32 @@ settings below before you enable branch protection.
 | `rc` | Preview deployment | Persistent branch `rc` (or a separate test project) | Release candidate testing |
 | `main` | Production deployment | Production project `nmrnbwnyivxktbjukspu` | Live app |
 
-## Remote GitHub settings
+## GitHub settings (live)
 
-Set these in the GitHub repository settings.
+The GitHub repository has these settings in place:
 
-1. **Settings → General → Default branch:** set it to `nightly`. New pull
-   requests will target `nightly` by default.
-2. **Settings → Branches:** add branch protection rules or rulesets for
-   `main`, `rc`, and `nightly`:
-   - Block force pushes.
-   - Block branch deletion.
-   - Turn on **Do not allow bypassing the above settings** (for rulesets, keep
-     the bypass list empty). This makes the rules apply to admins too.
-   - Require a pull request before merging. Set required approvals to `0` if
-     you work alone. Raise it when you add reviewers.
-   - Require these status checks:
-     - `Flutter analyze and tests`
-     - `Deno alert tests`
-     - `Supabase security checks`
-     - `Promotion flow`
-   - Turn on "Require branches to be up to date before merging" for `rc` and
-     `main`.
-   - Do not turn on "Require linear history". Promotions use merge commits.
-3. **Settings → General → Pull requests:** keep **Allow merge commits** on.
-   Use **Create a merge commit** for `nightly → rc` and `rc → main`. Do not
-   squash or rebase between these long-lived branches.
-4. **Vercel → Project Settings → Git → Production Branch:** set it to `main`.
-5. **Supabase:** keep the production project on `main`. Create the persistent
-   `rc` and `nightly` branches in Supabase before you use their Vercel previews.
+- Default branch: `nightly`. New pull requests target `nightly` by default.
+- Protected branches: `main`, `rc`, and `nightly`.
+  - Force pushes and branch deletion are blocked.
+  - The rules apply to admins ("Do not allow bypassing the above settings").
+  - A pull request is required before merging. Required approvals: `0`.
+  - Required status checks:
+    - `Flutter analyze and tests`
+    - `Deno alert tests`
+    - `Supabase security checks`
+    - `Promotion flow`
+  - "Require branches to be up to date before merging" is on for `rc` and
+    `main`, and off for `nightly`.
+  - "Require linear history" is off. Merge commits are allowed.
+
+Use **Create a merge commit** for `nightly → rc` and `rc → main`. Do not squash
+or rebase between these long-lived branches.
 
 The `Promotion flow` check in `.github/workflows/ci.yml` rejects pull requests
 into `main` unless the source branch is `rc`. It also rejects pull requests
 into `rc` unless the source branch is `nightly`. Promotion pull requests must
 come from branches in this repository. Pull requests from forks cannot promote
 into `rc` or `main`.
-
-### First remote setup order
-
-Push the three branches before you enable branch protection, because the
-protection rules block direct pushes. Do not use force push.
-
-```bash
-git push -u origin main
-git push -u origin rc
-git push -u origin nightly
-```
-
-Then make `nightly` the default branch and add the protection rules.
 
 ## Promotion flow
 
@@ -105,6 +84,26 @@ flutter run -d chrome \
 ```
 
 ## Vercel setup
+
+### Keep production on `main`
+
+Check these Vercel project settings after the GitHub default branch changed to
+`nightly`:
+
+1. Open the project in the Vercel dashboard.
+2. Go to **Settings → Environments → Production → Branch Tracking**. Some
+   dashboard views show this as **Settings → Git → Production Branch**.
+3. Make sure the branch is `main` itself, not the repository default branch
+   and not `nightly`.
+4. Select **Save** if you changed it.
+5. Open **Deployments** and check the current Production deployment and the
+   next push:
+   - The current Production deployment must come from `main`, not `nightly`.
+   - A push to `main` shows a **Production** deployment.
+   - Pushes to `rc` and `nightly` show **Preview** deployments.
+
+Changing the GitHub default branch does not move an existing Vercel project
+that already tracks `main`. Vercel uses its own Branch Tracking setting.
 
 Set variables under **Project Settings → Environment Variables**:
 
