@@ -22,15 +22,16 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(shopSettingsProvider);
     final authState = ref.watch(authServiceProvider).value;
-    final isSystemAdmin = authState?.maybeWhen(
-      authenticated: (user) => user.role == UserRole.su,
-      orElse: () => false,
-    ) ?? false;
-    final canManageOrgSettings = authState?.maybeWhen(
-      authenticated: (user) =>
-          user.role == UserRole.admin || user.role == UserRole.su,
-      orElse: () => false,
-    ) ?? false;
+    final user = authState?.maybeWhen(
+      authenticated: (user) => user,
+      orElse: () => null,
+    );
+    final isSystemAdmin = user?.role == UserRole.su;
+    // Platform admins with no shop (org_id is null) cannot pass the org-scoped
+    // settings RLS policies, so their shop settings stay read-only.
+    final canManageOrgSettings = user != null &&
+        user.orgId.isNotEmpty &&
+        (user.role == UserRole.admin || user.role == UserRole.su);
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -575,7 +576,7 @@ class _ReadOnlyNotice extends StatelessWidget {
                 ),
                 SizedBox(height: InfernalSpacing.xs),
                 Text(
-                  'Only shop admins can change the organization and shop settings. You can view these settings, but changes are disabled for your role.',
+                  'Only shop admins can change the organization and shop settings. You can view these settings, but changes are disabled for your account.',
                   style: TextStyle(
                     color: InfernalColors.textSecondary,
                     fontSize: 13,

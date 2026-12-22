@@ -151,7 +151,9 @@ class UserService {
 
     final createdAt = DateTime.parse(row['created_at'] as String).toLocal();
     final updatedAt = DateTime.parse(row['updated_at'] as String).toLocal();
-    final resolvedOrgId = row['org_id'] as String? ?? 'tester';
+    // Platform admins have no shop (org_id is null). Keep an empty org id so
+    // shop-scoped UI can tell them apart from shop members.
+    final resolvedOrgId = row['org_id'] as String? ?? '';
 
     return domain.User(
       id: id,
@@ -183,7 +185,7 @@ class UserService {
 
     final createdAt = DateTime.parse(row['created_at'] as String).toLocal();
     final updatedAt = DateTime.parse(row['updated_at'] as String).toLocal();
-    final resolvedOrgId = row['org_id'] as String? ?? 'tester';
+    final resolvedOrgId = row['org_id'] as String? ?? '';
 
     return domain.User(
       id: id,

@@ -21,8 +21,6 @@ import 'shared/util/url_helper.dart';
 const String appVersion = "1.0.3"; // bump every deploy
 
 void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-
   final crashReporter = CrashReporter(
     appVersion: appVersion,
     routeProvider: _currentRoute,
@@ -31,6 +29,7 @@ void main() async {
 
   await runZonedGuarded<Future<void>>(
     () async {
+      WidgetsFlutterBinding.ensureInitialized();
       handleHashRedirect();
       usePathUrlStrategy();
 
