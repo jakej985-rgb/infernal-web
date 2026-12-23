@@ -83,6 +83,7 @@ Future<void> _pumpPage(
   WidgetTester tester, {
   required _FakeShopActions actions,
   Map<String, List<PlatformShopUser>> usersByShop = const {},
+  Map<String, PlatformShopDbStats> dbStatsByShop = const {},
   UserRole role = UserRole.su,
 }) async {
   tester.view.physicalSize = const Size(1080, 2400);
@@ -97,6 +98,10 @@ Future<void> _pumpPage(
         platformShopActionsProvider.overrideWithValue(actions),
         platformShopUsersProvider.overrideWith(
           (ref, shopId) async => usersByShop[shopId] ?? const [],
+        ),
+        platformShopDbStatsProvider.overrideWith(
+          (ref, shopId) async =>
+              dbStatsByShop[shopId] ?? const PlatformShopDbStats(),
         ),
       ],
       child: const MaterialApp(home: PlatformShopsPage()),
@@ -135,6 +140,30 @@ void main() {
       tester,
       actions: actions,
       usersByShop: {'mystic': _mysticUsers},
+      dbStatsByShop: {
+        'mystic': PlatformShopDbStats(
+          tables: [
+            PlatformShopTableStats(
+              tableName: 'appointments',
+              rowCount: 0,
+            ),
+            PlatformShopTableStats(
+              tableName: 'clients',
+              rowCount: 5,
+              lastActivity: DateTime(2026, 1, 3, 10, 30),
+            ),
+            PlatformShopTableStats(
+              tableName: 'users',
+              rowCount: 3,
+              deletedCount: 1,
+              lastActivity: DateTime(2026, 1, 4, 12, 0),
+            ),
+          ],
+          totalRows: 8,
+          totalDeleted: 1,
+          lastActivity: DateTime(2026, 1, 4, 12, 0),
+        ),
+      },
     );
 
     expect(find.text('Mystic'), findsOneWidget);
@@ -169,6 +198,17 @@ void main() {
     expect(find.text('DEACTIVATED'), findsOneWidget);
     expect(find.text('3 users · 1 active shop admin'), findsOneWidget);
     expect(find.text('NO ACTIVE SHOP ADMIN'), findsNothing);
+
+    // Database usage panel shows row counts, deleted rows and activity.
+    expect(find.text('DATABASE USAGE'), findsOneWidget);
+    expect(find.text('8 rows · 1 deleted'), findsOneWidget);
+    expect(find.textContaining('Last activity: '), findsWidgets);
+    expect(find.text('Appointments'), findsOneWidget);
+    expect(find.text('Clients'), findsOneWidget);
+    expect(find.text('Users'), findsOneWidget);
+    expect(find.text('5 rows'), findsOneWidget);
+    expect(find.text('3 rows · 1 deleted'), findsOneWidget);
+    expect(find.text('No activity'), findsOneWidget);
   });
 
   testWidgets('warns when a shop has no active shop admin', (tester) async {
@@ -220,6 +260,10 @@ void main() {
 
     expect(find.text('No users in this shop.'), findsOneWidget);
     expect(find.text('NO ACTIVE SHOP ADMIN'), findsOneWidget);
+    expect(
+      find.text('No database records found for this shop.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('blocks non platform admins on the detail page', (tester) async {
@@ -232,6 +276,9 @@ void main() {
           platformShopActionsProvider.overrideWithValue(actions),
           platformShopUsersProvider.overrideWith(
             (ref, shopId) async => _mysticUsers,
+          ),
+          platformShopDbStatsProvider.overrideWith(
+            (ref, shopId) async => const PlatformShopDbStats(),
           ),
         ],
         child: MaterialApp(

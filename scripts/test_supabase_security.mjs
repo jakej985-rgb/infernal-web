@@ -263,6 +263,9 @@ async function cleanup() {
   }
   for (const orgId of createdOrgIds) {
     await del("settings", `org_id=eq.${enc(orgId)}`);
+    await del("clients", `org_id=eq.${enc(orgId)}`);
+    await del("appointments", `org_id=eq.${enc(orgId)}`);
+    await del("communications", `org_id=eq.${enc(orgId)}`);
     await del("users", `org_id=eq.${enc(orgId)}`);
   }
   for (const orgId of createdOrgIds) {
@@ -350,6 +353,10 @@ async function main() {
       updated_at: nowIso,
     });
   }
+  // Seed clients for the per-shop database usage checks.
+  await insertService("clients", { org_id: orgA });
+  await insertService("clients", { org_id: orgA });
+  await insertService("clients", { org_id: orgB });
   const seedRequestId = crypto.randomUUID();
   createdRequestIds.add(seedRequestId);
   await insertService("requests", {
@@ -866,6 +873,82 @@ async function main() {
     "artist still cannot read another shop users after platform read policy",
     blocked(artistCrossUsers),
     artistCrossUsers,
+  );
+
+  // Platform admin shop view: database usage per shop (migration 25).
+  const suDbStatsA = await userRest(
+    "POST",
+    "rpc/platform_shop_db_stats",
+    users.su.token,
+    { body: { p_org_id: orgA } },
+  );
+  const suDbTablesA = Array.isArray(suDbStatsA.data?.tables)
+    ? suDbStatsA.data.tables
+    : [];
+  const suDbTable = (name) =>
+    suDbTablesA.find((row) => row.table_name === name);
+  check(
+    "platform admin reads database usage for a shop",
+    suDbStatsA.status === 200 &&
+      Number(suDbStatsA.data?.total_rows) === 6 &&
+      Number(suDbStatsA.data?.total_deleted) === 0 &&
+      Number(suDbTable("users")?.row_count) === 3 &&
+      Number(suDbTable("clients")?.row_count) === 2 &&
+      Number(suDbTable("settings")?.row_count) === 1,
+    suDbStatsA,
+  );
+  check(
+    "shop database usage has no raw client rows",
+    suDbTablesA.every((row) => Object.keys(row).sort().join(",") ===
+      "deleted_count,last_activity,row_count,table_name"),
+    suDbTablesA,
+  );
+  const suDbStatsB = await userRest(
+    "POST",
+    "rpc/platform_shop_db_stats",
+    users.su.token,
+    { body: { p_org_id: orgB } },
+  );
+  const suDbTablesB = Array.isArray(suDbStatsB.data?.tables)
+    ? suDbStatsB.data.tables
+    : [];
+  check(
+    "platform admin shop database usage stays scoped to one shop",
+    suDbStatsB.status === 200 &&
+      Number(suDbStatsB.data?.total_rows) === 4 &&
+      Number(suDbTablesB.find((row) => row.table_name === "clients")?.row_count) === 1 &&
+      Number(suDbTablesB.find((row) => row.table_name === "users")?.row_count) === 2,
+    suDbStatsB,
+  );
+  const shopAdminDbStats = await userRest(
+    "POST",
+    "rpc/platform_shop_db_stats",
+    users.adminA.token,
+    { body: { p_org_id: orgA } },
+  );
+  check(
+    "shop admin cannot read platform shop database usage",
+    shopAdminDbStats.status >= 400,
+    shopAdminDbStats,
+  );
+  const artistDbStats = await userRest(
+    "POST",
+    "rpc/platform_shop_db_stats",
+    users.artistA.token,
+    { body: { p_org_id: orgA } },
+  );
+  check(
+    "artist cannot read platform shop database usage",
+    artistDbStats.status >= 400,
+    artistDbStats,
+  );
+  const anonDbStats = await anonRest("POST", "rpc/platform_shop_db_stats", {
+    body: { p_org_id: orgA },
+  });
+  check(
+    "anon cannot read platform shop database usage",
+    anonDbStats.status >= 400,
+    anonDbStats,
   );
 
   const suOrgUpdate = await userRest(

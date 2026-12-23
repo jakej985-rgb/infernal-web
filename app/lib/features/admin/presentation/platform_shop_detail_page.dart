@@ -29,10 +29,12 @@ class _PlatformShopDetailPageState
     final shopId = widget.shop.id;
     ref.invalidate(platformShopSettingsProvider(shopId));
     ref.invalidate(platformShopUsersProvider(shopId));
+    ref.invalidate(platformShopDbStatsProvider(shopId));
     try {
       await Future.wait([
         ref.read(platformShopSettingsProvider(shopId).future),
         ref.read(platformShopUsersProvider(shopId).future),
+        ref.read(platformShopDbStatsProvider(shopId).future),
       ]);
     } catch (_) {
       // The providers keep their error state and the page shows it with RETRY.
@@ -63,6 +65,7 @@ class _PlatformShopDetailPageState
     final shopId = widget.shop.id;
     final settingsAsync = ref.watch(platformShopSettingsProvider(shopId));
     final usersAsync = ref.watch(platformShopUsersProvider(shopId));
+    final dbStatsAsync = ref.watch(platformShopDbStatsProvider(shopId));
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -99,6 +102,8 @@ class _PlatformShopDetailPageState
                     const SizedBox(height: InfernalSpacing.md),
                   ],
                   _ShopInfoSection(settingsAsync: settingsAsync),
+                  const SizedBox(height: InfernalSpacing.md),
+                  _DbTrackerSection(statsAsync: dbStatsAsync),
                   const SizedBox(height: InfernalSpacing.md),
                   _UsersSection(users: users, activeAdmins: activeAdmins),
                 ];
@@ -316,6 +321,153 @@ class _ShopInfoSection extends StatelessWidget {
     );
   }
 }
+
+class _DbTrackerSection extends StatelessWidget {
+  const _DbTrackerSection({required this.statsAsync});
+
+  final AsyncValue<PlatformShopDbStats> statsAsync;
+
+  @override
+  Widget build(BuildContext context) {
+    return NeonPlate(
+      color: InfernalColors.arcane,
+      padding: const EdgeInsets.all(InfernalSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _SectionTitle('DATABASE USAGE'),
+          const SizedBox(height: InfernalSpacing.sm),
+          statsAsync.when(
+            data: (stats) {
+              if (stats.tables.isEmpty) {
+                return const Text(
+                  'No database records found for this shop.',
+                  style: TextStyle(color: InfernalColors.textMuted),
+                );
+              }
+              final rowLabel =
+                  stats.totalRows == 1 ? '1 row' : '${stats.totalRows} rows';
+              final deletedLabel = stats.totalDeleted == 1
+                  ? '1 deleted'
+                  : '${stats.totalDeleted} deleted';
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$rowLabel · $deletedLabel',
+                    style: const TextStyle(
+                      color: InfernalColors.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Last activity: ${_formatActivity(stats.lastActivity)}',
+                    style: const TextStyle(
+                      color: InfernalColors.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: InfernalSpacing.sm),
+                  ...stats.tables.map(
+                    (table) => _DbTableRow(stats: table),
+                  ),
+                ],
+              );
+            },
+            loading: () => const Padding(
+              padding: EdgeInsets.symmetric(vertical: InfernalSpacing.md),
+              child: Center(
+                child: CircularProgressIndicator(
+                  color: InfernalColors.arcane,
+                  strokeWidth: 2,
+                ),
+              ),
+            ),
+            error: (error, _) => Text(
+              'Could not load database usage: $error',
+              style: const TextStyle(
+                color: InfernalColors.error,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DbTableRow extends StatelessWidget {
+  const _DbTableRow({required this.stats});
+
+  final PlatformShopTableStats stats;
+
+  @override
+  Widget build(BuildContext context) {
+    final rowLabel = stats.rowCount == 1 ? '1 row' : '${stats.rowCount} rows';
+    final countText = stats.deletedCount > 0
+        ? '$rowLabel · ${stats.deletedCount} deleted'
+        : rowLabel;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 2,
+            child: Text(
+              _dbTableLabel(stats.tableName),
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              countText,
+              style: const TextStyle(
+                color: InfernalColors.textPrimary,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          Expanded(
+            flex: 2,
+            child: Text(
+              _formatActivity(stats.lastActivity),
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: InfernalColors.textMuted,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _dbTableLabel(String tableName) => switch (tableName) {
+      'users' => 'Users',
+      'clients' => 'Clients',
+      'appointments' => 'Appointments',
+      'quotes' => 'Quotes',
+      'documents' => 'Documents',
+      'communications' => 'Communications',
+      'inventory' => 'Inventory items',
+      'integration_settings' => 'Integration settings',
+      'settings' => 'Shop settings',
+      _ => tableName,
+    };
+
+String _formatActivity(DateTime? time) => time == null
+    ? 'No activity'
+    : DateFormat('MMM d, yyyy HH:mm').format(time);
 
 class _UsersSection extends StatelessWidget {
   const _UsersSection({required this.users, required this.activeAdmins});
