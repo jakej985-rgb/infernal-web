@@ -1220,6 +1220,222 @@ async function main() {
     orgARolesRestored,
   );
 
+  // Platform admin shop view: sign-in help through an Edge Function (migration 27).
+  const authHelpUser = await createAuthUser("auth-help");
+  createdUserProfileIds.add(authHelpUser.id);
+  await insertService("users", {
+    id: authHelpUser.id,
+    org_id: orgA,
+    email: authHelpUser.email,
+    username: `auth-help-${runId}`,
+    display_name: "Auth Help Target",
+    role: "artist",
+    hourly_rate: 120,
+    is_deleted: false,
+  });
+  const authHelpSession = await httpJson(authUrl("token?grant_type=password"), {
+    method: "POST",
+    headers: keyHeaders(ANON_KEY),
+    body: { email: authHelpUser.email, password: authHelpUser.password },
+  });
+  check(
+    "sign-in help target can sign in",
+    authHelpSession.status === 200 &&
+      Boolean(authHelpSession.data?.access_token) &&
+      Boolean(authHelpSession.data?.refresh_token),
+    authHelpSession,
+  );
+
+  const shopAuthHelp = (token, body) =>
+    httpJson(fnUrl("shop-user-auth-help"), {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` },
+      body,
+    });
+  const anonAuthHelp = (body) =>
+    httpJson(fnUrl("shop-user-auth-help"), {
+      method: "POST",
+      headers: { apikey: ANON_KEY },
+      body,
+    });
+
+  const anonAuthHelpCall = await anonAuthHelp({
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "sign-in help requires a signed-in platform admin",
+    anonAuthHelpCall.status === 401,
+    anonAuthHelpCall,
+  );
+  const shopAdminAuthHelpCall = await shopAuthHelp(users.adminA.token, {
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "shop admin cannot use platform sign-in help",
+    shopAdminAuthHelpCall.status === 403,
+    shopAdminAuthHelpCall,
+  );
+  const artistAuthHelpCall = await shopAuthHelp(users.artistA.token, {
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "artist cannot use platform sign-in help",
+    artistAuthHelpCall.status === 403,
+    artistAuthHelpCall,
+  );
+  const badActionCall = await shopAuthHelp(users.su.token, {
+    userId: authHelpUser.id,
+    action: "delete-account",
+  });
+  check(
+    "sign-in help rejects unknown actions",
+    badActionCall.status === 400,
+    badActionCall,
+  );
+  const badUserCall = await shopAuthHelp(users.su.token, {
+    userId: "not-a-user",
+    action: "reset-password",
+  });
+  check(
+    "sign-in help rejects invalid user ids",
+    badUserCall.status === 400,
+    badUserCall,
+  );
+  const missingUserCall = await shopAuthHelp(users.su.token, {
+    userId: crypto.randomUUID(),
+    action: "reset-password",
+  });
+  check(
+    "sign-in help rejects unknown users",
+    missingUserCall.status === 404,
+    missingUserCall,
+  );
+  const suTargetCall = await shopAuthHelp(users.su.token, {
+    userId: users.su.id,
+    action: "sign-out-everywhere",
+  });
+  check(
+    "sign-in help rejects platform admin profiles",
+    suTargetCall.status === 403,
+    suTargetCall,
+  );
+  const noOrgTargetCall = await shopAuthHelp(users.su.token, {
+    userId: suHelper.id,
+    action: "sign-out-everywhere",
+  });
+  check(
+    "sign-in help rejects users outside a shop",
+    noOrgTargetCall.status === 400,
+    noOrgTargetCall,
+  );
+
+  const resetCall = await shopAuthHelp(users.su.token, {
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "platform admin can send a password reset for a shop user",
+    resetCall.status === 200 &&
+      resetCall.data?.success === true &&
+      resetCall.data?.action === "reset-password",
+    resetCall,
+  );
+
+  const signOutCall = await shopAuthHelp(users.su.token, {
+    userId: authHelpUser.id,
+    action: "sign-out-everywhere",
+  });
+  check(
+    "platform admin can sign a shop user out everywhere",
+    signOutCall.status === 200 &&
+      signOutCall.data?.success === true &&
+      Number(signOutCall.data?.revoked) >= 1,
+    signOutCall,
+  );
+  const refreshAfterSignOut = await httpJson(authUrl("token?grant_type=refresh_token"), {
+    method: "POST",
+    headers: keyHeaders(ANON_KEY),
+    body: { refresh_token: authHelpSession.data.refresh_token },
+  });
+  check(
+    "sign out everywhere revokes the user refresh token",
+    refreshAfterSignOut.status >= 400,
+    refreshAfterSignOut,
+  );
+
+  const banTarget = await authAdmin("PUT", `admin/users/${enc(authHelpUser.id)}`, {
+    body: { ban_duration: "876000h" },
+  });
+  check("sign-in help target can be banned", banTarget.status === 200, banTarget);
+  const bannedSignIn = await httpJson(authUrl("token?grant_type=password"), {
+    method: "POST",
+    headers: keyHeaders(ANON_KEY),
+    body: { email: authHelpUser.email, password: authHelpUser.password },
+  });
+  check(
+    "banned shop user cannot sign in",
+    bannedSignIn.status >= 400,
+    bannedSignIn,
+  );
+  const unlockCall = await shopAuthHelp(users.su.token, {
+    userId: authHelpUser.id,
+    action: "unlock-sign-in",
+  });
+  check(
+    "platform admin can unlock sign-in for a shop user",
+    unlockCall.status === 200 &&
+      unlockCall.data?.success === true &&
+      unlockCall.data?.action === "unlock-sign-in",
+    unlockCall,
+  );
+  const unlockedSignIn = await httpJson(authUrl("token?grant_type=password"), {
+    method: "POST",
+    headers: keyHeaders(ANON_KEY),
+    body: { email: authHelpUser.email, password: authHelpUser.password },
+  });
+  check(
+    "unlocked shop user can sign in again",
+    unlockedSignIn.status === 200 && Boolean(unlockedSignIn.data?.access_token),
+    unlockedSignIn,
+  );
+
+  const anonRevokeSessions = await anonRest("POST", "rpc/revoke_user_sessions", {
+    body: { p_user_id: authHelpUser.id },
+  });
+  check(
+    "anon cannot run revoke_user_sessions",
+    anonRevokeSessions.status >= 400,
+    anonRevokeSessions,
+  );
+  const shopAdminRevokeSessions = await userRest(
+    "POST",
+    "rpc/revoke_user_sessions",
+    users.adminA.token,
+    { body: { p_user_id: authHelpUser.id } },
+  );
+  check(
+    "shop admin cannot run revoke_user_sessions",
+    shopAdminRevokeSessions.status >= 400,
+    shopAdminRevokeSessions,
+  );
+  const serviceRevokeSessions = await serviceRest("POST", "rpc/revoke_user_sessions", {
+    body: { p_user_id: authHelpUser.id },
+  });
+  check(
+    "service role can run revoke_user_sessions",
+    serviceRevokeSessions.status === 200 && Number(serviceRevokeSessions.data) >= 1,
+    serviceRevokeSessions,
+  );
+
+  // Remove the sign-in help target now so later org A counts stay unchanged.
+  await serviceRest("DELETE", `users?id=eq.${enc(authHelpUser.id)}`);
+  await authAdmin("DELETE", `admin/users/${enc(authHelpUser.id)}`);
+  createdUserProfileIds.delete(authHelpUser.id);
+  createdAuthUserIds.delete(authHelpUser.id);
+
   const suOrgUpdate = await userRest(
     "PATCH",
     `organizations?id=eq.${enc(orgB)}`,

@@ -37,7 +37,9 @@ class _FakeShopActions extends PlatformShopActions {
 
   final Map<String, PlatformShopSettings> settings;
   final List<({String userId, String role, bool isDeleted})> userUpdates = [];
+  final List<({String userId, String action})> authHelpCalls = [];
   bool failUserUpdate = false;
+  bool failAuthHelp = false;
 
   @override
   Future<PlatformShopSettings> fetchSettings(String shopId) async =>
@@ -51,6 +53,15 @@ class _FakeShopActions extends PlatformShopActions {
   }) async {
     if (failUserUpdate) throw Exception('update failed');
     userUpdates.add((userId: userId, role: role, isDeleted: isDeleted));
+  }
+
+  @override
+  Future<void> sendAuthHelp({
+    required String userId,
+    required String action,
+  }) async {
+    if (failAuthHelp) throw Exception('help failed');
+    authHelpCalls.add((userId: userId, action: action));
   }
 }
 
@@ -497,6 +508,110 @@ void main() {
     );
     expect(deactivateButton.onPressed, isNull);
     expect(actions.userUpdates, isEmpty);
+  });
+
+  testWidgets('sends a password reset for a shop user after confirm', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'SEND PASSWORD RESET'));
+    await tester.pumpAndSettle();
+    expect(find.text('SEND PASSWORD RESET?'), findsOneWidget);
+    expect(find.textContaining('password reset email'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.authHelpCalls.length, 1);
+    expect(actions.authHelpCalls.single.userId, 'u2');
+    expect(actions.authHelpCalls.single.action, 'reset-password');
+    expect(actions.userUpdates, isEmpty);
+    expect(find.text('Password reset email sent.'), findsOneWidget);
+  });
+
+  testWidgets('signs a shop user out everywhere after confirm', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'SIGN OUT EVERYWHERE'));
+    await tester.pumpAndSettle();
+    expect(find.text('SIGN OUT EVERYWHERE?'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.authHelpCalls.length, 1);
+    expect(actions.authHelpCalls.single.userId, 'u2');
+    expect(actions.authHelpCalls.single.action, 'sign-out-everywhere');
+    expect(find.text('User signed out everywhere.'), findsOneWidget);
+  });
+
+  testWidgets('unlocks sign-in for a shop user after confirm', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Old Manager', 'UNLOCK SIGN-IN'));
+    await tester.pumpAndSettle();
+    expect(find.text('UNLOCK SIGN-IN?'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.authHelpCalls.length, 1);
+    expect(actions.authHelpCalls.single.userId, 'u3');
+    expect(actions.authHelpCalls.single.action, 'unlock-sign-in');
+    expect(find.text('Sign-in unlocked.'), findsOneWidget);
+  });
+
+  testWidgets('shows an error when a sign-in help action fails', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions()..failAuthHelp = true;
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'SEND PASSWORD RESET'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Could not complete sign-in help: help failed'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('shows an error when a user update fails', (tester) async {

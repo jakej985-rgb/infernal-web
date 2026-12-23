@@ -50,30 +50,41 @@ class _PlatformShopDetailPageState
     _ShopUserAction action,
   ) async {
     final name = _userName(user);
-    final (title, message, newRole, newDeleted) = switch (action) {
+    final authAction = switch (action) {
+      _ShopUserAction.resetPassword => 'reset-password',
+      _ShopUserAction.signOutEverywhere => 'sign-out-everywhere',
+      _ShopUserAction.unlockSignIn => 'unlock-sign-in',
+      _ => null,
+    };
+    final (title, message) = switch (action) {
       _ShopUserAction.makeAdmin => (
           'MAKE SHOP ADMIN?',
           '$name will become a shop admin for this shop.',
-          'admin',
-          user.isDeleted,
         ),
       _ShopUserAction.removeAdmin => (
           'REMOVE SHOP ADMIN?',
           '$name will become an artist and lose shop admin access.',
-          'artist',
-          user.isDeleted,
         ),
       _ShopUserAction.deactivate => (
           'DEACTIVATE USER?',
           '$name will no longer have access to this shop.',
-          _shopRole(user.role),
-          true,
         ),
       _ShopUserAction.reactivate => (
           'REACTIVATE USER?',
           '$name will have access to this shop again.',
-          _shopRole(user.role),
-          false,
+        ),
+      _ShopUserAction.resetPassword => (
+          'SEND PASSWORD RESET?',
+          '$name will get a password reset email.',
+        ),
+      _ShopUserAction.signOutEverywhere => (
+          'SIGN OUT EVERYWHERE?',
+          '$name will be signed out on all devices.',
+        ),
+      _ShopUserAction.unlockSignIn => (
+          'UNLOCK SIGN-IN?',
+          '$name will be able to sign in again. This clears any sign-in ban '
+              'or lock on the account.',
         ),
     };
 
@@ -108,16 +119,38 @@ class _PlatformShopDetailPageState
 
     setState(() => _busyUserId = user.id);
     try {
-      await ref.read(platformShopActionsProvider).updateShopUser(
-            userId: user.id,
-            role: newRole,
-            isDeleted: newDeleted,
-          );
+      final actions = ref.read(platformShopActionsProvider);
+      final String successMessage;
+      if (authAction != null) {
+        await actions.sendAuthHelp(userId: user.id, action: authAction);
+        successMessage = switch (action) {
+          _ShopUserAction.resetPassword => 'Password reset email sent.',
+          _ShopUserAction.signOutEverywhere => 'User signed out everywhere.',
+          _ => 'Sign-in unlocked.',
+        };
+      } else {
+        final newRole = switch (action) {
+          _ShopUserAction.makeAdmin => 'admin',
+          _ShopUserAction.removeAdmin => 'artist',
+          _ => _shopRole(user.role),
+        };
+        final newDeleted = switch (action) {
+          _ShopUserAction.deactivate => true,
+          _ShopUserAction.reactivate => false,
+          _ => user.isDeleted,
+        };
+        await actions.updateShopUser(
+          userId: user.id,
+          role: newRole,
+          isDeleted: newDeleted,
+        );
+        successMessage = 'User updated.';
+      }
       await _refresh();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('User updated.'),
+        SnackBar(
+          content: Text(successMessage),
           backgroundColor: InfernalColors.success,
         ),
       );
@@ -126,9 +159,11 @@ class _PlatformShopDetailPageState
       final detail = error is sb.PostgrestException
           ? error.message
           : error.toString().replaceFirst('Exception: ', '');
+      final prefix =
+          authAction != null ? 'Could not complete sign-in help' : 'Could not update user';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Could not update user: $detail'),
+          content: Text('$prefix: $detail'),
           backgroundColor: InfernalColors.error,
         ),
       );
@@ -570,7 +605,15 @@ String _formatActivity(DateTime? time) => time == null
     ? 'No activity'
     : DateFormat('MMM d, yyyy HH:mm').format(time);
 
-enum _ShopUserAction { makeAdmin, removeAdmin, deactivate, reactivate }
+enum _ShopUserAction {
+  makeAdmin,
+  removeAdmin,
+  deactivate,
+  reactivate,
+  resetPassword,
+  signOutEverywhere,
+  unlockSignIn,
+}
 
 String _userName(PlatformShopUser user) => user.displayName.isEmpty
     ? (user.username.isEmpty ? user.email : user.username)
@@ -701,6 +744,26 @@ class _UserCard extends StatelessWidget {
           color: InfernalColors.success,
           onPressed: () => onAction(_ShopUserAction.reactivate),
         ),
+      if (editable) ...[
+        _actionButton(
+          label: 'SEND PASSWORD RESET',
+          icon: Icons.lock_reset,
+          color: InfernalColors.gold,
+          onPressed: () => onAction(_ShopUserAction.resetPassword),
+        ),
+        _actionButton(
+          label: 'SIGN OUT EVERYWHERE',
+          icon: Icons.logout,
+          color: InfernalColors.warning,
+          onPressed: () => onAction(_ShopUserAction.signOutEverywhere),
+        ),
+        _actionButton(
+          label: 'UNLOCK SIGN-IN',
+          icon: Icons.lock_open_outlined,
+          color: InfernalColors.info,
+          onPressed: () => onAction(_ShopUserAction.unlockSignIn),
+        ),
+      ],
     ];
     return NeonPlate(
       color: color,
