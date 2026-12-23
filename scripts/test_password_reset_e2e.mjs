@@ -290,6 +290,9 @@ async function main() {
   const targetEmail = `${tag}-user@example.com`;
   const oldPassword = `OldPass!${runId}-Aa1`;
   const newPassword = `NewPass!${runId}-Zz9`;
+  // Lowercase only: fails the uppercase rule. Seven chars: fails the length rule.
+  const weakPassword = oldPassword.toLowerCase();
+  const shortPassword = oldPassword.slice(0, 7);
   const claimRequestId = crypto.randomUUID();
   const claimToken = crypto.randomUUID();
 
@@ -414,7 +417,7 @@ async function main() {
       {
         method: "POST",
         headers: keyHeaders(ANON_KEY),
-        body: { password: "Weakpass1!" },
+        body: { password: newPassword },
       },
     );
     check(
@@ -431,7 +434,7 @@ async function main() {
           apikey: ANON_KEY,
           Authorization: `Bearer ${targetSignIn.data.access_token}`,
         },
-        body: { password: "weakpass1!" },
+        body: { password: weakPassword },
       },
     );
     check(
@@ -449,7 +452,7 @@ async function main() {
           apikey: ANON_KEY,
           Authorization: `Bearer ${targetSignIn.data.access_token}`,
         },
-        body: { password: "Ab1!xyz" },
+        body: { password: shortPassword },
       },
     );
     check(
@@ -465,7 +468,7 @@ async function main() {
         ...keyHeaders(ANON_KEY),
         Authorization: `Bearer ${targetSignIn.data.access_token}`,
       },
-      body: { password: "Ab1!xyz" },
+      body: { password: shortPassword },
     });
     check(
       "Auth server rejects a password shorter than 8 characters",
@@ -674,8 +677,8 @@ async function main() {
       page.url(),
     );
 
-    await typeInto(page, "New Password", "weakpass");
-    await typeInto(page, "Confirm Password", "weakpass");
+    await typeInto(page, "New Password", weakPassword);
+    await typeInto(page, "Confirm Password", weakPassword);
     await page.getByRole("button", { name: "UPDATE PASSWORD", exact: true }).click();
     await waitForSemanticsText(page, "Password must include an uppercase letter");
     const weakAttemptText = await page
