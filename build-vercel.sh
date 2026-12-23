@@ -126,27 +126,11 @@ mkdir -p .vercel/output/static
 # Copy all build assets from app/build/web to .vercel/output/static
 cp -R app/build/web/. .vercel/output/static/
 
-# Generate the config.json for Build Output API v3
+# Generate the minimal config.json for Build Output API v3.
+# Routing is owned by the project-level vercel.json file.
 cat <<'EOT' > .vercel/output/config.json
 {
-  "version": 3,
-  "routes": [
-    {
-      "handle": "filesystem"
-    },
-    {
-      "src": "^/assets/.*",
-      "status": 404
-    },
-    {
-      "src": "^/.*\\..*$",
-      "status": 404
-    },
-    {
-      "src": "/(.*)",
-      "dest": "/index.html"
-    }
-  ]
+  "version": 3
 }
 EOT
 
