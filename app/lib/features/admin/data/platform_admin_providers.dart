@@ -301,8 +301,9 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
   }).toList();
 });
 
-/// Reads existing shop settings for the platform admin shop detail page.
-/// RLS allows platform admins to read any shop settings (migration 22).
+/// Reads shop settings and updates shop users for the platform admin shop
+/// detail page. RLS allows platform admins to read any shop settings (migration
+/// 22). User writes run through platform_update_shop_user (migration 26).
 class PlatformShopActions {
   const PlatformShopActions();
 
@@ -319,6 +320,24 @@ class PlatformShopActions {
     return row == null
         ? const PlatformShopSettings()
         : PlatformShopSettings.fromRow(Map<String, dynamic>.from(row));
+  }
+
+  /// Makes a shop user an admin or an artist, and/or deactivates or
+  /// reactivates the user. Runs through platform_update_shop_user (migration
+  /// 26), which blocks removing the last active shop admin.
+  Future<void> updateShopUser({
+    required String userId,
+    required String role,
+    required bool isDeleted,
+  }) async {
+    await sb.Supabase.instance.client.rpc(
+      'platform_update_shop_user',
+      params: {
+        'p_user_id': userId,
+        'p_role': role,
+        'p_is_deleted': isDeleted,
+      },
+    );
   }
 }
 
