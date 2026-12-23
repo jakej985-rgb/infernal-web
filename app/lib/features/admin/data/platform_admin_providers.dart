@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../domain/shop_invite.dart';
+
 /// Data shown on the platform admin dashboard and crash reports screen.
 
 class PlatformShop {
@@ -165,6 +167,7 @@ class PlatformShopRequest {
   final String displayName;
   final String status;
   final DateTime? requestedAt;
+  final DateTime? approvedAt;
 
   const PlatformShopRequest({
     required this.id,
@@ -173,9 +176,19 @@ class PlatformShopRequest {
     required this.displayName,
     required this.status,
     this.requestedAt,
+    this.approvedAt,
   });
 
-  bool get isOpen => status == 'pending' || status == 'approved';
+  bool get isExpired => isShopInviteExpired(
+        status: status,
+        approvedAt: approvedAt,
+        requestedAt: requestedAt,
+      );
+
+  String get displayStatus => isExpired ? 'expired' : status;
+
+  bool get isOpen =>
+      status == 'pending' || (status == 'approved' && !isExpired);
 }
 
 class CrashReport {
@@ -353,18 +366,24 @@ class PlatformShopActions {
         body: {'userId': userId, 'action': action},
       );
     } catch (e) {
-      String? message;
-      try {
-        final dynamic details = (e as dynamic).details;
-        if (details is Map && details['error'] is String) {
-          message = details['error'] as String;
-        } else if (details is String && details.isNotEmpty) {
-          message = details;
-        }
-      } catch (_) {}
-      throw Exception(message ?? e.toString());
+      throw Exception(_functionErrorMessage(e));
     }
   }
+}
+
+String _functionErrorMessage(Object error) {
+  try {
+    final dynamic details = (error as dynamic).details;
+    if (details is Map && details['error'] is String) {
+      return details['error'] as String;
+    }
+    if (details is String && details.isNotEmpty) {
+      return details;
+    }
+  } catch (parseError) {
+    return error.toString();
+  }
+  return error.toString();
 }
 
 /// Shop actions. The shop detail page reads this provider so tests can replace
@@ -420,7 +439,7 @@ final platformShopRequestsProvider =
     FutureProvider<List<PlatformShopRequest>>((ref) async {
   final rows = await sb.Supabase.instance.client
       .from('requests')
-      .select('id, shop_name, email, display_name, status, requested_at')
+      .select('id, shop_name, email, display_name, status, requested_at, approved_at')
       .order('requested_at', ascending: false);
   return rows.map((row) {
     final data = Map<String, dynamic>.from(row);
@@ -431,6 +450,7 @@ final platformShopRequestsProvider =
       displayName: data['display_name'] as String? ?? '',
       status: data['status'] as String? ?? 'pending',
       requestedAt: _parseTime(data['requested_at']),
+      approvedAt: _parseTime(data['approved_at']),
     );
   }).toList();
 });

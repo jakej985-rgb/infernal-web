@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/cache/id_mapper.dart';
@@ -10,6 +11,8 @@ part 'auth_service.g.dart';
 
 @Riverpod(keepAlive: true)
 class AuthService extends _$AuthService {
+  bool _recoveringPassword = false;
+
   @override
   FutureOr<AuthState> build() async {
     final completer = Completer<AuthState>();
@@ -19,6 +22,21 @@ class AuthService extends _$AuthService {
     // Listen to Supabase auth state changes
     final subscription = client.auth.onAuthStateChange.listen((data) async {
       final sbUser = data.session?.user;
+      if (data.event == sb.AuthChangeEvent.passwordRecovery) {
+        _recoveringPassword = true;
+        if (!completer.isCompleted) {
+          completer.complete(const AuthState.passwordRecovery());
+        } else {
+          state = const AsyncValue.data(AuthState.passwordRecovery());
+        }
+        return;
+      }
+      if (_recoveringPassword && data.event == sb.AuthChangeEvent.userUpdated) {
+        return;
+      }
+      if (_recoveringPassword && data.event == sb.AuthChangeEvent.signedOut) {
+        _recoveringPassword = false;
+      }
       if (sbUser == null) {
         if (!completer.isCompleted) {
           completer.complete(const AuthState.unauthenticated());
@@ -152,6 +170,30 @@ class AuthService extends _$AuthService {
     }
   }
 
+  /// Sets a new password for the account that opened a recovery link, then
+  /// ends the recovery session so the user signs in again with the new
+  /// password.
+  Future<void> completePasswordRecovery(String password) async {
+    if (password.length < 6) {
+      throw Exception('Password must be at least 6 characters.');
+    }
+    final client = sb.Supabase.instance.client;
+    try {
+      await client.auth.updateUser(sb.UserAttributes(password: password));
+    } catch (e) {
+      throw Exception(
+        e.toString().replaceFirst(RegExp(r'^(AuthException|Exception): '), ''),
+      );
+    }
+    try {
+      await client.auth.signOut();
+    } catch (signOutError) {
+      debugPrint('Password changed but sign out failed: $signOutError');
+    }
+    _recoveringPassword = false;
+    state = const AsyncValue.data(AuthState.unauthenticated());
+  }
+
   Future<void> submitShopRequest({
     required String email,
     required String shopName,
@@ -183,6 +225,27 @@ class AuthService extends _$AuthService {
       }).eq('id', requestId);
     } catch (e) {
       rethrow;
+    }
+  }
+
+  /// Issues a new invite token and restarts the seven-day invite window for
+  /// an approved shop request.
+  Future<void> refreshShopRequestInvite(
+    String requestId,
+    String inviteToken,
+  ) async {
+    final client = sb.Supabase.instance.client;
+    final rows = await client
+        .from('requests')
+        .update({
+          'status': 'approved',
+          'invite_token': inviteToken,
+          'approved_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', requestId)
+        .select('id');
+    if (rows.isEmpty) {
+      throw Exception('Could not refresh the invite link.');
     }
   }
 
@@ -301,6 +364,8 @@ class AuthService extends _$AuthService {
               'shopName': data['shop_name'],
               'shopId': data['shop_id'],
               'displayName': data['display_name'],
+              'requestedAt': data['requested_at'],
+              'approvedAt': data['approved_at'],
             }).toList());
   }
 }

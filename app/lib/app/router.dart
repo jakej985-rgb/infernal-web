@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
+import '../features/auth/presentation/reset_password_page.dart';
 import '../features/auth/domain/auth_service.dart';
 import '../features/admin/presentation/admin_requests_page.dart';
 import '../features/admin/presentation/platform_shops_page.dart';
@@ -45,6 +46,7 @@ abstract final class AppRoutes {
   static const String login = '/login';
   static const String register = '/register';
   static const String registerClaim = '/register/claim';
+  static const String resetPassword = '/reset-password';
   static const String adminRequests = '/admin/requests';
   static const String adminShops = '/admin/shops';
   static const String platformAdmins = '/admin/platform-admins';
@@ -136,6 +138,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.registerClaim,
         name: 'registerClaim',
         builder: (context, state) => const RegisterPage(),
+      ),
+
+      // Password recovery route (outside shell)
+      GoRoute(
+        path: AppRoutes.resetPassword,
+        name: 'resetPassword',
+        builder: (context, state) => const ResetPasswordPage(),
       ),
 
       // Main app shell with navigation
@@ -361,6 +370,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         authenticated: (_) => true,
         orElse: () => false,
       );
+      final isRecovery = authState.maybeWhen(
+        passwordRecovery: () => true,
+        orElse: () => false,
+      );
 
       final isLoginRoute = state.matchedLocation == AppRoutes.login;
       final isRegisterRoute = state.matchedLocation == AppRoutes.register;
@@ -369,14 +382,27 @@ final routerProvider = Provider<GoRouter>((ref) {
           state.uri.path == '/register/claim/' ||
           state.matchedLocation.startsWith('/register/claim') ||
           state.uri.path.startsWith('/register/claim');
+      final isResetPasswordRoute =
+          state.matchedLocation == AppRoutes.resetPassword;
 
       debugPrint('ROUTER REDIRECT: matchedLocation=${state.matchedLocation}, path=${state.uri.path}, isLoggedIn=$isLoggedIn, isRegisterClaimRoute=$isRegisterClaimRoute');
 
-      if (!isLoggedIn && !isLoginRoute && !isRegisterRoute && !isRegisterClaimRoute) {
+      if (isRecovery) {
+        return isResetPasswordRoute ? null : AppRoutes.resetPassword;
+      }
+      if (!isLoggedIn &&
+          !isLoginRoute &&
+          !isRegisterRoute &&
+          !isRegisterClaimRoute &&
+          !isResetPasswordRoute) {
         debugPrint('ROUTER REDIRECT: Redirecting to login because not logged in and not on auth/claim routes');
         return AppRoutes.login;
       }
-      if (isLoggedIn && (isLoginRoute || isRegisterRoute || isRegisterClaimRoute)) {
+      if (isLoggedIn &&
+          (isLoginRoute ||
+              isRegisterRoute ||
+              isRegisterClaimRoute ||
+              isResetPasswordRoute)) {
         debugPrint('ROUTER REDIRECT: Redirecting to dashboard because logged in');
         return AppRoutes.dashboard;
       }

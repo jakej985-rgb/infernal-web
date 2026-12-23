@@ -1,0 +1,92 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
+import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
+import 'package:infernal_ink_steel/features/auth/presentation/reset_password_page.dart';
+
+class _RecoveryAuthService extends AuthService {
+  _RecoveryAuthService({this.recovery = true});
+
+  final bool recovery;
+  String? updatedPassword;
+
+  @override
+  FutureOr<AuthState> build() {
+    return recovery
+        ? const AuthState.passwordRecovery()
+        : const AuthState.unauthenticated();
+  }
+
+  @override
+  Future<void> completePasswordRecovery(String password) async {
+    updatedPassword = password;
+    state = const AsyncValue.data(AuthState.unauthenticated());
+  }
+}
+
+Future<void> _pumpPage(WidgetTester tester, _RecoveryAuthService auth) async {
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [authServiceProvider.overrideWith(() => auth)],
+      child: const MaterialApp(home: ResetPasswordPage()),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('shows the password form during a recovery session', (
+    tester,
+  ) async {
+    final auth = _RecoveryAuthService();
+    await _pumpPage(tester, auth);
+
+    expect(find.text('RESET PASSWORD'), findsOneWidget);
+    expect(find.text('UPDATE PASSWORD'), findsOneWidget);
+  });
+
+  testWidgets('updates the password and shows the success panel', (
+    tester,
+  ) async {
+    final auth = _RecoveryAuthService();
+    await _pumpPage(tester, auth);
+
+    final fields = find.byType(TextFormField);
+    expect(fields, findsNWidgets(2));
+    await tester.enterText(fields.at(0), 'NewPass123!');
+    await tester.enterText(fields.at(1), 'NewPass123!');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+
+    expect(auth.updatedPassword, 'NewPass123!');
+    expect(find.text('PASSWORD UPDATED'), findsOneWidget);
+    expect(find.textContaining('Sign in with your new password'), findsOneWidget);
+  });
+
+  testWidgets('rejects a short password', (tester) async {
+    final auth = _RecoveryAuthService();
+    await _pumpPage(tester, auth);
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), '123');
+    await tester.enterText(fields.at(1), '123');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Password must be at least 6 characters'), findsOneWidget);
+    expect(auth.updatedPassword, isNull);
+  });
+
+  testWidgets('shows an expired or invalid message without a recovery session', (
+    tester,
+  ) async {
+    final auth = _RecoveryAuthService(recovery: false);
+    await _pumpPage(tester, auth);
+
+    expect(find.text('RESET LINK INVALID'), findsOneWidget);
+    expect(find.textContaining('invalid or has expired'), findsOneWidget);
+    expect(find.text('UPDATE PASSWORD'), findsNothing);
+  });
+}

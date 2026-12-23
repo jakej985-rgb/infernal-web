@@ -9,6 +9,8 @@ import 'package:infernal_ink_steel/shared/domain/enums.dart';
 import 'package:infernal_ink_steel/shared/domain/user.dart';
 
 class _SuRequestsAuthService extends AuthService {
+  final List<({String requestId, String token})> refreshCalls = [];
+
   @override
   FutureOr<AuthState> build() {
     return AuthState.authenticated(
@@ -24,7 +26,16 @@ class _SuRequestsAuthService extends AuthService {
   }
 
   @override
+  Future<void> refreshShopRequestInvite(
+    String requestId,
+    String inviteToken,
+  ) async {
+    refreshCalls.add((requestId: requestId, token: inviteToken));
+  }
+
+  @override
   Stream<List<Map<String, dynamic>>> watchRequests() {
+    final now = DateTime.now().toUtc();
     return Stream.value([
       {
         'id': 'req-approved',
@@ -34,6 +45,19 @@ class _SuRequestsAuthService extends AuthService {
         'shopName': 'Kibblestattoosnbits Shop',
         'shopId': 'kibblestattoosnbits-shop',
         'displayName': 'Kibblestattoosnbits',
+        'requestedAt': now.toIso8601String(),
+        'approvedAt': now.toIso8601String(),
+      },
+      {
+        'id': 'req-expired',
+        'status': 'approved',
+        'inviteToken': 'token-old',
+        'email': 'old@example.com',
+        'shopName': 'Old Invite Shop',
+        'shopId': 'old-invite-shop',
+        'displayName': 'Old Owner',
+        'requestedAt': now.subtract(const Duration(days: 10)).toIso8601String(),
+        'approvedAt': now.subtract(const Duration(days: 8)).toIso8601String(),
       },
       {
         'id': 'req-pending',
@@ -43,6 +67,8 @@ class _SuRequestsAuthService extends AuthService {
         'shopName': 'Another Very Long Pending Shop Name',
         'shopId': 'another-long-shop',
         'displayName': 'Pending Owner',
+        'requestedAt': now.subtract(const Duration(minutes: 5)).toIso8601String(),
+        'approvedAt': null,
       },
     ]);
   }
@@ -71,7 +97,10 @@ void main() {
 
     expect(find.text('SHOP REQUESTS REVIEW'), findsOneWidget);
     expect(find.text('APPROVED'), findsOneWidget);
+    expect(find.text('EXPIRED'), findsOneWidget);
     expect(find.text('PENDING'), findsOneWidget);
+    expect(find.text('REFRESH LINK'), findsOneWidget);
+    expect(find.text('RESEND EMAIL'), findsOneWidget);
 
     final shareText = find.text('Share claim link with owner.');
     expect(shareText, findsOneWidget);
@@ -79,5 +108,30 @@ void main() {
     expect(shareSize.width, greaterThan(shareSize.height));
     expect(shareSize.height, lessThan(100));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('refreshes an expired invite link', (tester) async {
+    final auth = _SuRequestsAuthService();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authServiceProvider.overrideWith(() => auth)],
+        child: const MaterialApp(home: AdminRequestsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('EXPIRED'), findsOneWidget);
+    expect(
+      find.text('Invite link expired. Send a new link to the owner.'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('REFRESH LINK'));
+    await tester.pumpAndSettle();
+
+    expect(auth.refreshCalls.length, 1);
+    expect(auth.refreshCalls.single.requestId, 'req-expired');
+    expect(auth.refreshCalls.single.token, isNotEmpty);
+    expect(auth.refreshCalls.single.token, isNot('token-old'));
   });
 }
