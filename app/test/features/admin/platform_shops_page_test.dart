@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infernal_ink_steel/features/admin/data/platform_admin_providers.dart';
+import 'package:infernal_ink_steel/features/admin/presentation/platform_shop_detail_page.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/platform_shops_page.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
@@ -34,33 +35,10 @@ class _FakeShopActions extends PlatformShopActions {
       : settings = {...?initial};
 
   final Map<String, PlatformShopSettings> settings;
-  final List<
-    ({
-      String shopId,
-      String organizationName,
-      PlatformShopSettings settings,
-    })
-  > saves = [];
-  bool failSave = false;
 
   @override
   Future<PlatformShopSettings> fetchSettings(String shopId) async =>
       settings[shopId] ?? const PlatformShopSettings();
-
-  @override
-  Future<void> saveShop({
-    required String shopId,
-    required String organizationName,
-    required PlatformShopSettings settings,
-  }) async {
-    if (failSave) throw Exception('save failed');
-    saves.add((
-      shopId: shopId,
-      organizationName: organizationName,
-      settings: settings,
-    ));
-    this.settings[shopId] = settings;
-  }
 }
 
 final _shops = [
@@ -76,17 +54,50 @@ final _shops = [
   ),
 ];
 
+final _mysticUsers = [
+  PlatformShopUser(
+    id: 'u1',
+    email: 'owner@mystic.example',
+    username: 'owner',
+    displayName: 'Mystic Owner',
+    role: 'admin',
+  ),
+  PlatformShopUser(
+    id: 'u2',
+    email: 'artist@mystic.example',
+    username: 'artist',
+    displayName: 'Ink Artist',
+    role: 'artist',
+  ),
+  PlatformShopUser(
+    id: 'u3',
+    email: 'gone@mystic.example',
+    username: 'gone',
+    displayName: 'Old Manager',
+    role: 'admin',
+    isDeleted: true,
+  ),
+];
+
 Future<void> _pumpPage(
   WidgetTester tester, {
   required _FakeShopActions actions,
+  Map<String, List<PlatformShopUser>> usersByShop = const {},
   UserRole role = UserRole.su,
 }) async {
+  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         authServiceProvider.overrideWith(() => _FakeAuthService(role)),
         platformShopsProvider.overrideWith((ref) async => _shops),
         platformShopActionsProvider.overrideWithValue(actions),
+        platformShopUsersProvider.overrideWith(
+          (ref, shopId) async => usersByShop[shopId] ?? const [],
+        ),
       ],
       child: const MaterialApp(home: PlatformShopsPage()),
     ),
@@ -109,7 +120,7 @@ void main() {
     expect(find.text('Mystic'), findsNothing);
   });
 
-  testWidgets('lists existing shops and opens the editor with settings', (
+  testWidgets('lists existing shops and opens a read-only detail page', (
     tester,
   ) async {
     final actions = _FakeShopActions({
@@ -117,77 +128,125 @@ void main() {
         shopName: 'Mystic Ink',
         accentColor: '#00FF00',
         tattooPerHour: 200,
+        taxRate: 0.08,
       ),
     });
-    await _pumpPage(tester, actions: actions);
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
 
     expect(find.text('Mystic'), findsOneWidget);
     expect(find.text('TEST'), findsOneWidget);
     expect(find.text('Shop ID: mystic'), findsOneWidget);
-    expect(find.text('VIEW / EDIT SHOP'), findsNWidgets(2));
+    expect(find.text('VIEW SHOP'), findsNWidgets(2));
+    expect(find.text('VIEW / EDIT SHOP'), findsNothing);
 
     await tester.tap(find.text('Mystic'));
     await tester.pumpAndSettle();
 
-    expect(find.text('EDIT SHOP'), findsOneWidget);
-    expect(find.text('Mystic Ink'), findsOneWidget);
-    expect(find.text('200'), findsOneWidget);
-  });
-
-  testWidgets('saves edited shop details and settings', (tester) async {
-    final actions = _FakeShopActions();
-    await _pumpPage(tester, actions: actions);
-
-    await tester.tap(find.text('Mystic'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Shop Name'),
-      'Mystic Tattoo',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Shop Profile Name'),
-      'Mystic Ink Studio',
-    );
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Accent Color (hex)'),
-      '#112233',
-    );
-    final taxField = find.widgetWithText(TextFormField, 'Tax Rate');
-    await tester.ensureVisible(taxField);
-    await tester.enterText(taxField, '0.10');
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('SAVE SHOP'));
-    await tester.pumpAndSettle();
-
-    expect(actions.saves.length, 1);
-    final saved = actions.saves.single;
-    expect(saved.shopId, 'mystic');
-    expect(saved.organizationName, 'Mystic Tattoo');
-    expect(saved.settings.shopName, 'Mystic Ink Studio');
-    expect(saved.settings.accentColor, '#112233');
-    expect(saved.settings.taxRate, 0.10);
+    // Shop info and settings are shown read-only: no editor, no form fields.
+    expect(find.text('SHOP DETAILS'), findsOneWidget);
     expect(find.text('EDIT SHOP'), findsNothing);
-    expect(find.text('Shop updated.'), findsOneWidget);
+    expect(find.text('SAVE SHOP'), findsNothing);
+    expect(find.byType(TextFormField), findsNothing);
+    expect(find.text('Shop ID: mystic'), findsOneWidget);
+    expect(find.text('Mystic Ink'), findsOneWidget);
+    expect(find.text('#00FF00'), findsOneWidget);
+    expect(find.text('\$200'), findsOneWidget);
+    expect(find.text('8%'), findsOneWidget);
+    expect(find.text('READ-ONLY'), findsOneWidget);
+
+    // Shop users are listed with their roles and status.
+    expect(find.text('SHOP USERS'), findsOneWidget);
+    expect(find.text('Mystic Owner'), findsOneWidget);
+    expect(find.text('Ink Artist'), findsOneWidget);
+    expect(find.text('Old Manager'), findsOneWidget);
+    expect(find.text('owner@mystic.example · @owner'), findsOneWidget);
+    expect(find.text('SHOP ADMIN'), findsNWidgets(2));
+    expect(find.text('ARTIST'), findsOneWidget);
+    expect(find.text('DEACTIVATED'), findsOneWidget);
+    expect(find.text('3 users · 1 active shop admin'), findsOneWidget);
+    expect(find.text('NO ACTIVE SHOP ADMIN'), findsNothing);
   });
 
-  testWidgets('keeps the editor open when save fails', (tester) async {
-    final actions = _FakeShopActions()..failSave = true;
-    await _pumpPage(tester, actions: actions);
-
-    await tester.tap(find.text('Mystic'));
-    await tester.pumpAndSettle();
-
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Shop Name'),
-      'Mystic Tattoo',
+  testWidgets('warns when a shop has no active shop admin', (tester) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {
+        'test-shop': [
+          PlatformShopUser(
+            id: 'u1',
+            email: 'artist@test.example',
+            username: 'artist',
+            displayName: 'Only Artist',
+            role: 'artist',
+          ),
+          PlatformShopUser(
+            id: 'u2',
+            email: 'fired@test.example',
+            username: 'fired',
+            displayName: 'Fired Manager',
+            role: 'admin',
+            isDeleted: true,
+          ),
+        ],
+      },
     );
-    await tester.tap(find.text('SAVE SHOP'));
+
+    await tester.tap(find.text('TEST'));
     await tester.pumpAndSettle();
 
-    expect(find.text('EDIT SHOP'), findsOneWidget);
-    expect(find.text('save failed'), findsOneWidget);
-    expect(find.text('SAVE SHOP'), findsOneWidget);
+    expect(find.text('NO ACTIVE SHOP ADMIN'), findsOneWidget);
+    expect(
+      find.textContaining('This shop has no active shop admin.'),
+      findsOneWidget,
+    );
+    expect(find.text('Only Artist'), findsOneWidget);
+    expect(find.text('Fired Manager'), findsOneWidget);
+    expect(find.text('2 users · 0 active shop admins'), findsOneWidget);
+  });
+
+  testWidgets('shows an empty users message when the shop has no users', (
+    tester,
+  ) async {
+    await _pumpPage(tester, actions: _FakeShopActions());
+
+    await tester.tap(find.text('TEST'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('No users in this shop.'), findsOneWidget);
+    expect(find.text('NO ACTIVE SHOP ADMIN'), findsOneWidget);
+  });
+
+  testWidgets('blocks non platform admins on the detail page', (tester) async {
+    final actions = _FakeShopActions();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authServiceProvider
+              .overrideWith(() => _FakeAuthService(UserRole.admin)),
+          platformShopActionsProvider.overrideWithValue(actions),
+          platformShopUsersProvider.overrideWith(
+            (ref, shopId) async => _mysticUsers,
+          ),
+        ],
+        child: MaterialApp(
+          home: PlatformShopDetailPage(
+            shop: PlatformShop(id: 'mystic', name: 'Mystic'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('ACCESS DENIED: PLATFORM ADMIN ONLY'),
+      findsOneWidget,
+    );
+    expect(find.text('SHOP DETAILS'), findsNothing);
   });
 }
