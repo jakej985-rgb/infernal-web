@@ -35,6 +35,20 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
     super.dispose();
   }
 
+  Future<void> _cancelRecovery() async {
+    try {
+      await ref.read(authServiceProvider.notifier).cancelPasswordRecovery();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+      return;
+    }
+    if (!mounted) return;
+    context.go(AppRoutes.login);
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() {
@@ -227,9 +241,7 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
                       ),
                       const SizedBox(height: InfernalSpacing.md),
                       TextButton(
-                        onPressed: _submitting
-                            ? null
-                            : () => context.go(AppRoutes.login),
+                        onPressed: _submitting ? null : _cancelRecovery,
                         style: TextButton.styleFrom(
                           foregroundColor: InfernalColors.textMuted,
                         ),
