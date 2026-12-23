@@ -164,3 +164,7 @@ and apply migrations to them before testing.
 - Version guard: an `rc → main` pull request fails if `v<base>` already exists
   or `<base>` is lower than the latest release. Bump `app/pubspec.yaml` on
   `nightly` before promoting.
+- Review comments: `rc` and `main` require all conversations to be resolved
+  before merging (GitHub "Require conversation resolution"). Before resolving
+  a thread, reply with what fixed it (commit or PR link) or why no change is
+  needed. GitHub cannot enforce the reply, so reviewers check it.
