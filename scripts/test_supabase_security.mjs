@@ -806,6 +806,68 @@ async function main() {
     suOrgs,
   );
 
+  // Platform admin shop view: platform admins read users in any shop.
+  const suShopAUsers = await userRest(
+    "GET",
+    `users?select=id,org_id,role,is_deleted&org_id=eq.${enc(orgA)}`,
+    users.su.token,
+  );
+  check(
+    "platform admin sees shop users in org A",
+    suShopAUsers.status === 200 &&
+      suShopAUsers.data.length === 3 &&
+      suShopAUsers.data.every((row) => row.org_id === orgA) &&
+      suShopAUsers.data.some((row) => row.id === users.adminA.id && row.role === "admin") &&
+      suShopAUsers.data.some((row) => row.id === users.artistA.id && row.role === "artist"),
+    suShopAUsers,
+  );
+  const suShopBUsers = await userRest(
+    "GET",
+    `users?select=id,org_id,role&org_id=eq.${enc(orgB)}`,
+    users.su.token,
+  );
+  check(
+    "platform admin sees shop users in org B",
+    suShopBUsers.status === 200 &&
+      suShopBUsers.data.length === 2 &&
+      suShopBUsers.data.every((row) => row.org_id === orgB) &&
+      suShopBUsers.data.some((row) => row.id === users.adminB.id) &&
+      suShopBUsers.data.some((row) => row.id === users.artistB.id),
+    suShopBUsers,
+  );
+  const suAllShopUsers = await userRest(
+    "GET",
+    "users?select=id,org_id,role&org_id=not.is.null",
+    users.su.token,
+  );
+  check(
+    "platform admin sees shop users across orgs",
+    suAllShopUsers.status === 200 &&
+      suAllShopUsers.data.some((row) => row.org_id === orgA) &&
+      suAllShopUsers.data.some((row) => row.org_id === orgB),
+    suAllShopUsers,
+  );
+  const shopAdminCrossUsers = await userRest(
+    "GET",
+    `users?select=id,org_id&org_id=eq.${enc(orgB)}`,
+    users.adminA.token,
+  );
+  check(
+    "shop admin still cannot read another shop users after platform read policy",
+    blocked(shopAdminCrossUsers),
+    shopAdminCrossUsers,
+  );
+  const artistCrossUsers = await userRest(
+    "GET",
+    `users?select=id,org_id&org_id=eq.${enc(orgB)}`,
+    users.artistA.token,
+  );
+  check(
+    "artist still cannot read another shop users after platform read policy",
+    blocked(artistCrossUsers),
+    artistCrossUsers,
+  );
+
   const suOrgUpdate = await userRest(
     "PATCH",
     `organizations?id=eq.${enc(orgB)}`,

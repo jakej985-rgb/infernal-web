@@ -51,21 +51,51 @@ class PlatformShopSettings {
     );
   }
 
-  Map<String, dynamic> toRow(String shopId) {
-    final trimmedName = shopName.trim();
-    return {
-      'org_id': shopId,
-      'shop_name': trimmedName.isEmpty ? null : trimmedName,
-      'accent_color': accentColor.trim(),
-      'deposit_type': depositType,
-      'deposit_amount': depositAmount,
-      'tattoo_per_hour': tattooPerHour,
-      'piercing_single': piercingSingle,
-      'piercing_multi': piercingMulti,
-      'shop_minimum_rate': shopMinimumRate,
-      'tax_rate': taxRate,
-    };
+}
+
+/// One user profile in a shop, shown read-only on the platform admin shop
+/// detail page.
+class PlatformShopUser {
+  final String id;
+  final String email;
+  final String username;
+  final String displayName;
+  final String role;
+  final bool isDeleted;
+
+  const PlatformShopUser({
+    required this.id,
+    this.email = '',
+    this.username = '',
+    this.displayName = '',
+    this.role = 'artist',
+    this.isDeleted = false,
+  });
+
+  factory PlatformShopUser.fromRow(Map<String, dynamic> row) {
+    final email = row['email'];
+    final username = row['username'];
+    final displayName = row['display_name'];
+    final role = row['role'];
+    return PlatformShopUser(
+      id: row['id']?.toString() ?? '',
+      email: email is String ? email : '',
+      username: username is String ? username : '',
+      displayName: displayName is String ? displayName : '',
+      role: role is String && role.isNotEmpty ? role.toLowerCase() : 'artist',
+      isDeleted: row['is_deleted'] as bool? ?? false,
+    );
   }
+
+  /// True when this user can manage the shop right now.
+  bool get isShopAdmin =>
+      !isDeleted && (role == 'admin' || role == 'owner');
+
+  String get roleLabel => switch (role) {
+        'admin' || 'owner' => 'SHOP ADMIN',
+        'su' => 'PLATFORM ADMIN',
+        _ => 'ARTIST',
+      };
 }
 
 class PlatformShopRequest {
@@ -211,8 +241,8 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
   }).toList();
 });
 
-/// Reads and saves existing shops from the Shops page. RLS allows platform
-/// admins to update any organization and its settings (migration 22).
+/// Reads existing shop settings for the platform admin shop detail page.
+/// RLS allows platform admins to read any shop settings (migration 22).
 class PlatformShopActions {
   const PlatformShopActions();
 
@@ -230,23 +260,40 @@ class PlatformShopActions {
         ? const PlatformShopSettings()
         : PlatformShopSettings.fromRow(Map<String, dynamic>.from(row));
   }
-
-  Future<void> saveShop({
-    required String shopId,
-    required String organizationName,
-    required PlatformShopSettings settings,
-  }) async {
-    final client = sb.Supabase.instance.client;
-    await client
-        .from('organizations')
-        .update({'name': organizationName.trim()}).eq('id', shopId);
-    await client.from('settings').upsert(settings.toRow(shopId));
-  }
 }
 
-/// Shop actions. The Shops page reads this provider so tests can replace it.
+/// Shop actions. The shop detail page reads this provider so tests can replace
+/// it.
 final platformShopActionsProvider =
     Provider<PlatformShopActions>((ref) => const PlatformShopActions());
+
+/// Read-only settings for one shop.
+final platformShopSettingsProvider =
+    FutureProvider.family<PlatformShopSettings, String>((ref, shopId) =>
+        ref.read(platformShopActionsProvider).fetchSettings(shopId));
+
+/// Users in one shop, readable by platform admins through RLS (migration 24).
+/// Active shop admins come first, deactivated users come last.
+final platformShopUsersProvider =
+    FutureProvider.family<List<PlatformShopUser>, String>((ref, shopId) async {
+  final rows = await sb.Supabase.instance.client
+      .from('users')
+      .select('id, email, username, display_name, role, is_deleted')
+      .eq('org_id', shopId);
+  final users = rows
+      .map((row) => PlatformShopUser.fromRow(Map<String, dynamic>.from(row)))
+      .toList();
+  users.sort((a, b) {
+    if (a.isDeleted != b.isDeleted) return a.isDeleted ? 1 : -1;
+    if (a.isShopAdmin != b.isShopAdmin) return a.isShopAdmin ? -1 : 1;
+    final aName = (a.displayName.isNotEmpty ? a.displayName : a.username)
+        .toLowerCase();
+    final bName = (b.displayName.isNotEmpty ? b.displayName : b.username)
+        .toLowerCase();
+    return aName.compareTo(bName);
+  });
+  return users;
+});
 
 /// Shop requests, newest first. Readable by platform admins through RLS.
 final platformShopRequestsProvider =
