@@ -3201,6 +3201,45 @@ async function main() {
   });
   check("claim rejects short password", shortPassword.status === 400, shortPassword);
 
+  const noUpperPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: "lowercase1!",
+  });
+  check(
+    "claim rejects password without an uppercase letter",
+    noUpperPassword.status === 400 &&
+      /uppercase/i.test(noUpperPassword.data?.error ?? ""),
+    noUpperPassword,
+  );
+
+  const noLowerPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: "UPPERCASE1!",
+  });
+  check(
+    "claim rejects password without a lowercase letter",
+    noLowerPassword.status === 400 &&
+      /lowercase/i.test(noLowerPassword.data?.error ?? ""),
+    noLowerPassword,
+  );
+
+  const noSpecialPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: "Abcdefg1",
+  });
+  check(
+    "claim rejects password without a special character",
+    noSpecialPassword.status === 400 &&
+      /special/i.test(noSpecialPassword.data?.error ?? ""),
+    noSpecialPassword,
+  );
+
   const pendingClaim = await callFunction("claim-shop-request", {
     action: "claim",
     requestId: request2,
