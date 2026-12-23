@@ -19,6 +19,25 @@ const corsHeaders = {
 
 const ACTIONS = ["reset-password", "sign-out-everywhere", "unlock-sign-in"] as const;
 
+// The reset email is opened in the app, so it must land on the recovery screen.
+function recoveryRedirectUrl(req: Request): string | undefined {
+  const configured = (Deno.env.get("APP_URL") ?? "").trim().replace(/\/+$/, "");
+  if (configured) return `${configured}/reset-password`;
+  const origin = (req.headers.get("Origin") ?? "").trim().replace(/\/+$/, "");
+  let url: URL | null = null;
+  try {
+    url = new URL(origin);
+  } catch {
+    url = null;
+  }
+  if (url == null) return undefined;
+  const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  if (url.protocol === "https:" || (url.protocol === "http:" && isLocal)) {
+    return `${url.origin}/reset-password`;
+  }
+  return undefined;
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -44,7 +63,7 @@ serve(async (req: Request) => {
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-      { auth: { persistSession: false } },
+      { auth: { persistSession: false, autoRefreshToken: false, flowType: "implicit" } },
     );
 
     const { data: callerData, error: callerError } = await supabaseAdmin.auth.getUser(token);
@@ -63,7 +82,7 @@ serve(async (req: Request) => {
     }
     if (
       !callerProfile ||
-      callerProfile.is_deleted === true ||
+      callerProfile.is_deleted ||
       String(callerProfile.role ?? "").toLowerCase() !== "su"
     ) {
       return json({ error: "Only platform admins can help shop users sign in." }, 403);
@@ -109,7 +128,11 @@ serve(async (req: Request) => {
       if (!email) {
         return json({ error: "This user has no email address." }, 400);
       }
-      const { error: resetError } = await supabaseAdmin.auth.resetPasswordForEmail(email);
+      const redirectTo = recoveryRedirectUrl(req);
+      const { error: resetError } = await supabaseAdmin.auth.resetPasswordForEmail(
+        email,
+        redirectTo ? { redirectTo } : undefined,
+      );
       if (resetError) {
         return json({ error: resetError.message }, 500);
       }

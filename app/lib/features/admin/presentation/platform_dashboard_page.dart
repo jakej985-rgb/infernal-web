@@ -346,6 +346,7 @@ class PlatformDashboardPage extends ConsumerWidget {
 Color _requestStatusColor(String status) => switch (status.toLowerCase()) {
       'pending' => InfernalColors.warning,
       'approved' => InfernalColors.info,
+      'expired' => InfernalColors.warning,
       'claimed' => InfernalColors.success,
       'rejected' => InfernalColors.error,
       _ => InfernalColors.textMuted,
@@ -565,7 +566,7 @@ class _RequestRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _requestStatusColor(request.status);
+    final color = _requestStatusColor(request.displayStatus);
     final details = [request.displayName, request.email]
         .where((value) => value.trim().isNotEmpty)
         .join(' · ');
@@ -608,7 +609,7 @@ class _RequestRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: InfernalSpacing.sm),
-          _StatusPill(label: request.status.toUpperCase(), color: color),
+          _StatusPill(label: request.displayStatus.toUpperCase(), color: color),
         ],
         ),
       ),

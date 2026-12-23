@@ -10,6 +10,7 @@ import '../../auth/domain/auth_state.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_helper.dart';
+import '../domain/shop_invite.dart';
 
 class AdminRequestsPage extends ConsumerStatefulWidget {
   const AdminRequestsPage({super.key});
@@ -244,6 +245,47 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
     }
   }
 
+  Future<String?> _refreshInviteToken(String requestId) async {
+    try {
+      final token = _uuid.v4();
+      await ref
+          .read(authServiceProvider.notifier)
+          .refreshShopRequestInvite(requestId, token);
+      return token;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to refresh link: $e'),
+            backgroundColor: InfernalColors.error,
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
+  Future<void> _refreshLink(String requestId) async {
+    final token = await _refreshInviteToken(requestId);
+    if (token == null || !mounted) return;
+    _copyLink(requestId, token);
+  }
+
+  Future<void> _refreshAndEmail({
+    required String requestId,
+    required String email,
+    required String shopName,
+  }) async {
+    final token = await _refreshInviteToken(requestId);
+    if (token == null || !mounted) return;
+    _resendInviteEmail(
+      email: email,
+      shopName: shopName,
+      id: requestId,
+      token: token,
+    );
+  }
+
   void _resendInviteEmail({
     required String email,
     required String shopName,
@@ -346,14 +388,29 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
               final email = data['email'] as String? ?? '';
               final displayName = data['displayName'] as String? ?? '';
               final inviteToken = data['inviteToken'] as String? ?? '';
+              final approvedAt = DateTime.tryParse(
+                data['approvedAt'] as String? ?? '',
+              );
+              final requestedAt = DateTime.tryParse(
+                data['requestedAt'] as String? ?? '',
+              );
+              final isExpired = isShopInviteExpired(
+                status: status,
+                approvedAt: approvedAt,
+                requestedAt: requestedAt,
+              );
+              final displayStatus = isExpired ? 'expired' : status;
 
               Color statusColor;
-              switch (status) {
+              switch (displayStatus) {
                 case 'approved':
                   statusColor = InfernalColors.success;
                   break;
                 case 'rejected':
                   statusColor = InfernalColors.error;
+                  break;
+                case 'expired':
+                  statusColor = InfernalColors.warning;
                   break;
                 case 'claimed':
                   statusColor = InfernalColors.gold;
@@ -396,7 +453,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                                 borderRadius: BorderRadius.circular(4),
                               ),
                               child: Text(
-                                status.toUpperCase(),
+                                displayStatus.toUpperCase(),
                                 style: TextStyle(color: statusColor, fontWeight: FontWeight.bold, fontSize: 10),
                               ),
                             ),
@@ -406,7 +463,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                         Text('Shop ID: $shopId', style: const TextStyle(color: InfernalColors.textSecondary)),
                         Text('Owner: $displayName ($email)', style: const TextStyle(color: InfernalColors.textSecondary)),
                         const SizedBox(height: InfernalSpacing.md),
-                        if (status == 'pending') ...[
+                        if (displayStatus == 'pending') ...[
                           Wrap(
                             alignment: WrapAlignment.end,
                             spacing: InfernalSpacing.sm,
@@ -421,6 +478,37 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                                 onPressed: () => _approve(id),
                                 style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.success),
                                 child: const Text('APPROVE & GENERATE LINK'),
+                              ),
+                            ],
+                          )
+                        ] else if (isExpired) ...[
+                          const Text(
+                            'Invite link expired. Send a new link to the owner.',
+                            style: TextStyle(color: InfernalColors.warning, fontStyle: FontStyle.italic),
+                          ),
+                          const SizedBox(height: InfernalSpacing.sm),
+                          Wrap(
+                            spacing: InfernalSpacing.sm,
+                            runSpacing: InfernalSpacing.sm,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () => _refreshLink(id),
+                                style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.success),
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('REFRESH LINK'),
+                              ),
+                              ElevatedButton.icon(
+                                onPressed: () => _refreshAndEmail(
+                                  requestId: id,
+                                  email: email,
+                                  shopName: shopName,
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: InfernalColors.gold,
+                                  foregroundColor: Colors.black,
+                                ),
+                                icon: const Icon(Icons.email, size: 16),
+                                label: const Text('RESEND EMAIL'),
                               ),
                             ],
                           )

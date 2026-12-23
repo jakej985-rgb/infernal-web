@@ -134,7 +134,7 @@ Future<bool> confirmShopUserAction({
       ],
     ),
   );
-  return confirmed == true;
+  return confirmed ?? false;
 }
 
 /// Action buttons for one shop user card. Platform admin profiles get none.
