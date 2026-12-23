@@ -65,7 +65,7 @@ into `rc` or `main`.
    "Require branches to be up to date before merging" rule on `main` does
    not block the next `rc → main` promotion. The `Promotion flow` check
    allows `main → nightly` and `nightly → rc`.
-6. Tag the release on `main`, for example `v1.2.0`.
+6. Releases are tagged automatically by `release.yml` after CI passes (see below).
 
 Do not merge feature branches directly into `rc` or `main`.
 
@@ -150,3 +150,17 @@ Supabase builds a branch database from the migrations in that Git branch.
 Production gets migrations only when you merge `rc` into `main`. If you do not
 use Supabase Branching, use separate Supabase projects for `rc` and `nightly`
 and apply migrations to them before testing.
+
+## Versioning and guard rules
+
+- `release.yml` runs after CI succeeds on a push to a branch. It publishes
+  `v<base>-nightly.N`, `v<base>-rc.N`, or `v<base>` (on `main`). `<base>` is
+  the version in `app/pubspec.yaml`.
+- Every branch requires all four checks to pass, including on `main` and `rc`.
+  Nothing is tagged if CI fails.
+- Phase gate: a `nightly → rc` pull request fails while any plan in
+  `docs/plans/` is not `Status: complete` or has unchecked items. See
+  `docs/plans/README.md`.
+- Version guard: an `rc → main` pull request fails if `v<base>` already exists
+  or `<base>` is lower than the latest release. Bump `app/pubspec.yaml` on
+  `nightly` before promoting.
