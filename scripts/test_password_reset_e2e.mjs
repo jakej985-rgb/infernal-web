@@ -163,6 +163,13 @@ async function createAuthUser(email, password, label) {
   return response.data;
 }
 
+async function enableSemantics(page) {
+  await page
+    .locator("flt-semantics-placeholder")
+    .waitFor({ state: "attached", timeout: 30000 });
+  await page.locator("flt-semantics-placeholder").dispatchEvent("click");
+}
+
 async function waitForSemanticsText(page, text, timeout = 30000) {
   await page.waitForFunction(
     (expected) =>
@@ -276,6 +283,8 @@ async function main() {
   const targetEmail = `${tag}-user@example.com`;
   const oldPassword = `OldPass!${runId}-Aa1`;
   const newPassword = `NewPass!${runId}-Zz9`;
+  const claimRequestId = crypto.randomUUID();
+  const claimToken = crypto.randomUUID();
 
   const createdAuthUserIds = [];
   const createdProfileIds = [];
@@ -293,6 +302,7 @@ async function main() {
       }
     };
     try {
+      await del("requests", `id=eq.${enc(claimRequestId)}`);
       for (const id of createdProfileIds) {
         await del("users", `id=eq.${enc(id)}`);
       }
@@ -358,6 +368,17 @@ async function main() {
       updated_at: nowIso,
     });
     createdProfileIds.push(target.id);
+    await serviceInsert("requests", {
+      id: claimRequestId,
+      email: `claim-${runId}@example.com`,
+      shop_name: `Claim Test Shop ${runId}`,
+      shop_id: `claim-test-${runId}`,
+      display_name: "Claim Test Owner",
+      status: "approved",
+      invite_token: claimToken,
+      requested_at: nowIso,
+      approved_at: nowIso,
+    });
 
     const adminSignIn = await httpJson(authUrl("token?grant_type=password"), {
       method: "POST",
@@ -445,12 +466,96 @@ async function main() {
 
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+
+    const directContext = await browser.newContext({
+      viewport: { width: 1280, height: 900 },
+    });
+    try {
+      const registerPage = await directContext.newPage();
+      const registerResponse = await registerPage.goto(
+        `${appUrl.origin}/register`,
+        { waitUntil: "domcontentloaded", timeout: 60000 },
+      );
+      await enableSemantics(registerPage);
+      await waitForSemanticsText(registerPage, "REQUEST NEW SANCTUM");
+      check(
+        "direct /register opens the registration screen",
+        registerResponse?.status() === 200 &&
+          new URL(registerPage.url()).pathname === "/register" &&
+          (await registerPage
+            .getByText("REQUEST NEW SANCTUM", { exact: true })
+            .count()) === 1,
+        { status: registerResponse?.status(), url: registerPage.url() },
+      );
+
+      const reloadResponse = await registerPage.reload({
+        waitUntil: "domcontentloaded",
+        timeout: 60000,
+      });
+      await enableSemantics(registerPage);
+      await waitForSemanticsText(registerPage, "REQUEST NEW SANCTUM");
+      check(
+        "reloading /register keeps the registration screen",
+        reloadResponse?.status() === 200 &&
+          new URL(registerPage.url()).pathname === "/register" &&
+          (await registerPage
+            .getByText("REQUEST NEW SANCTUM", { exact: true })
+            .count()) === 1,
+        { status: reloadResponse?.status(), url: registerPage.url() },
+      );
+      await registerPage.close();
+
+      const claimPage = await directContext.newPage();
+      await claimPage.goto(
+        `${appUrl.origin}/#/register/claim?id=${claimRequestId}&token=${claimToken}`,
+        { waitUntil: "domcontentloaded", timeout: 60000 },
+      );
+      await claimPage.waitForURL(
+        (url) => url.pathname === "/register/claim",
+        { timeout: 30000 },
+      );
+      await enableSemantics(claimPage);
+      await waitForSemanticsText(claimPage, "CLAIM YOUR SANCTUM");
+      const legacyClaimUrl = new URL(claimPage.url());
+      check(
+        "legacy hash invite claim link opens the claim screen",
+        legacyClaimUrl.pathname === "/register/claim" &&
+          legacyClaimUrl.searchParams.get("id") === claimRequestId &&
+          legacyClaimUrl.searchParams.get("token") === claimToken &&
+          (await claimPage
+            .getByText("CLAIM YOUR SANCTUM", { exact: true })
+            .count()) === 1 &&
+          (await claimPage
+            .getByText("SET YOUR PASSWORD TO FINALIZE REGISTRATION", {
+              exact: true,
+            })
+            .count()) === 1,
+        claimPage.url(),
+      );
+
+      const claimResponse = await claimPage.goto(
+        `${appUrl.origin}/register/claim?id=${claimRequestId}&token=${claimToken}`,
+        { waitUntil: "domcontentloaded", timeout: 60000 },
+      );
+      await enableSemantics(claimPage);
+      await waitForSemanticsText(claimPage, "CLAIM YOUR SANCTUM");
+      check(
+        "direct /register/claim invite link opens the claim screen",
+        claimResponse?.status() === 200 &&
+          new URL(claimPage.url()).pathname === "/register/claim" &&
+          (await claimPage
+            .getByText("CLAIM YOUR SANCTUM", { exact: true })
+            .count()) === 1,
+        { status: claimResponse?.status(), url: claimPage.url() },
+      );
+      await claimPage.close();
+    } finally {
+      await directContext.close();
+    }
+
     const page = await context.newPage();
     await page.goto(emailLink, { waitUntil: "domcontentloaded", timeout: 60000 });
-    await page
-      .locator("flt-semantics-placeholder")
-      .waitFor({ state: "attached", timeout: 30000 });
-    await page.locator("flt-semantics-placeholder").dispatchEvent("click");
+    await enableSemantics(page);
     await page
       .locator('input[aria-label="New Password"]')
       .waitFor({ state: "attached", timeout: 30000 });
