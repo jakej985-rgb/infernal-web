@@ -75,6 +75,20 @@ class _SuRequestsAuthService extends AuthService {
 }
 
 void main() {
+  test('buildClaimLink builds a direct claim URL without a hash route', () {
+    final link = buildClaimLink(
+      Uri.parse('https://www.inkandsteel.xyz/'),
+      'req-1',
+      'token-1',
+    );
+
+    expect(
+      link,
+      'https://www.inkandsteel.xyz/register/claim?id=req-1&token=token-1',
+    );
+    expect(link, isNot(contains('/#')));
+  });
+
   testWidgets('approved request actions fit narrow mobile screens', (
     tester,
   ) async {

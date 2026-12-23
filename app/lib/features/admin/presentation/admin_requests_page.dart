@@ -12,6 +12,12 @@ import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_helper.dart';
 import '../domain/shop_invite.dart';
 
+/// Builds the direct claim URL. The app router serves this path after a
+/// reload, while [handleHashRedirect] keeps legacy hash links working.
+String buildClaimLink(Uri baseUri, String id, String token) {
+  return '${baseUri.scheme}://${baseUri.authority}/register/claim?id=$id&token=$token';
+}
+
 class AdminRequestsPage extends ConsumerStatefulWidget {
   const AdminRequestsPage({super.key});
 
@@ -287,8 +293,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
   }
 
   String _claimLink(String id, String token) {
-    final baseUri = Uri.base;
-    return '${baseUri.scheme}://${baseUri.authority}/#/register/claim?id=$id&token=$token';
+    return buildClaimLink(Uri.base, id, token);
   }
 
   void _resendInviteEmail({
