@@ -1,6 +1,5 @@
-#!/usr/bin/env node
-
 // Security checks for a Supabase test project.
+// Run with `node scripts/test_supabase_security.mjs` or npm scripts.
 //
 // Local Supabase CLI:
 //   npm run test:supabase:local
@@ -1014,8 +1013,14 @@ async function main() {
   );
   check(
     "shop user roles unchanged by direct profile edits",
-    directEditAfter.some((row) => row.email === users.artistA.email && row.role === "artist") &&
-      directEditAfter.some((row) => row.email === users.adminA.email && row.role === "admin" && row.is_deleted === false),
+    directEditAfter.some(
+      (row) => row.email === users.artistA.email && row.role === "artist",
+    ) &&
+      directEditAfter.some(
+        (row) => row.email === users.adminA.email &&
+          row.role === "admin" &&
+          row.is_deleted === false,
+      ),
     directEditAfter,
   );
 
@@ -3056,6 +3061,104 @@ async function main() {
     lookup1,
   );
 
+  // Expired invite links must stop working and need a refreshed link.
+  const oldApprovedAt = new Date(
+    Date.now() - 8 * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  const expire1 = await serviceRest("PATCH", `requests?id=eq.${enc(request1)}`, {
+    body: { approved_at: oldApprovedAt },
+    prefer: "return=representation",
+  });
+  check(
+    "test setup moves request 1 approval past the invite window",
+    expire1.status === 200,
+    expire1,
+  );
+  const expiredLookup = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+    inviteToken: token1,
+  });
+  check(
+    "lookup reports an expired invite link",
+    expiredLookup.status === 200 &&
+      expiredLookup.data?.status === "expired" &&
+      expiredLookup.data?.expired === true,
+    expiredLookup,
+  );
+  const expiredClaim = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: token1,
+    password: owner1Pass,
+  });
+  check(
+    "claim rejects an expired invite link",
+    expiredClaim.status === 410 &&
+      /expired/i.test(expiredClaim.data?.error ?? ""),
+    expiredClaim,
+  );
+  const refreshedToken1 = crypto.randomUUID();
+  const adminRefreshAttempt = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request1)}`,
+    users.adminA.token,
+    {
+      body: {
+        invite_token: "hacked-token",
+        approved_at: new Date().toISOString(),
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "shop admin cannot refresh an invite link",
+    blocked(adminRefreshAttempt),
+    adminRefreshAttempt,
+  );
+  const refresh1 = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request1)}`,
+    users.su.token,
+    {
+      body: {
+        invite_token: refreshedToken1,
+        approved_at: new Date().toISOString(),
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su refreshes an expired invite link",
+    refresh1.status === 200 &&
+      refresh1.data.length === 1 &&
+      refresh1.data[0].invite_token === refreshedToken1 &&
+      refresh1.data[0].status === "approved",
+    refresh1,
+  );
+  const oldTokenLookup = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+    inviteToken: token1,
+  });
+  check(
+    "old invite token stops working after refresh",
+    oldTokenLookup.status === 404,
+    oldTokenLookup,
+  );
+  const refreshedLookup = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+  });
+  check(
+    "refreshed invite link is approved and valid",
+    refreshedLookup.status === 200 &&
+      refreshedLookup.data?.status === "approved" &&
+      Boolean(refreshedLookup.data?.expiresAt),
+    refreshedLookup,
+  );
+
   const badLookup = await callFunction("claim-shop-request", {
     action: "lookup",
     requestId: request1,
@@ -3080,7 +3183,7 @@ async function main() {
   const shortPassword = await callFunction("claim-shop-request", {
     action: "claim",
     requestId: request1,
-    inviteToken: token1,
+    inviteToken: refreshedToken1,
     password: "123",
   });
   check("claim rejects short password", shortPassword.status === 400, shortPassword);
@@ -3110,7 +3213,7 @@ async function main() {
   const claim1 = await callFunction("claim-shop-request", {
     action: "claim",
     requestId: request1,
-    inviteToken: token1,
+    inviteToken: refreshedToken1,
     password: owner1Pass,
   });
   check(
@@ -3132,7 +3235,7 @@ async function main() {
     "request 1 is marked claimed with timestamp",
     request1After[0]?.status === "claimed" &&
       Boolean(request1After[0]?.claimed_at) &&
-      request1After[0]?.invite_token === token1,
+      request1After[0]?.invite_token === refreshedToken1,
     request1After,
   );
   const orgOneRows = await serviceRows(
@@ -3182,7 +3285,7 @@ async function main() {
   const claimAgain = await callFunction("claim-shop-request", {
     action: "claim",
     requestId: request1,
-    inviteToken: token1,
+    inviteToken: refreshedToken1,
     password: owner1Pass,
   });
   check("claim rejects already-claimed request", claimAgain.status === 409, claimAgain);

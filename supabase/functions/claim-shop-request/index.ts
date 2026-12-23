@@ -16,6 +16,10 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+// Approved invite links stay valid for seven days. This matches the app's
+// shopInviteLifetime value.
+const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -49,7 +53,7 @@ serve(async (req: Request) => {
 
     const { data: requestRow, error: requestError } = await supabaseAdmin
       .from("requests")
-      .select("id, email, shop_name, shop_id, display_name, status, invite_token")
+      .select("id, email, shop_name, shop_id, display_name, status, invite_token, approved_at, requested_at")
       .eq("id", requestId)
       .maybeSingle();
 
@@ -60,10 +64,19 @@ serve(async (req: Request) => {
       return json({ error: "Sanctum invitation link not found." }, 404);
     }
 
+    const approvedAtMs = Date.parse(String(requestRow.approved_at ?? requestRow.requested_at ?? ""));
+    const expiresAt = Number.isFinite(approvedAtMs)
+      ? new Date(approvedAtMs + INVITE_TTL_MS).toISOString()
+      : null;
+    const isExpired = requestRow.status === "approved" &&
+      (expiresAt === null || Date.now() >= Date.parse(expiresAt));
+
     if (action === "lookup") {
       return json({
         id: requestRow.id,
-        status: requestRow.status,
+        status: isExpired ? "expired" : requestRow.status,
+        expired: isExpired,
+        expiresAt,
         email: requestRow.email,
         shopName: requestRow.shop_name,
         shopId: requestRow.shop_id,
@@ -80,6 +93,9 @@ serve(async (req: Request) => {
     }
     if (requestRow.status !== "approved") {
       return json({ error: "This setup request has not been approved yet." }, 400);
+    }
+    if (isExpired) {
+      return json({ error: "This invitation link has expired. Ask for a new link." }, 410);
     }
 
     const password = typeof payload.password === "string" ? payload.password : "";
