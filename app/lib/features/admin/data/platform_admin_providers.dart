@@ -339,6 +339,32 @@ class PlatformShopActions {
       },
     );
   }
+
+  /// Runs a sign-in help action for a shop user through the
+  /// shop-user-auth-help Edge Function (reset-password, sign-out-everywhere or
+  /// unlock-sign-in). The function checks platform admin access itself.
+  Future<void> sendAuthHelp({
+    required String userId,
+    required String action,
+  }) async {
+    try {
+      await sb.Supabase.instance.client.functions.invoke(
+        'shop-user-auth-help',
+        body: {'userId': userId, 'action': action},
+      );
+    } catch (e) {
+      String? message;
+      try {
+        final dynamic details = (e as dynamic).details;
+        if (details is Map && details['error'] is String) {
+          message = details['error'] as String;
+        } else if (details is String && details.isNotEmpty) {
+          message = details;
+        }
+      } catch (_) {}
+      throw Exception(message ?? e.toString());
+    }
+  }
 }
 
 /// Shop actions. The shop detail page reads this provider so tests can replace
