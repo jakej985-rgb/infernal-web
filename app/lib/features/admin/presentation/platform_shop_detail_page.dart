@@ -219,8 +219,8 @@ class _NoAdminWarning extends StatelessWidget {
                 ),
                 SizedBox(height: InfernalSpacing.xs),
                 Text(
-                  'This shop has no active shop admin. No one can manage this '
-                  'shop until a platform admin assigns a shop admin.',
+                  'This shop has no active shop admin. Shop management is '
+                  'locked until an active shop admin exists.',
                   style: TextStyle(
                     color: InfernalColors.textSecondary,
                     fontSize: 13,
