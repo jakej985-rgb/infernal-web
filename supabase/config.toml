@@ -1,5 +1,10 @@
 project_id = "infernal-web"
 
+[auth]
+# Reject passwords shorter than 8 characters on the Auth server. Keep this in
+# sync with PasswordPolicy.minLength in the app.
+minimum_password_length = 8
+
 # These functions serve visitors who have no user session. They do all
 # database work with the service role and validate the request in code.
 [functions.submit-shop-request]
@@ -20,4 +25,9 @@ verify_jwt = true
 # Platform admin sign-in help for shop users: password reset, sign out
 # everywhere, and unlock sign-in. Callers must be active platform admins.
 [functions.shop-user-auth-help]
+verify_jwt = true
+
+# Password recovery update. The caller must have a valid recovery session;
+# the function checks the password rule on the server before updating.
+[functions.update-recovery-password]
 verify_jwt = true
