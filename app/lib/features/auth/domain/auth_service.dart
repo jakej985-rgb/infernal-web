@@ -6,6 +6,7 @@ import '../../../shared/cache/id_mapper.dart';
 import '../../../shared/core/services/user_service.dart';
 import '../../../shared/domain/user.dart';
 import 'auth_state.dart';
+import 'password_policy.dart';
 
 part 'auth_service.g.dart';
 
@@ -187,16 +188,17 @@ class AuthService extends _$AuthService {
   /// ends the recovery session so the user signs in again with the new
   /// password.
   Future<void> completePasswordRecovery(String password) async {
-    if (password.length < 6) {
-      throw Exception('Password must be at least 6 characters.');
+    final passwordError = PasswordPolicy.validate(password);
+    if (passwordError != null) {
+      throw Exception('$passwordError.');
     }
     final client = sb.Supabase.instance.client;
     try {
-      await client.auth.updateUser(sb.UserAttributes(password: password));
-    } catch (e) {
-      throw Exception(
-        e.toString().replaceFirst(RegExp(r'^(AuthException|Exception): '), ''),
-      );
+      // The Edge Function checks the password rule on the server, then sets
+      // the password with the service role.
+      await _invokeFunction('update-recovery-password', {'password': password});
+    } on _FunctionError catch (e) {
+      throw Exception(e.message);
     }
     try {
       await client.auth.signOut();
@@ -215,7 +217,7 @@ class AuthService extends _$AuthService {
   }) async {
     state = const AsyncValue.data(AuthState.loading());
     try {
-      await _invokeShopRequestFunction('submit-shop-request', {
+      await _invokeFunction('submit-shop-request', {
         'email': email,
         'shopName': shopName,
         'shopId': shopId,
@@ -231,11 +233,14 @@ class AuthService extends _$AuthService {
   Future<void> approveShopRequest(String requestId, String inviteToken) async {
     try {
       final client = sb.Supabase.instance.client;
-      await client.from('requests').update({
-        'status': 'approved',
-        'invite_token': inviteToken,
-        'approved_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', requestId);
+      await client
+          .from('requests')
+          .update({
+            'status': 'approved',
+            'invite_token': inviteToken,
+            'approved_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', requestId);
     } catch (e) {
       rethrow;
     }
@@ -266,10 +271,13 @@ class AuthService extends _$AuthService {
   Future<void> rejectShopRequest(String requestId) async {
     try {
       final client = sb.Supabase.instance.client;
-      await client.from('requests').update({
-        'status': 'rejected',
-        'rejected_at': DateTime.now().toUtc().toIso8601String(),
-      }).eq('id', requestId);
+      await client
+          .from('requests')
+          .update({
+            'status': 'rejected',
+            'rejected_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('id', requestId);
     } catch (e) {
       rethrow;
     }
@@ -284,7 +292,7 @@ class AuthService extends _$AuthService {
     try {
       // The Edge Function creates the account, organization, settings and
       // owner profile with the service role, then marks the request claimed.
-      final data = await _invokeShopRequestFunction('claim-shop-request', {
+      final data = await _invokeFunction('claim-shop-request', {
         'action': 'claim',
         'requestId': requestId,
         'inviteToken': inviteToken,
@@ -292,7 +300,9 @@ class AuthService extends _$AuthService {
       });
       final email = data['email'] as String?;
       if (email == null || email.isEmpty) {
-        throw Exception('Setup finished but no email was returned. Try logging in.');
+        throw Exception(
+          'Setup finished but no email was returned. Try logging in.',
+        );
       }
 
       final client = sb.Supabase.instance.client;
@@ -317,7 +327,7 @@ class AuthService extends _$AuthService {
     String inviteToken,
   ) async {
     try {
-      final data = await _invokeShopRequestFunction('claim-shop-request', {
+      final data = await _invokeFunction('claim-shop-request', {
         'action': 'lookup',
         'requestId': requestId,
         'inviteToken': inviteToken,
@@ -329,15 +339,15 @@ class AuthService extends _$AuthService {
         'shopId': data['shopId'],
         'displayName': data['displayName'],
       };
-    } on _ShopRequestError catch (e) {
+    } on _FunctionError catch (e) {
       if (e.status == 404) return null;
       rethrow;
     }
   }
 
-  /// Calls a shop-request Edge Function and turns its JSON error body into a
-  /// readable message.
-  Future<Map<String, dynamic>> _invokeShopRequestFunction(
+  /// Calls an Edge Function and turns its JSON error body into a readable
+  /// message.
+  Future<Map<String, dynamic>> _invokeFunction(
     String name,
     Map<String, dynamic> body,
   ) async {
@@ -345,7 +355,9 @@ class AuthService extends _$AuthService {
     try {
       final response = await client.functions.invoke(name, body: body);
       final data = response.data;
-      return data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+      return data is Map
+          ? Map<String, dynamic>.from(data)
+          : <String, dynamic>{};
     } catch (e) {
       String? message;
       int? status;
@@ -360,7 +372,7 @@ class AuthService extends _$AuthService {
       try {
         status = (e as dynamic).status as int?;
       } catch (_) {}
-      throw _ShopRequestError(message ?? e.toString(), status);
+      throw _FunctionError(message ?? e.toString(), status);
     }
   }
 
@@ -370,25 +382,31 @@ class AuthService extends _$AuthService {
         .from('requests')
         .stream(primaryKey: ['id'])
         .order('requested_at', ascending: false)
-        .map((list) => list.map((data) => {
-              'id': data['id'],
-              'status': data['status'],
-              'inviteToken': data['invite_token'],
-              'email': data['email'],
-              'shopName': data['shop_name'],
-              'shopId': data['shop_id'],
-              'displayName': data['display_name'],
-              'requestedAt': data['requested_at'],
-              'approvedAt': data['approved_at'],
-            }).toList());
+        .map(
+          (list) => list
+              .map(
+                (data) => {
+                  'id': data['id'],
+                  'status': data['status'],
+                  'inviteToken': data['invite_token'],
+                  'email': data['email'],
+                  'shopName': data['shop_name'],
+                  'shopId': data['shop_id'],
+                  'displayName': data['display_name'],
+                  'requestedAt': data['requested_at'],
+                  'approvedAt': data['approved_at'],
+                },
+              )
+              .toList(),
+        );
   }
 }
 
-class _ShopRequestError implements Exception {
+class _FunctionError implements Exception {
   final String message;
   final int? status;
 
-  _ShopRequestError(this.message, this.status);
+  _FunctionError(this.message, this.status);
 
   @override
   String toString() => message;

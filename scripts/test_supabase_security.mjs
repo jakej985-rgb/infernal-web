@@ -2756,6 +2756,9 @@ async function main() {
 
   const owner1Email = `${tag}-owner1@example.com`;
   const owner1Pass = `OwnerPass!${runId}-One1`;
+  const passwordWithoutUpper = owner1Pass.toLowerCase();
+  const passwordWithoutLower = owner1Pass.toUpperCase();
+  const passwordWithoutSpecial = owner1Pass.replace(/[^A-Za-z0-9]/g, "");
   const owner2Email = `${tag}-owner2@example.com`;
   const owner2Pass = `OwnerPass!${runId}-Two2`;
 
@@ -3200,6 +3203,45 @@ async function main() {
     password: "123",
   });
   check("claim rejects short password", shortPassword.status === 400, shortPassword);
+
+  const noUpperPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: passwordWithoutUpper,
+  });
+  check(
+    "claim rejects password without an uppercase letter",
+    noUpperPassword.status === 400 &&
+      /uppercase/i.test(noUpperPassword.data?.error ?? ""),
+    noUpperPassword,
+  );
+
+  const noLowerPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: passwordWithoutLower,
+  });
+  check(
+    "claim rejects password without a lowercase letter",
+    noLowerPassword.status === 400 &&
+      /lowercase/i.test(noLowerPassword.data?.error ?? ""),
+    noLowerPassword,
+  );
+
+  const noSpecialPassword = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: request1,
+    inviteToken: refreshedToken1,
+    password: passwordWithoutSpecial,
+  });
+  check(
+    "claim rejects password without a special character",
+    noSpecialPassword.status === 400 &&
+      /special/i.test(noSpecialPassword.data?.error ?? ""),
+    noSpecialPassword,
+  );
 
   const pendingClaim = await callFunction("claim-shop-request", {
     action: "claim",

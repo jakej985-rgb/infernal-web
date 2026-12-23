@@ -8,6 +8,7 @@ import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../domain/auth_service.dart';
 import '../domain/auth_state.dart';
+import '../domain/password_policy.dart';
 
 /// Screen shown after the user opens a Supabase password recovery link.
 ///
@@ -76,8 +77,9 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
   String? _linkError() {
     final uri = Uri.base;
     final fragment = uri.fragment;
-    final fragmentParams =
-        fragment.contains('=') ? Uri.splitQueryString(fragment) : const <String, String>{};
+    final fragmentParams = fragment.contains('=')
+        ? Uri.splitQueryString(fragment)
+        : const <String, String>{};
     final params = {...uri.queryParameters, ...fragmentParams};
     final description = params['error_description'];
     if (description != null && description.trim().isNotEmpty) {
@@ -92,7 +94,8 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authServiceProvider);
-    final isRecovery = authState.value?.maybeWhen(
+    final isRecovery =
+        authState.value?.maybeWhen(
           passwordRecovery: () => true,
           orElse: () => false,
         ) ??
@@ -123,7 +126,8 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
         icon: Icons.link_off,
         color: InfernalColors.warning,
         title: 'RESET LINK INVALID',
-        message: _linkError() ??
+        message:
+            _linkError() ??
             'This password reset link is invalid or has expired. Ask a '
                 'platform admin to send a new reset email.',
         buttonLabel: 'BACK TO SIGN IN',
@@ -154,19 +158,19 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
                 Text(
                   'RESET PASSWORD',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        letterSpacing: 4,
-                        color: InfernalColors.gold,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    letterSpacing: 4,
+                    color: InfernalColors.gold,
+                    fontWeight: FontWeight.bold,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: InfernalSpacing.xs),
                 Text(
                   'ENTER A NEW PASSWORD FOR YOUR ACCOUNT',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: InfernalColors.textMuted,
-                        letterSpacing: 1.5,
-                      ),
+                    color: InfernalColors.textMuted,
+                    letterSpacing: 1.5,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: InfernalSpacing.md),
@@ -179,24 +183,21 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
                       TextFormField(
                         controller: _passwordController,
                         obscureText: true,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         decoration: const InputDecoration(
                           labelText: 'New Password',
                           prefixIcon: Icon(Icons.lock_outline),
+                          helperText:
+                              '8+ characters with uppercase, lowercase, and a special character',
+                          helperMaxLines: 2,
                         ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Password required';
-                          }
-                          if (value.length < 6) {
-                            return 'Password must be at least 6 characters';
-                          }
-                          return null;
-                        },
+                        validator: PasswordPolicy.validate,
                       ),
                       const SizedBox(height: InfernalSpacing.md),
                       TextFormField(
                         controller: _confirmController,
                         obscureText: true,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         decoration: const InputDecoration(
                           labelText: 'Confirm Password',
                           prefixIcon: Icon(Icons.lock_outline),
@@ -285,10 +286,10 @@ class _ResetPasswordPageState extends ConsumerState<ResetPasswordPage> {
                 Text(
                   title,
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                        color: color,
-                        letterSpacing: 3,
-                        fontWeight: FontWeight.bold,
-                      ),
+                    color: color,
+                    letterSpacing: 3,
+                    fontWeight: FontWeight.bold,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: InfernalSpacing.md),

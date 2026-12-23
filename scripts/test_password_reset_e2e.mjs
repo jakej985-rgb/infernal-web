@@ -290,6 +290,9 @@ async function main() {
   const targetEmail = `${tag}-user@example.com`;
   const oldPassword = `OldPass!${runId}-Aa1`;
   const newPassword = `NewPass!${runId}-Zz9`;
+  // Lowercase only: fails the uppercase rule. Seven chars: fails the length rule.
+  const weakPassword = oldPassword.toLowerCase();
+  const shortPassword = oldPassword.slice(0, 7);
   const claimRequestId = crypto.randomUUID();
   const claimToken = crypto.randomUUID();
 
@@ -396,6 +399,82 @@ async function main() {
       "seeded platform admin can sign in",
       adminSignIn.status === 200 && Boolean(adminSignIn.data?.access_token),
       adminSignIn,
+    );
+
+    const targetSignIn = await httpJson(authUrl("token?grant_type=password"), {
+      method: "POST",
+      headers: keyHeaders(ANON_KEY),
+      body: { email: targetEmail, password: oldPassword },
+    });
+    check(
+      "seeded shop user can sign in",
+      targetSignIn.status === 200 && Boolean(targetSignIn.data?.access_token),
+      targetSignIn,
+    );
+
+    const recoveryUpdateNoAuth = await httpJson(
+      fnUrl("update-recovery-password"),
+      {
+        method: "POST",
+        headers: keyHeaders(ANON_KEY),
+        body: { password: newPassword },
+      },
+    );
+    check(
+      "recovery password function requires a session",
+      recoveryUpdateNoAuth.status === 401,
+      recoveryUpdateNoAuth,
+    );
+
+    const recoveryUpdateWeak = await httpJson(
+      fnUrl("update-recovery-password"),
+      {
+        method: "POST",
+        headers: {
+          apikey: ANON_KEY,
+          Authorization: `Bearer ${targetSignIn.data.access_token}`,
+        },
+        body: { password: weakPassword },
+      },
+    );
+    check(
+      "recovery password function rejects a weak password on the server",
+      recoveryUpdateWeak.status === 400 &&
+        /uppercase/i.test(recoveryUpdateWeak.data?.error ?? ""),
+      recoveryUpdateWeak,
+    );
+
+    const recoveryUpdateShort = await httpJson(
+      fnUrl("update-recovery-password"),
+      {
+        method: "POST",
+        headers: {
+          apikey: ANON_KEY,
+          Authorization: `Bearer ${targetSignIn.data.access_token}`,
+        },
+        body: { password: shortPassword },
+      },
+    );
+    check(
+      "recovery password function rejects a short password on the server",
+      recoveryUpdateShort.status === 400 &&
+        /at least 8/i.test(recoveryUpdateShort.data?.error ?? ""),
+      recoveryUpdateShort,
+    );
+
+    const shortAuthUpdate = await httpJson(authUrl("user"), {
+      method: "PUT",
+      headers: {
+        ...keyHeaders(ANON_KEY),
+        Authorization: `Bearer ${targetSignIn.data.access_token}`,
+      },
+      body: { password: shortPassword },
+    });
+    check(
+      "Auth server rejects a password shorter than 8 characters",
+      shortAuthUpdate.status >= 400 &&
+        /8 characters|weak_password/i.test(shortAuthUpdate.text),
+      shortAuthUpdate,
     );
 
     // Listen before the reset call so the email link points at this server.
@@ -539,6 +618,43 @@ async function main() {
           (await expectScreen(claimPage, "CLAIM YOUR SANCTUM")),
         { status: claimResponse?.status(), url: claimPage.url() },
       );
+
+      await typeInto(claimPage, "Set Password", "abc");
+      await waitForSemanticsText(claimPage, "At least 8 characters");
+      check(
+        "claim screen shows weak strength and password rules",
+        (await claimPage.getByText("WEAK", { exact: true }).count()) === 1 &&
+          (await claimPage
+            .getByText("One uppercase letter", { exact: true })
+            .count()) === 1 &&
+          (await claimPage
+            .getByText("One lowercase letter", { exact: true })
+            .count()) === 1 &&
+          (await claimPage
+            .getByText("One special character", { exact: true })
+            .count()) === 1,
+        await claimPage.locator("flt-semantics-host").innerText(),
+      );
+
+      await typeInto(claimPage, "Confirm Password", "abd");
+      await waitForSemanticsText(claimPage, "Passwords do not match");
+      check(
+        "claim screen reports mismatched passwords",
+        (await claimPage
+          .getByText("Passwords do not match", { exact: true })
+          .count()) === 1,
+        await claimPage.locator("flt-semantics-host").innerText(),
+      );
+
+      await typeInto(claimPage, "Set Password", "Abcdef1!");
+      await typeInto(claimPage, "Confirm Password", "Abcdef1!");
+      await waitForSemanticsText(claimPage, "Passwords match");
+      check(
+        "claim screen reports matching passwords with strong strength",
+        (await claimPage.getByText("Passwords match", { exact: true }).count()) === 1 &&
+          (await claimPage.getByText("STRONG", { exact: true }).count()) === 1,
+        await claimPage.locator("flt-semantics-host").innerText(),
+      );
       await claimPage.close();
     } finally {
       await directContext.close();
@@ -559,6 +675,21 @@ async function main() {
         (await page.getByText("RESET PASSWORD", { exact: true }).count()) === 1 &&
         (await page.getByText("UPDATE PASSWORD", { exact: true }).count()) === 1,
       page.url(),
+    );
+
+    await typeInto(page, "New Password", weakPassword);
+    await typeInto(page, "Confirm Password", weakPassword);
+    await page.getByRole("button", { name: "UPDATE PASSWORD", exact: true }).click();
+    await waitForSemanticsText(page, "Password must include an uppercase letter");
+    const weakAttemptText = await page
+      .locator("flt-semantics-host")
+      .innerText();
+    check(
+      "recovery screen rejects a weak password",
+      weakAttemptText.includes("RESET PASSWORD") &&
+        !weakAttemptText.includes("PASSWORD UPDATED") &&
+        weakAttemptText.includes("Password must include an uppercase letter"),
+      weakAttemptText,
     );
 
     await typeInto(page, "New Password", newPassword);
