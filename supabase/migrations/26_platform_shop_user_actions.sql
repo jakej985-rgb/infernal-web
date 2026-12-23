@@ -5,6 +5,9 @@
 --
 -- Writes go through this SECURITY DEFINER function so the last-admin guard
 -- always runs. No update policy is added for platform admins on public.users.
+-- The shop org-admin update policy no longer applies to platform admins, so a
+-- platform admin who also has an org_id cannot skip the guard through a direct
+-- REST update.
 --
 -- Rules:
 -- 1. Only platform admins can call this function.
@@ -54,11 +57,6 @@ BEGIN
 
   IF target_org IS NULL OR btrim(target_org) = '' THEN
     RAISE EXCEPTION 'This user is not in a shop.' USING ERRCODE = '22023';
-  END IF;
-
-  IF target_role = 'su' THEN
-    RAISE EXCEPTION 'Platform admin profiles cannot be changed here.'
-      USING ERRCODE = '42501';
   END IF;
 
   -- Lock every user row in the shop before the admin count check.
@@ -121,3 +119,25 @@ $$;
 REVOKE ALL ON FUNCTION public.platform_update_shop_user(uuid, text, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.platform_update_shop_user(uuid, text, boolean) FROM anon;
 GRANT EXECUTE ON FUNCTION public.platform_update_shop_user(uuid, text, boolean) TO authenticated;
+
+-- Shop org admins keep their update policy for their own shop, except platform
+-- admins. A platform admin must use platform_update_shop_user, so the
+-- last-admin guard also applies when the platform admin has an org_id.
+
+DROP POLICY IF EXISTS "users_update_by_org_admin" ON public.users;
+CREATE POLICY "users_update_by_org_admin"
+ON public.users
+FOR UPDATE
+TO authenticated
+USING (
+  org_id = public.current_org_id()
+  AND public.is_org_admin()
+  AND NOT public.is_platform_admin()
+  AND lower(role) <> 'su'
+)
+WITH CHECK (
+  org_id = public.current_org_id()
+  AND public.is_org_admin()
+  AND NOT public.is_platform_admin()
+  AND lower(role) <> 'su'
+);

@@ -301,8 +301,9 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
   }).toList();
 });
 
-/// Reads existing shop settings for the platform admin shop detail page.
-/// RLS allows platform admins to read any shop settings (migration 22).
+/// Reads shop settings and updates shop users for the platform admin shop
+/// detail page. RLS allows platform admins to read any shop settings (migration
+/// 22). User writes run through platform_update_shop_user (migration 26).
 class PlatformShopActions {
   const PlatformShopActions();
 

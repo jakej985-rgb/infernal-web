@@ -630,7 +630,7 @@ class _UsersSection extends StatelessWidget {
               child: _UserCard(
                 user: user,
                 activeAdmins: activeAdmins,
-                busy: busyUserId == user.id,
+                busy: busyUserId != null,
                 onAction: (action) => onAction(user, action),
               ),
             ),

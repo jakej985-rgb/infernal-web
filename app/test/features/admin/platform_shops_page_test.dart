@@ -169,7 +169,7 @@ void main() {
     expect(find.text('Mystic'), findsNothing);
   });
 
-  testWidgets('lists existing shops and opens a read-only detail page', (
+  testWidgets('lists existing shops and opens the shop detail page', (
     tester,
   ) async {
     final actions = _FakeShopActions({

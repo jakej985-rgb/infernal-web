@@ -984,6 +984,41 @@ async function main() {
     anonUserAction,
   );
 
+  // Direct profile edits by a platform admin with an org_id must not skip the
+  // shop user actions RPC or the last-admin guard.
+  const directRoleEdit = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.artistA.id)}`,
+    users.su.token,
+    { body: { role: "admin" }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot change a shop user role through direct profile edit",
+    blocked(directRoleEdit),
+    directRoleEdit,
+  );
+  const directDeactivate = await userRest(
+    "PATCH",
+    `users?id=eq.${enc(users.adminA.id)}`,
+    users.su.token,
+    { body: { is_deleted: true }, prefer: "return=representation" },
+  );
+  check(
+    "platform admin cannot deactivate a shop user through direct profile edit",
+    blocked(directDeactivate),
+    directDeactivate,
+  );
+  const directEditAfter = await serviceRows(
+    "users",
+    `org_id=eq.${enc(orgA)}&select=email,role,is_deleted`,
+  );
+  check(
+    "shop user roles unchanged by direct profile edits",
+    directEditAfter.some((row) => row.email === users.artistA.email && row.role === "artist") &&
+      directEditAfter.some((row) => row.email === users.adminA.email && row.role === "admin" && row.is_deleted === false),
+    directEditAfter,
+  );
+
   const suRoleAttempt = await shopUserAction(users.su, {
     p_user_id: users.artistA.id,
     p_role: "su",
