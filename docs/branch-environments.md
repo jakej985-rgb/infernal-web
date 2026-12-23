@@ -57,7 +57,15 @@ into `rc` or `main`.
    promotion.
 4. Open a pull request from `rc` into `main`. Only `rc` can open this pull
    request. Merge it with a merge commit after the checks pass.
-5. Tag the release on `main`, for example `v1.2.0`.
+5. After the `rc → main` promotion, bring `main` back into `nightly` and
+   `rc`. First open a pull request from `main` into `nightly` and merge it
+   with a merge commit after the checks pass. Then open a pull request from
+   `nightly` into `rc` and merge it with a merge commit after the checks
+   pass. This keeps the `main` merge commit in `nightly` and `rc`, so the
+   "Require branches to be up to date before merging" rule on `main` does
+   not block the next `rc → main` promotion. The `Promotion flow` check
+   allows `main → nightly` and `nightly → rc`.
+6. Tag the release on `main`, for example `v1.2.0`.
 
 Do not merge feature branches directly into `rc` or `main`.
 
