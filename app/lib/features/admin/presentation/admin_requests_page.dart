@@ -286,14 +286,18 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
     );
   }
 
+  String _claimLink(String id, String token) {
+    final baseUri = Uri.base;
+    return '${baseUri.scheme}://${baseUri.authority}/#/register/claim?id=$id&token=$token';
+  }
+
   void _resendInviteEmail({
     required String email,
     required String shopName,
     required String id,
     required String token,
   }) {
-    final baseUri = Uri.base;
-    final claimLink = '${baseUri.scheme}://${baseUri.authority}/#/register/claim?id=$id&token=$token';
+    final claimLink = _claimLink(id, token);
 
     final subject = 'Infernal Ink & Steel - Sanctuary Setup Invitation: $shopName';
     final body = 'Greetings,\n\n'
@@ -309,9 +313,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
   }
 
   void _copyLink(String id, String token) {
-    final baseUri = Uri.base;
-    final claimLink = '${baseUri.scheme}://${baseUri.authority}/#/register/claim?id=$id&token=$token';
-    
+    final claimLink = _claimLink(id, token);
     Clipboard.setData(ClipboardData(text: claimLink));
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(

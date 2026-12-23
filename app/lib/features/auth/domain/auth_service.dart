@@ -170,6 +170,19 @@ class AuthService extends _$AuthService {
     }
   }
 
+  /// Leaves the recovery screen without changing the password. Ends the
+  /// recovery session so the user can return to the sign-in screen.
+  Future<void> cancelPasswordRecovery() async {
+    final client = sb.Supabase.instance.client;
+    try {
+      await client.auth.signOut();
+    } catch (signOutError) {
+      debugPrint('Recovery sign out failed: $signOutError');
+    }
+    _recoveringPassword = false;
+    state = const AsyncValue.data(AuthState.unauthenticated());
+  }
+
   /// Sets a new password for the account that opened a recovery link, then
   /// ends the recovery session so the user signs in again with the new
   /// password.
