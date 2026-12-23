@@ -1,0 +1,85 @@
+name: Release
+
+# Tags and publishes a versioned GitHub release for every promotion:
+#   nightly -> v<base>-nightly.<N>  (prerelease)
+#   rc      -> v<base>-rc.<N>       (prerelease)
+#   main    -> v<base>              (stable release)
+# <base> is the semver part of `version:` in app/pubspec.yaml (before the "+").
+# Bump pubspec.yaml to start a new version line; N restarts at 1 for it.
+
+# Runs only after CI succeeded on the pushed commit, so a failing build is
+# never tagged or released.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches:
+      - main
+      - rc
+      - nightly
+
+permissions:
+  contents: write
+
+# One group per commit: GitHub keeps only one *pending* run per group, so a
+# per-branch group could silently drop a release. Prerelease numbers are
+# allocated with a retry loop below, so parallel runs cannot collide.
+concurrency:
+  group: release-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          base=$(grep -E '^version:' app/pubspec.yaml | head -1 | sed -E 's/version:[[:space:]]*//; s/\+.*//' | tr -d '[:space:]')
+          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not parse base version from app/pubspec.yaml: '$base'" >&2
+            exit 1
+          fi
+
+          if [ "$BRANCH" = "main" ]; then
+            tag="v${base}"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release $tag already exists; bump version in app/pubspec.yaml for a new stable release."
+              exit 0
+            fi
+            gh release create "$tag" --target "$SHA" --title "$tag (main)" --generate-notes --latest
+            exit 0
+          fi
+
+          if [ "$BRANCH" != "rc" ] && [ "$BRANCH" != "nightly" ]; then
+            echo "Unsupported branch $BRANCH" >&2
+            exit 1
+          fi
+
+          # Prerelease: pick the next free number; retry if a parallel run took it.
+          for attempt in 1 2 3 4 5 6; do
+            git fetch --tags --force -q
+            last=$(git tag -l "v${base}-${BRANCH}.*" | sed -E "s/^v${base}-${BRANCH}\.//" | sort -n | tail -1)
+            tag="v${base}-${BRANCH}.$(( ${last:-0} + 1 ))"
+            if gh release create "$tag" --target "$SHA" --title "$tag ($BRANCH)" --generate-notes --prerelease; then
+              echo "Created $tag"
+              exit 0
+            fi
+            echo "Could not create $tag (attempt $attempt); retrying..."
+            sleep $(( attempt * 3 ))
+          done
+          echo "Failed to create a release after retries." >&2
+          exit 1
