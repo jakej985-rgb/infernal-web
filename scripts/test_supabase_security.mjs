@@ -951,6 +951,240 @@ async function main() {
     anonDbStats,
   );
 
+  // Platform admin shop view: user access actions (migration 26).
+  const shopUserAction = (user, body) =>
+    userRest("POST", "rpc/platform_update_shop_user", user.token, { body });
+
+  const shopAdminUserAction = await shopUserAction(users.adminA, {
+    p_user_id: users.artistB.id,
+    p_role: "admin",
+    p_is_deleted: false,
+  });
+  check(
+    "shop admin cannot run a platform shop user action",
+    shopAdminUserAction.status >= 400,
+    shopAdminUserAction,
+  );
+  const artistUserAction = await shopUserAction(users.artistA, {
+    p_user_id: users.artistB.id,
+    p_role: "admin",
+    p_is_deleted: false,
+  });
+  check(
+    "artist cannot run a platform shop user action",
+    artistUserAction.status >= 400,
+    artistUserAction,
+  );
+  const anonUserAction = await anonRest("POST", "rpc/platform_update_shop_user", {
+    body: { p_user_id: users.artistB.id, p_role: "admin", p_is_deleted: false },
+  });
+  check(
+    "anon cannot run a platform shop user action",
+    anonUserAction.status >= 400,
+    anonUserAction,
+  );
+
+  const suRoleAttempt = await shopUserAction(users.su, {
+    p_user_id: users.artistA.id,
+    p_role: "su",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin cannot set the su role through a shop user action",
+    suRoleAttempt.status >= 400,
+    suRoleAttempt,
+  );
+  const artistAAfterSuAttempt = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistA.id)}&select=role,is_deleted`,
+  );
+  check(
+    "artist A role unchanged by su role attempt",
+    artistAAfterSuAttempt[0]?.role === "artist" &&
+      artistAAfterSuAttempt[0]?.is_deleted === false,
+    artistAAfterSuAttempt,
+  );
+
+  const targetSuAttempt = await shopUserAction(users.su, {
+    p_user_id: users.su.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin cannot change a platform admin profile through a shop user action",
+    targetSuAttempt.status >= 400,
+    targetSuAttempt,
+  );
+  const targetNoOrgAttempt = await shopUserAction(users.su, {
+    p_user_id: suHelper.id,
+    p_role: "admin",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin cannot change a user outside a shop",
+    targetNoOrgAttempt.status >= 400,
+    targetNoOrgAttempt,
+  );
+  const suHelperAfterActions = await serviceRows(
+    "users",
+    `id=eq.${enc(suHelper.id)}&select=role,org_id,is_deleted`,
+  );
+  check(
+    "platform admin profiles unchanged by shop user actions",
+    suHelperAfterActions[0]?.role === "su" &&
+      suHelperAfterActions[0]?.org_id === null &&
+      suHelperAfterActions[0]?.is_deleted === false,
+    suHelperAfterActions,
+  );
+
+  // Last active shop admin guard: org B has adminB as the only active admin.
+  const lastAdminDemote = await shopUserAction(users.su, {
+    p_user_id: users.adminB.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin cannot remove the last active shop admin",
+    lastAdminDemote.status >= 400 &&
+      /last active shop admin/i.test(lastAdminDemote.text),
+    lastAdminDemote,
+  );
+  const lastAdminDeactivate = await shopUserAction(users.su, {
+    p_user_id: users.adminB.id,
+    p_role: "admin",
+    p_is_deleted: true,
+  });
+  check(
+    "platform admin cannot deactivate the last active shop admin",
+    lastAdminDeactivate.status >= 400,
+    lastAdminDeactivate,
+  );
+  const adminBAfterGuard = await serviceRows(
+    "users",
+    `id=eq.${enc(users.adminB.id)}&select=role,is_deleted`,
+  );
+  check(
+    "last active shop admin unchanged by blocked actions",
+    adminBAfterGuard[0]?.role === "admin" &&
+      adminBAfterGuard[0]?.is_deleted === false,
+    adminBAfterGuard,
+  );
+
+  const deactivateArtistB = await shopUserAction(users.su, {
+    p_user_id: users.artistB.id,
+    p_role: "artist",
+    p_is_deleted: true,
+  });
+  check(
+    "platform admin can deactivate a shop user",
+    deactivateArtistB.status === 200 && deactivateArtistB.data?.is_deleted === true,
+    deactivateArtistB,
+  );
+  const artistBAfterDeactivate = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistB.id)}&select=role,is_deleted`,
+  );
+  check(
+    "deactivated shop user is marked deleted",
+    artistBAfterDeactivate[0]?.is_deleted === true &&
+      artistBAfterDeactivate[0]?.role === "artist",
+    artistBAfterDeactivate,
+  );
+  const reactivateArtistB = await shopUserAction(users.su, {
+    p_user_id: users.artistB.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin can reactivate a shop user",
+    reactivateArtistB.status === 200 && reactivateArtistB.data?.is_deleted === false,
+    reactivateArtistB,
+  );
+  const artistBAfterReactivate = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistB.id)}&select=role,is_deleted`,
+  );
+  check(
+    "reactivated shop user is active again",
+    artistBAfterReactivate[0]?.is_deleted === false &&
+      artistBAfterReactivate[0]?.role === "artist",
+    artistBAfterReactivate,
+  );
+
+  // Make an artist a shop admin, then check the two-admin flow on org A.
+  const promoteArtistA = await shopUserAction(users.su, {
+    p_user_id: users.artistA.id,
+    p_role: "admin",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin can make an artist a shop admin",
+    promoteArtistA.status === 200 &&
+      promoteArtistA.data?.role === "admin" &&
+      promoteArtistA.data?.is_deleted === false,
+    promoteArtistA,
+  );
+  const artistAAfterPromote = await serviceRows(
+    "users",
+    `id=eq.${enc(users.artistA.id)}&select=role,is_deleted`,
+  );
+  check(
+    "promoted artist is a shop admin in the database",
+    artistAAfterPromote[0]?.role === "admin" &&
+      artistAAfterPromote[0]?.is_deleted === false,
+    artistAAfterPromote,
+  );
+  const demoteAdminA = await shopUserAction(users.su, {
+    p_user_id: users.adminA.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin can remove a shop admin when another admin remains",
+    demoteAdminA.status === 200 && demoteAdminA.data?.role === "artist",
+    demoteAdminA,
+  );
+  const demoteLastAdminA = await shopUserAction(users.su, {
+    p_user_id: users.artistA.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin cannot remove the remaining shop admin",
+    demoteLastAdminA.status >= 400,
+    demoteLastAdminA,
+  );
+  const restoreAdminA = await shopUserAction(users.su, {
+    p_user_id: users.adminA.id,
+    p_role: "admin",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin can restore a shop admin",
+    restoreAdminA.status === 200 && restoreAdminA.data?.role === "admin",
+    restoreAdminA,
+  );
+  const restoreArtistA = await shopUserAction(users.su, {
+    p_user_id: users.artistA.id,
+    p_role: "artist",
+    p_is_deleted: false,
+  });
+  check(
+    "platform admin can remove a shop admin when another admin remains after restore",
+    restoreArtistA.status === 200 && restoreArtistA.data?.role === "artist",
+    restoreArtistA,
+  );
+  const orgARolesRestored = await serviceRows(
+    "users",
+    `org_id=eq.${enc(orgA)}&select=email,role,is_deleted`,
+  );
+  check(
+    "org A roles restored after platform shop user action checks",
+    orgARolesRestored.some((row) => row.email === users.adminA.email && row.role === "admin" && row.is_deleted === false) &&
+      orgARolesRestored.some((row) => row.email === users.artistA.email && row.role === "artist" && row.is_deleted === false),
+    orgARolesRestored,
+  );
+
   const suOrgUpdate = await userRest(
     "PATCH",
     `organizations?id=eq.${enc(orgB)}`,

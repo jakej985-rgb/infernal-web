@@ -320,6 +320,24 @@ class PlatformShopActions {
         ? const PlatformShopSettings()
         : PlatformShopSettings.fromRow(Map<String, dynamic>.from(row));
   }
+
+  /// Makes a shop user an admin or an artist, and/or deactivates or
+  /// reactivates the user. Runs through platform_update_shop_user (migration
+  /// 26), which blocks removing the last active shop admin.
+  Future<void> updateShopUser({
+    required String userId,
+    required String role,
+    required bool isDeleted,
+  }) async {
+    await sb.Supabase.instance.client.rpc(
+      'platform_update_shop_user',
+      params: {
+        'p_user_id': userId,
+        'p_role': role,
+        'p_is_deleted': isDeleted,
+      },
+    );
+  }
 }
 
 /// Shop actions. The shop detail page reads this provider so tests can replace

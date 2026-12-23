@@ -9,6 +9,7 @@ import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:infernal_ink_steel/shared/domain/enums.dart';
 import 'package:infernal_ink_steel/shared/domain/user.dart';
+import 'package:infernal_ink_steel/shared/presentation/widgets/neon_plate.dart';
 
 class _FakeAuthService extends AuthService {
   _FakeAuthService(this.role);
@@ -35,11 +36,30 @@ class _FakeShopActions extends PlatformShopActions {
       : settings = {...?initial};
 
   final Map<String, PlatformShopSettings> settings;
+  final List<({String userId, String role, bool isDeleted})> userUpdates = [];
+  bool failUserUpdate = false;
 
   @override
   Future<PlatformShopSettings> fetchSettings(String shopId) async =>
       settings[shopId] ?? const PlatformShopSettings();
+
+  @override
+  Future<void> updateShopUser({
+    required String userId,
+    required String role,
+    required bool isDeleted,
+  }) async {
+    if (failUserUpdate) throw Exception('update failed');
+    userUpdates.add((userId: userId, role: role, isDeleted: isDeleted));
+  }
 }
+
+Finder _inUserCard(String name, String text) => find.descendant(
+      of: find
+          .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
+          .first,
+      matching: find.text(text),
+    );
 
 final _shops = [
   PlatformShop(
@@ -51,6 +71,30 @@ final _shops = [
     id: 'test-shop',
     name: 'TEST',
     createdAt: DateTime(2026, 1, 1),
+  ),
+];
+
+final _twoAdminUsers = [
+  PlatformShopUser(
+    id: 'a1',
+    email: 'boss1@mystic.example',
+    username: 'boss1',
+    displayName: 'Boss One',
+    role: 'admin',
+  ),
+  PlatformShopUser(
+    id: 'a2',
+    email: 'boss2@mystic.example',
+    username: 'boss2',
+    displayName: 'Boss Two',
+    role: 'admin',
+  ),
+  PlatformShopUser(
+    id: 'a3',
+    email: 'artist3@mystic.example',
+    username: 'artist3',
+    displayName: 'Artist Three',
+    role: 'artist',
   ),
 ];
 
@@ -185,7 +229,7 @@ void main() {
     expect(find.text('#00FF00'), findsOneWidget);
     expect(find.text('\$200'), findsOneWidget);
     expect(find.text('8%'), findsOneWidget);
-    expect(find.text('READ-ONLY'), findsOneWidget);
+    expect(find.text('PLATFORM ADMIN'), findsOneWidget);
 
     // Shop users are listed with their roles and status.
     expect(find.text('SHOP USERS'), findsOneWidget);
@@ -295,5 +339,186 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('SHOP DETAILS'), findsNothing);
+  });
+
+  testWidgets('makes an artist a shop admin after confirm', (tester) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'MAKE SHOP ADMIN'));
+    await tester.pumpAndSettle();
+    expect(find.text('MAKE SHOP ADMIN?'), findsOneWidget);
+    expect(find.textContaining('will become a shop admin'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.userUpdates.length, 1);
+    expect(actions.userUpdates.single.userId, 'u2');
+    expect(actions.userUpdates.single.role, 'admin');
+    expect(actions.userUpdates.single.isDeleted, false);
+    expect(find.text('User updated.'), findsOneWidget);
+  });
+
+  testWidgets('cancels a user action without an update', (tester) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'MAKE SHOP ADMIN'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CANCEL'));
+    await tester.pumpAndSettle();
+
+    expect(actions.userUpdates, isEmpty);
+    expect(find.text('User updated.'), findsNothing);
+  });
+
+  testWidgets('removes a shop admin when another active admin remains', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _twoAdminUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Boss Two', 'REMOVE SHOP ADMIN'));
+    await tester.pumpAndSettle();
+    expect(find.text('REMOVE SHOP ADMIN?'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.userUpdates.length, 1);
+    expect(actions.userUpdates.single.userId, 'a2');
+    expect(actions.userUpdates.single.role, 'artist');
+    expect(actions.userUpdates.single.isDeleted, false);
+  });
+
+  testWidgets('deactivates a user after confirm', (tester) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _twoAdminUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Artist Three', 'DEACTIVATE'));
+    await tester.pumpAndSettle();
+    expect(find.text('DEACTIVATE USER?'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.userUpdates.length, 1);
+    expect(actions.userUpdates.single.userId, 'a3');
+    expect(actions.userUpdates.single.role, 'artist');
+    expect(actions.userUpdates.single.isDeleted, true);
+  });
+
+  testWidgets('reactivates a deactivated user after confirm', (tester) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Old Manager', 'REACTIVATE'));
+    await tester.pumpAndSettle();
+    expect(find.text('REACTIVATE USER?'), findsOneWidget);
+
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(actions.userUpdates.length, 1);
+    expect(actions.userUpdates.single.userId, 'u3');
+    expect(actions.userUpdates.single.role, 'admin');
+    expect(actions.userUpdates.single.isDeleted, false);
+  });
+
+  testWidgets('blocks removing or deactivating the last active shop admin', (
+    tester,
+  ) async {
+    final actions = _FakeShopActions();
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Last active shop admin.'),
+      findsOneWidget,
+    );
+    final removeButton = tester.widget<OutlinedButton>(
+      find
+          .ancestor(
+            of: _inUserCard('Mystic Owner', 'REMOVE SHOP ADMIN'),
+            matching: find.byType(OutlinedButton),
+          )
+          .first,
+    );
+    expect(removeButton.onPressed, isNull);
+    final deactivateButton = tester.widget<OutlinedButton>(
+      find
+          .ancestor(
+            of: _inUserCard('Mystic Owner', 'DEACTIVATE'),
+            matching: find.byType(OutlinedButton),
+          )
+          .first,
+    );
+    expect(deactivateButton.onPressed, isNull);
+    expect(actions.userUpdates, isEmpty);
+  });
+
+  testWidgets('shows an error when a user update fails', (tester) async {
+    final actions = _FakeShopActions()..failUserUpdate = true;
+    await _pumpPage(
+      tester,
+      actions: actions,
+      usersByShop: {'mystic': _mysticUsers},
+    );
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_inUserCard('Ink Artist', 'MAKE SHOP ADMIN'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Could not update user: update failed'),
+      findsOneWidget,
+    );
+    expect(find.text('User updated.'), findsNothing);
   });
 }
