@@ -98,6 +98,66 @@ class PlatformShopUser {
       };
 }
 
+/// Row counts for one org-scoped table in a shop.
+class PlatformShopTableStats {
+  final String tableName;
+  final int rowCount;
+  final int deletedCount;
+  final DateTime? lastActivity;
+
+  const PlatformShopTableStats({
+    required this.tableName,
+    this.rowCount = 0,
+    this.deletedCount = 0,
+    this.lastActivity,
+  });
+
+  factory PlatformShopTableStats.fromJson(Map<String, dynamic> json) {
+    final name = json['table_name'];
+    return PlatformShopTableStats(
+      tableName: name is String ? name : '',
+      rowCount: (json['row_count'] as num?)?.toInt() ?? 0,
+      deletedCount: (json['deleted_count'] as num?)?.toInt() ?? 0,
+      lastActivity: _parseTime(json['last_activity']),
+    );
+  }
+}
+
+/// Database usage for one shop, from platform_shop_db_stats (migration 25).
+class PlatformShopDbStats {
+  final List<PlatformShopTableStats> tables;
+  final int totalRows;
+  final int totalDeleted;
+  final DateTime? lastActivity;
+
+  const PlatformShopDbStats({
+    this.tables = const [],
+    this.totalRows = 0,
+    this.totalDeleted = 0,
+    this.lastActivity,
+  });
+
+  factory PlatformShopDbStats.fromJson(Map<String, dynamic> json) {
+    final rawTables = json['tables'];
+    final tables = <PlatformShopTableStats>[];
+    if (rawTables is List) {
+      for (final item in rawTables) {
+        if (item is Map) {
+          tables.add(
+            PlatformShopTableStats.fromJson(Map<String, dynamic>.from(item)),
+          );
+        }
+      }
+    }
+    return PlatformShopDbStats(
+      tables: tables,
+      totalRows: (json['total_rows'] as num?)?.toInt() ?? 0,
+      totalDeleted: (json['total_deleted'] as num?)?.toInt() ?? 0,
+      lastActivity: _parseTime(json['last_activity']),
+    );
+  }
+}
+
 class PlatformShopRequest {
   final String id;
   final String shopName;
@@ -293,6 +353,21 @@ final platformShopUsersProvider =
     return aName.compareTo(bName);
   });
   return users;
+});
+
+/// Database usage for one shop: row counts per org-scoped table, deleted row
+/// counts and the newest activity date. Readable by platform admins through
+/// the platform_shop_db_stats RPC (migration 25).
+final platformShopDbStatsProvider =
+    FutureProvider.family<PlatformShopDbStats, String>((ref, shopId) async {
+  final data = await sb.Supabase.instance.client.rpc(
+    'platform_shop_db_stats',
+    params: {'p_org_id': shopId},
+  );
+  if (data is Map) {
+    return PlatformShopDbStats.fromJson(Map<String, dynamic>.from(data));
+  }
+  return const PlatformShopDbStats();
 });
 
 /// Shop requests, newest first. Readable by platform admins through RLS.
