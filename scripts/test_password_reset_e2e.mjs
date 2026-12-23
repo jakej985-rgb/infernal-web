@@ -8,7 +8,8 @@
 // shop-user-auth-help Edge Function to send a reset email, reads the email
 // from local Mailpit, opens the real reset link in a headless browser, sets a
 // new password on the app recovery screen, signs in with the new password,
-// and checks the old password no longer works.
+// and checks the old password no longer works. It also checks direct
+// /register reloads and invite claim links (legacy hash and direct paths).
 
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -179,6 +180,12 @@ async function waitForSemanticsText(page, text, timeout = 30000) {
     text,
     { timeout },
   );
+}
+
+async function expectScreen(page, text) {
+  await enableSemantics(page);
+  await waitForSemanticsText(page, text);
+  return (await page.getByText(text, { exact: true }).count()) === 1;
 }
 
 // Flutter web text fields receive keyboard input through the focused field.
@@ -476,15 +483,11 @@ async function main() {
         `${appUrl.origin}/register`,
         { waitUntil: "domcontentloaded", timeout: 60000 },
       );
-      await enableSemantics(registerPage);
-      await waitForSemanticsText(registerPage, "REQUEST NEW SANCTUM");
       check(
         "direct /register opens the registration screen",
         registerResponse?.status() === 200 &&
           new URL(registerPage.url()).pathname === "/register" &&
-          (await registerPage
-            .getByText("REQUEST NEW SANCTUM", { exact: true })
-            .count()) === 1,
+          (await expectScreen(registerPage, "REQUEST NEW SANCTUM")),
         { status: registerResponse?.status(), url: registerPage.url() },
       );
 
@@ -492,15 +495,11 @@ async function main() {
         waitUntil: "domcontentloaded",
         timeout: 60000,
       });
-      await enableSemantics(registerPage);
-      await waitForSemanticsText(registerPage, "REQUEST NEW SANCTUM");
       check(
         "reloading /register keeps the registration screen",
         reloadResponse?.status() === 200 &&
           new URL(registerPage.url()).pathname === "/register" &&
-          (await registerPage
-            .getByText("REQUEST NEW SANCTUM", { exact: true })
-            .count()) === 1,
+          (await expectScreen(registerPage, "REQUEST NEW SANCTUM")),
         { status: reloadResponse?.status(), url: registerPage.url() },
       );
       await registerPage.close();
@@ -514,17 +513,13 @@ async function main() {
         (url) => url.pathname === "/register/claim",
         { timeout: 30000 },
       );
-      await enableSemantics(claimPage);
-      await waitForSemanticsText(claimPage, "CLAIM YOUR SANCTUM");
       const legacyClaimUrl = new URL(claimPage.url());
       check(
         "legacy hash invite claim link opens the claim screen",
         legacyClaimUrl.pathname === "/register/claim" &&
           legacyClaimUrl.searchParams.get("id") === claimRequestId &&
           legacyClaimUrl.searchParams.get("token") === claimToken &&
-          (await claimPage
-            .getByText("CLAIM YOUR SANCTUM", { exact: true })
-            .count()) === 1 &&
+          (await expectScreen(claimPage, "CLAIM YOUR SANCTUM")) &&
           (await claimPage
             .getByText("SET YOUR PASSWORD TO FINALIZE REGISTRATION", {
               exact: true,
@@ -537,15 +532,11 @@ async function main() {
         `${appUrl.origin}/register/claim?id=${claimRequestId}&token=${claimToken}`,
         { waitUntil: "domcontentloaded", timeout: 60000 },
       );
-      await enableSemantics(claimPage);
-      await waitForSemanticsText(claimPage, "CLAIM YOUR SANCTUM");
       check(
         "direct /register/claim invite link opens the claim screen",
         claimResponse?.status() === 200 &&
           new URL(claimPage.url()).pathname === "/register/claim" &&
-          (await claimPage
-            .getByText("CLAIM YOUR SANCTUM", { exact: true })
-            .count()) === 1,
+          (await expectScreen(claimPage, "CLAIM YOUR SANCTUM")),
         { status: claimResponse?.status(), url: claimPage.url() },
       );
       await claimPage.close();
@@ -633,7 +624,7 @@ async function main() {
 
 main()
   .then(() => {
-    console.log(`All ${passed} password reset end-to-end checks passed.`);
+    console.log(`All ${passed} end-to-end checks passed.`);
   })
   .catch((error) => {
     console.error(error?.stack || String(error));

@@ -113,44 +113,9 @@ flutter build web --release \
   --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
   --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
 
-# 6. Prepare Vercel Build Output API v3 structure
-echo "Preparing Vercel Build Output API v3 structure..."
-cd .. # Go back to root from app/
-
-# Clean any existing .vercel/output directory
-rm -rf .vercel/output
-
-# Create the static folder in the .vercel/output directory
-mkdir -p .vercel/output/static
-
-# Copy all build assets from app/build/web to .vercel/output/static
-cp -R app/build/web/. .vercel/output/static/
-
-# Generate the config.json for Build Output API v3
-cat <<'EOT' > .vercel/output/config.json
-{
-  "version": 3,
-  "routes": [
-    {
-      "handle": "filesystem"
-    },
-    {
-      "src": "^/assets/.*",
-      "status": 404
-    },
-    {
-      "src": "^/.*\\..*$",
-      "status": 404
-    },
-    {
-      "src": "/(.*)",
-      "dest": "/index.html"
-    }
-  ]
-}
-EOT
-
-echo "Vercel Build Output API v3 structure prepared successfully!"
+# 6. The Vercel project output directory is app/build/web.
+# Routing is owned by vercel.json, so no Build Output API files are needed.
+echo "Web bundle built at app/build/web. Vercel serves it with vercel.json routing."
 
 echo "============================================="
 echo "  Build Complete!                            "
