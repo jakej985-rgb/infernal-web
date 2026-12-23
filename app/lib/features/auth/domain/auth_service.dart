@@ -243,9 +243,10 @@ class AuthService extends _$AuthService {
           'approved_at': DateTime.now().toUtc().toIso8601String(),
         })
         .eq('id', requestId)
+        .eq('status', 'approved')
         .select('id');
     if (rows.isEmpty) {
-      throw Exception('Could not refresh the invite link.');
+      throw Exception('This request is no longer open for a new invite.');
     }
   }
 
