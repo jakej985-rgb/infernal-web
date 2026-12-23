@@ -3251,6 +3251,40 @@ async function main() {
       request1After[0]?.invite_token === refreshedToken1,
     request1After,
   );
+
+  // Database guard: a direct platform admin REST update cannot reopen a
+  // claimed request, even when it clears claimed_at as the rollback path does.
+  const reopenClaimed = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request1)}`,
+    users.su.token,
+    {
+      body: {
+        status: "approved",
+        invite_token: crypto.randomUUID(),
+        approved_at: new Date().toISOString(),
+        claimed_at: null,
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin cannot reopen a claimed shop request",
+    reopenClaimed.status >= 400 &&
+      /Claimed shop requests cannot be changed/i.test(reopenClaimed.text),
+    reopenClaimed,
+  );
+  const claimedAfterReopen = await serviceRows(
+    "requests",
+    `id=eq.${enc(request1)}&select=status,invite_token,claimed_at`,
+  );
+  check(
+    "claimed shop request stays claimed after reopen attempt",
+    claimedAfterReopen[0]?.status === "claimed" &&
+      claimedAfterReopen[0]?.invite_token === refreshedToken1 &&
+      Boolean(claimedAfterReopen[0]?.claimed_at),
+    claimedAfterReopen,
+  );
   const orgOneRows = await serviceRows(
     "organizations",
     `id=eq.${enc(shopOne)}&select=id,name`,
