@@ -1,0 +1,90 @@
+name: Release
+
+# Tags and publishes a versioned GitHub release for every promotion:
+#   nightly -> v<base>-nightly.<N>  (prerelease)
+#   rc      -> v<base>-rc.<N>       (prerelease)
+#   main    -> v<base>              (stable release)
+# <base> is the semver part of `version:` in app/pubspec.yaml (before the "+").
+# Bump pubspec.yaml to start a new version line; N restarts at 1 for it.
+
+# Runs only after CI succeeded on the pushed commit, so a failing build is
+# never tagged or released.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches:
+      - main
+      - rc
+      - nightly
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Tag and publish release
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+
+      - name: Compute version
+        id: version
+        env:
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          base=$(grep -E '^version:' app/pubspec.yaml | head -1 | sed -E 's/version:[[:space:]]*//; s/\+.*//' | tr -d '[:space:]')
+          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not parse base version from app/pubspec.yaml: '$base'" >&2
+            exit 1
+          fi
+          git fetch --tags --force
+          case "$BRANCH" in
+            main)
+              tag="v${base}"
+              prerelease=false
+              ;;
+            rc|nightly)
+              last=$(git tag -l "v${base}-${BRANCH}.*" | sed -E "s/^v${base}-${BRANCH}\.//" | sort -n | tail -1)
+              tag="v${base}-${BRANCH}.$(( ${last:-0} + 1 ))"
+              prerelease=true
+              ;;
+            *)
+              echo "Unsupported branch $BRANCH" >&2
+              exit 1
+              ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "Version: $tag (prerelease=$prerelease)"
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; bump version in app/pubspec.yaml for a new stable release."
+            exit 0
+          fi
+          flags=(--target "$SHA" --title "$TAG ($BRANCH)" --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          else
+            flags+=(--latest)
+          fi
+          gh release create "$TAG" "${flags[@]}"
