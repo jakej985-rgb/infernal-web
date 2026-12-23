@@ -24,6 +24,10 @@ class CrashReporter {
     String? context,
   }) async {
     try {
+      if (_isTransientRealtimeError(error)) {
+        debugPrint('Transient realtime error (not reported): $error');
+        return;
+      }
       final message = _format(error, context);
       if (message.isEmpty) return;
       final stackText = stack?.toString() ?? '';
@@ -49,6 +53,18 @@ class CrashReporter {
     } catch (_) {
       // Never report errors from the reporter itself.
     }
+  }
+
+  /// Realtime channel/WebSocket drops are recoverable; don't report them.
+  static bool _isTransientRealtimeError(Object error) {
+    final type = error.runtimeType.toString();
+    if (type == 'RealtimeSubscribeException' ||
+        type == 'WebSocketChannelException') {
+      return true;
+    }
+    final text = error.toString();
+    return text.contains('RealtimeSubscribeStatus.channelError') ||
+        text.contains('WebSocketChannelException');
   }
 
   String _currentRoute() {
