@@ -24,14 +24,16 @@ function recoveryRedirectUrl(req: Request): string | undefined {
   const configured = (Deno.env.get("APP_URL") ?? "").trim().replace(/\/+$/, "");
   if (configured) return `${configured}/reset-password`;
   const origin = (req.headers.get("Origin") ?? "").trim().replace(/\/+$/, "");
+  let url: URL | null = null;
   try {
-    const url = new URL(origin);
-    const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    if (url.protocol === "https:" || (url.protocol === "http:" && isLocal)) {
-      return `${url.origin}/reset-password`;
-    }
-  } catch (originError) {
-    console.debug("shop-user-auth-help: ignoring invalid origin", originError);
+    url = new URL(origin);
+  } catch {
+    url = null;
+  }
+  if (url == null) return undefined;
+  const isLocal = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  if (url.protocol === "https:" || (url.protocol === "http:" && isLocal)) {
+    return `${url.origin}/reset-password`;
   }
   return undefined;
 }

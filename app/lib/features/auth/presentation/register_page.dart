@@ -75,6 +75,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
 
     try {
       final data = await ref.read(authServiceProvider.notifier).getShopRequest(id, token);
+      if (!mounted) return;
       if (data == null) {
         setState(() {
           _validationError = 'Sanctum invitation link not found.';
@@ -112,6 +113,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
         _isValidatingToken = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _validationError = 'Error verifying invitation: $e';
         _isValidatingToken = false;

@@ -1019,7 +1019,7 @@ async function main() {
       directEditAfter.some(
         (row) => row.email === users.adminA.email &&
           row.role === "admin" &&
-          row.is_deleted === false,
+          !row.is_deleted,
       ),
     directEditAfter,
   );
@@ -3099,13 +3099,14 @@ async function main() {
     expiredClaim,
   );
   const refreshedToken1 = crypto.randomUUID();
+  const adminSubmittedToken = crypto.randomUUID();
   const adminRefreshAttempt = await userRest(
     "PATCH",
     `requests?id=eq.${enc(request1)}`,
     users.adminA.token,
     {
       body: {
-        invite_token: "hacked-token",
+        invite_token: adminSubmittedToken,
         approved_at: new Date().toISOString(),
       },
       prefer: "return=representation",
@@ -3115,6 +3116,18 @@ async function main() {
     "shop admin cannot refresh an invite link",
     blocked(adminRefreshAttempt),
     adminRefreshAttempt,
+  );
+  const request1AfterAdminRefresh = await serviceRows(
+    "requests",
+    `id=eq.${enc(request1)}&select=invite_token,approved_at`,
+  );
+  check(
+    "shop admin refresh attempt left the invite unchanged",
+    request1AfterAdminRefresh[0]?.invite_token === token1 &&
+      adminRefreshAttempt.data?.some?.(
+        (row) => row.invite_token === adminSubmittedToken,
+      ) !== true,
+    request1AfterAdminRefresh,
   );
   const refresh1 = await userRest(
     "PATCH",
