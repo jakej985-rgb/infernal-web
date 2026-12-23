@@ -16,3 +16,8 @@ verify_jwt = false
 # Signed-in endpoint. Callers must be active platform admins (role su).
 [functions.create-platform-admin]
 verify_jwt = true
+
+# Platform admin sign-in help for shop users: password reset, sign out
+# everywhere, and unlock sign-in. Callers must be active platform admins.
+[functions.shop-user-auth-help]
+verify_jwt = true
