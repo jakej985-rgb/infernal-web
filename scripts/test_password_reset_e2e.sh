@@ -55,7 +55,25 @@ cd "${ROOT_DIR}"
   --exclude realtime,storage-api,imgproxy,postgres-meta,studio,logflare,vector,supavisor
 "${SUPABASE[@]}" db reset --workdir "${ROOT_DIR}" --yes
 
-eval "$("${SUPABASE[@]}" status -o env --workdir "${ROOT_DIR}" 2>/dev/null | grep -E '^[A-Z_]+=')"
+STATUS_ENV="$("${SUPABASE[@]}" status -o env --workdir "${ROOT_DIR}" 2>/dev/null | grep -E '^[A-Z_]+=' || true)"
+
+status_value() {
+  local key="$1"
+  printf '%s\n' "${STATUS_ENV}" \
+    | grep -m1 "^${key}=" \
+    | cut -d= -f2- \
+    | sed -e 's/^"//' -e 's/"$//' || true
+}
+
+API_URL="$(status_value API_URL)"
+ANON_KEY="$(status_value ANON_KEY)"
+SERVICE_ROLE_KEY="$(status_value SERVICE_ROLE_KEY)"
+MAILPIT_URL="$(status_value MAILPIT_URL)"
+
+if [ -z "${API_URL}" ] || [ -z "${ANON_KEY}" ] || [ -z "${SERVICE_ROLE_KEY}" ] || [ -z "${MAILPIT_URL}" ]; then
+  echo "Could not read local Supabase status values." >&2
+  exit 1
+fi
 
 # Flutter and build_runner can refresh tracked generated files and
 # analysis_options.yaml. Restore those files after the build so the test
