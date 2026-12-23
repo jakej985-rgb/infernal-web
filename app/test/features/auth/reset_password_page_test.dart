@@ -70,33 +70,90 @@ void main() {
 
     expect(auth.updatedPassword, 'NewPass123!');
     expect(find.text('PASSWORD UPDATED'), findsOneWidget);
-    expect(find.textContaining('Sign in with your new password'), findsOneWidget);
+    expect(
+      find.textContaining('Sign in with your new password'),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('rejects a short password', (tester) async {
+  testWidgets('rejects a password shorter than 8 characters', (tester) async {
     final auth = _RecoveryAuthService();
     await _pumpPage(tester, auth);
 
     final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), '123');
-    await tester.enterText(fields.at(1), '123');
+    await tester.enterText(fields.at(0), 'Abc1!xy');
+    await tester.enterText(fields.at(1), 'Abc1!xy');
     await tester.tap(find.text('UPDATE PASSWORD'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Password must be at least 6 characters'), findsOneWidget);
+    expect(find.text('Password must be at least 8 characters'), findsOneWidget);
     expect(auth.updatedPassword, isNull);
   });
 
-  testWidgets('shows an expired or invalid message without a recovery session', (
+  testWidgets('rejects a password without uppercase, lowercase, or special', (
     tester,
   ) async {
-    final auth = _RecoveryAuthService(recovery: false);
+    final auth = _RecoveryAuthService();
     await _pumpPage(tester, auth);
 
-    expect(find.text('RESET LINK INVALID'), findsOneWidget);
-    expect(find.textContaining('invalid or has expired'), findsOneWidget);
-    expect(find.text('UPDATE PASSWORD'), findsNothing);
+    final fields = find.byType(TextFormField);
+
+    await tester.enterText(fields.at(0), 'abcdefg1!');
+    await tester.enterText(fields.at(1), 'abcdefg1!');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Password must include an uppercase letter'),
+      findsOneWidget,
+    );
+    expect(auth.updatedPassword, isNull);
+
+    await tester.enterText(fields.at(0), 'ABCDEFG1!');
+    await tester.enterText(fields.at(1), 'ABCDEFG1!');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Password must include a lowercase letter'),
+      findsOneWidget,
+    );
+    expect(auth.updatedPassword, isNull);
+
+    await tester.enterText(fields.at(0), 'Abcdefg1');
+    await tester.enterText(fields.at(1), 'Abcdefg1');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Password must include a special character'),
+      findsOneWidget,
+    );
+    expect(auth.updatedPassword, isNull);
   });
+
+  testWidgets('accepts a valid password without a digit', (tester) async {
+    final auth = _RecoveryAuthService();
+    await _pumpPage(tester, auth);
+
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Abcdefg!');
+    await tester.enterText(fields.at(1), 'Abcdefg!');
+    await tester.tap(find.text('UPDATE PASSWORD'));
+    await tester.pumpAndSettle();
+
+    expect(auth.updatedPassword, 'Abcdefg!');
+    expect(find.text('PASSWORD UPDATED'), findsOneWidget);
+  });
+
+  testWidgets(
+    'shows an expired or invalid message without a recovery session',
+    (tester) async {
+      final auth = _RecoveryAuthService(recovery: false);
+      await _pumpPage(tester, auth);
+
+      expect(find.text('RESET LINK INVALID'), findsOneWidget);
+      expect(find.textContaining('invalid or has expired'), findsOneWidget);
+      expect(find.text('UPDATE PASSWORD'), findsNothing);
+    },
+  );
 
   testWidgets('cancels recovery and returns to the sign-in screen', (
     tester,

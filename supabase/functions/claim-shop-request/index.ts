@@ -20,6 +20,26 @@ const corsHeaders = {
 // shopInviteLifetime value.
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+// Keep these rules in sync with PasswordPolicy in the app.
+const PASSWORD_RULES: Array<{ test: (value: string) => boolean; error: string }> = [
+  {
+    test: (value) => value.length >= 8,
+    error: "Password must be at least 8 characters.",
+  },
+  {
+    test: (value) => /[A-Z]/.test(value),
+    error: "Password must include an uppercase letter.",
+  },
+  {
+    test: (value) => /[a-z]/.test(value),
+    error: "Password must include a lowercase letter.",
+  },
+  {
+    test: (value) => /[^A-Za-z0-9\s]/.test(value),
+    error: "Password must include a special character.",
+  },
+];
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -99,8 +119,9 @@ serve(async (req: Request) => {
     }
 
     const password = typeof payload.password === "string" ? payload.password : "";
-    if (password.length < 6) {
-      return json({ error: "Password must be at least 6 characters." }, 400);
+    const failedPasswordRule = PASSWORD_RULES.find((rule) => !rule.test(password));
+    if (failedPasswordRule) {
+      return json({ error: failedPasswordRule.error }, 400);
     }
 
     const email = String(requestRow.email ?? "").trim().toLowerCase();
