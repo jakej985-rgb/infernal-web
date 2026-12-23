@@ -90,6 +90,13 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
         });
         return;
       }
+      if (data['status'] == 'expired') {
+        setState(() {
+          _validationError = 'This invitation link has expired. Ask the platform admin to send a new link.';
+          _isValidatingToken = false;
+        });
+        return;
+      }
       if (data['status'] != 'approved') {
         setState(() {
           _validationError = 'This setup request is pending review or has been rejected.';
