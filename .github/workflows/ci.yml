@@ -54,6 +54,9 @@ jobs:
           SUPABASE_PUBLISHABLE_KEY: ci-test-key
         run: bash build-vercel.sh
 
+      - name: Test direct app paths in the Vercel output
+        run: node scripts/test_direct_paths.mjs
+
   deno:
     name: Deno alert tests
     runs-on: ubuntu-latest
