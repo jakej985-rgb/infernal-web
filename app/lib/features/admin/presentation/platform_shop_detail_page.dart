@@ -9,12 +9,14 @@ import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
+import 'platform_shop_user_actions.dart';
 
 /// Detail page for one shop, shown to platform admins (role su). It lists the
 /// shop info and the shop users, and warns when the shop has no active shop
-/// admin. Platform admins can change user roles and deactivate or reactivate
-/// users. Shop settings stay read-only here; shop admins edit them in the
-/// shop-level screens.
+/// admin. Platform admins can change user roles, deactivate or reactivate
+/// users, and run sign-in help actions (password reset, sign out everywhere,
+/// unlock sign-in). Shop settings stay read-only here; shop admins edit them
+/// in the shop-level screens.
 class PlatformShopDetailPage extends ConsumerStatefulWidget {
   const PlatformShopDetailPage({super.key, required this.shop});
 
@@ -47,110 +49,36 @@ class _PlatformShopDetailPageState
 
   Future<void> _runUserAction(
     PlatformShopUser user,
-    _ShopUserAction action,
+    ShopUserAction action,
   ) async {
-    final name = _userName(user);
-    final authAction = switch (action) {
-      _ShopUserAction.resetPassword => 'reset-password',
-      _ShopUserAction.signOutEverywhere => 'sign-out-everywhere',
-      _ShopUserAction.unlockSignIn => 'unlock-sign-in',
-      _ => null,
-    };
-    final (title, message) = switch (action) {
-      _ShopUserAction.makeAdmin => (
-          'MAKE SHOP ADMIN?',
-          '$name will become a shop admin for this shop.',
-        ),
-      _ShopUserAction.removeAdmin => (
-          'REMOVE SHOP ADMIN?',
-          '$name will become an artist and lose shop admin access.',
-        ),
-      _ShopUserAction.deactivate => (
-          'DEACTIVATE USER?',
-          '$name will no longer have access to this shop.',
-        ),
-      _ShopUserAction.reactivate => (
-          'REACTIVATE USER?',
-          '$name will have access to this shop again.',
-        ),
-      _ShopUserAction.resetPassword => (
-          'SEND PASSWORD RESET?',
-          '$name will get a password reset email.',
-        ),
-      _ShopUserAction.signOutEverywhere => (
-          'SIGN OUT EVERYWHERE?',
-          '$name will be signed out on all devices.',
-        ),
-      _ShopUserAction.unlockSignIn => (
-          'UNLOCK SIGN-IN?',
-          '$name will be able to sign in again. This clears any sign-in ban '
-              'or lock on the account.',
-        ),
-    };
-
-    final confirmed = await showDialog<bool>(
+    final spec = shopUserActionSpecs[action]!;
+    final confirmed = await confirmShopUserAction(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: InfernalColors.surface,
-        title: Text(
-          title,
-          style: const TextStyle(
-            letterSpacing: 2,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: Text(
-          message,
-          style: const TextStyle(color: InfernalColors.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('CANCEL'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('CONFIRM'),
-          ),
-        ],
-      ),
+      action: action,
+      user: user,
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     setState(() => _busyUserId = user.id);
     try {
       final actions = ref.read(platformShopActionsProvider);
-      final String successMessage;
-      if (authAction != null) {
-        await actions.sendAuthHelp(userId: user.id, action: authAction);
-        successMessage = switch (action) {
-          _ShopUserAction.resetPassword => 'Password reset email sent.',
-          _ShopUserAction.signOutEverywhere => 'User signed out everywhere.',
-          _ => 'Sign-in unlocked.',
-        };
+      if (spec.authAction != null) {
+        await actions.sendAuthHelp(
+          userId: user.id,
+          action: spec.authAction!,
+        );
       } else {
-        final newRole = switch (action) {
-          _ShopUserAction.makeAdmin => 'admin',
-          _ShopUserAction.removeAdmin => 'artist',
-          _ => _shopRole(user.role),
-        };
-        final newDeleted = switch (action) {
-          _ShopUserAction.deactivate => true,
-          _ShopUserAction.reactivate => false,
-          _ => user.isDeleted,
-        };
         await actions.updateShopUser(
           userId: user.id,
-          role: newRole,
-          isDeleted: newDeleted,
+          role: spec.roleFor!(user),
+          isDeleted: spec.isDeletedFor!(user),
         );
-        successMessage = 'User updated.';
       }
       await _refresh();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(successMessage),
+          content: Text(spec.successMessage),
           backgroundColor: InfernalColors.success,
         ),
       );
@@ -159,8 +87,9 @@ class _PlatformShopDetailPageState
       final detail = error is sb.PostgrestException
           ? error.message
           : error.toString().replaceFirst('Exception: ', '');
-      final prefix =
-          authAction != null ? 'Could not complete sign-in help' : 'Could not update user';
+      final prefix = spec.authAction != null
+          ? 'Could not complete sign-in help'
+          : 'Could not update user';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('$prefix: $detail'),
@@ -605,24 +534,6 @@ String _formatActivity(DateTime? time) => time == null
     ? 'No activity'
     : DateFormat('MMM d, yyyy HH:mm').format(time);
 
-enum _ShopUserAction {
-  makeAdmin,
-  removeAdmin,
-  deactivate,
-  reactivate,
-  resetPassword,
-  signOutEverywhere,
-  unlockSignIn,
-}
-
-String _userName(PlatformShopUser user) => user.displayName.isEmpty
-    ? (user.username.isEmpty ? user.email : user.username)
-    : user.displayName;
-
-String _shopRole(String role) => (role == 'admin' || role == 'owner')
-    ? 'admin'
-    : 'artist';
-
 class _UsersSection extends StatelessWidget {
   const _UsersSection({
     required this.users,
@@ -634,7 +545,7 @@ class _UsersSection extends StatelessWidget {
   final List<PlatformShopUser> users;
   final int activeAdmins;
   final String? busyUserId;
-  final void Function(PlatformShopUser user, _ShopUserAction action) onAction;
+  final void Function(PlatformShopUser user, ShopUserAction action) onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -694,11 +605,11 @@ class _UserCard extends StatelessWidget {
   final PlatformShopUser user;
   final int activeAdmins;
   final bool busy;
-  final void Function(_ShopUserAction action) onAction;
+  final void Function(ShopUserAction action) onAction;
 
   @override
   Widget build(BuildContext context) {
-    final name = _userName(user);
+    final name = platformShopUserName(user);
     final details = [
       if (user.email.isNotEmpty) user.email,
       if (user.username.isNotEmpty) '@${user.username}',
@@ -708,63 +619,6 @@ class _UserCard extends StatelessWidget {
         : user.isShopAdmin
             ? InfernalColors.gold
             : InfernalColors.arcane;
-    final editable = user.role != 'su';
-    final isAdminRole = user.role == 'admin' || user.role == 'owner';
-    final isLastActiveAdmin = user.isShopAdmin && activeAdmins <= 1;
-    final actions = <Widget>[
-      if (editable && user.role == 'artist' && !user.isDeleted)
-        _actionButton(
-          label: 'MAKE SHOP ADMIN',
-          icon: Icons.shield_outlined,
-          color: InfernalColors.gold,
-          onPressed: () => onAction(_ShopUserAction.makeAdmin),
-        ),
-      if (editable && isAdminRole)
-        _actionButton(
-          label: 'REMOVE SHOP ADMIN',
-          icon: Icons.remove_moderator_outlined,
-          color: InfernalColors.warning,
-          onPressed: isLastActiveAdmin
-              ? null
-              : () => onAction(_ShopUserAction.removeAdmin),
-        ),
-      if (editable && !user.isDeleted)
-        _actionButton(
-          label: 'DEACTIVATE',
-          icon: Icons.person_off_outlined,
-          color: InfernalColors.error,
-          onPressed: isLastActiveAdmin
-              ? null
-              : () => onAction(_ShopUserAction.deactivate),
-        ),
-      if (editable && user.isDeleted)
-        _actionButton(
-          label: 'REACTIVATE',
-          icon: Icons.person_add_alt_1_outlined,
-          color: InfernalColors.success,
-          onPressed: () => onAction(_ShopUserAction.reactivate),
-        ),
-      if (editable) ...[
-        _actionButton(
-          label: 'SEND PASSWORD RESET',
-          icon: Icons.lock_reset,
-          color: InfernalColors.gold,
-          onPressed: () => onAction(_ShopUserAction.resetPassword),
-        ),
-        _actionButton(
-          label: 'SIGN OUT EVERYWHERE',
-          icon: Icons.logout,
-          color: InfernalColors.warning,
-          onPressed: () => onAction(_ShopUserAction.signOutEverywhere),
-        ),
-        _actionButton(
-          label: 'UNLOCK SIGN-IN',
-          icon: Icons.lock_open_outlined,
-          color: InfernalColors.info,
-          onPressed: () => onAction(_ShopUserAction.unlockSignIn),
-        ),
-      ],
-    ];
     return NeonPlate(
       color: color,
       padding: const EdgeInsets.all(InfernalSpacing.md),
@@ -825,58 +679,16 @@ class _UserCard extends StatelessWidget {
               ),
             ],
           ),
-          if (actions.isNotEmpty) ...[
+          if (user.role != 'su') ...[
             const SizedBox(height: InfernalSpacing.sm),
-            if (isLastActiveAdmin)
-              const Padding(
-                padding: EdgeInsets.only(bottom: InfernalSpacing.xs),
-                child: Text(
-                  'Last active shop admin. Make another user a shop admin '
-                  'first.',
-                  style: TextStyle(
-                    color: InfernalColors.warning,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-            Wrap(
-              spacing: InfernalSpacing.sm,
-              runSpacing: InfernalSpacing.xs,
-              children: actions,
+            ShopUserActionButtons(
+              user: user,
+              activeAdmins: activeAdmins,
+              busy: busy,
+              onAction: onAction,
             ),
           ],
         ],
-      ),
-    );
-  }
-
-  Widget _actionButton({
-    required String label,
-    required IconData icon,
-    required Color color,
-    required VoidCallback? onPressed,
-  }) {
-    final enabled = onPressed != null && !busy;
-    return OutlinedButton.icon(
-      onPressed: enabled ? onPressed : null,
-      icon: Icon(icon, size: 16),
-      label: Text(label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: color,
-        disabledForegroundColor: InfernalColors.textMuted,
-        side: BorderSide(
-          color: enabled
-              ? color.withValues(alpha: 0.6)
-              : InfernalColors.border,
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        minimumSize: const Size(0, 34),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: const TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 1,
-        ),
       ),
     );
   }

@@ -1286,6 +1286,39 @@ async function main() {
     artistAuthHelpCall.status === 403,
     artistAuthHelpCall,
   );
+  const badTokenAuthHelp = await shopAuthHelp("not-a-real-token", {
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "sign-in help rejects a bad bearer token",
+    badTokenAuthHelp.status === 401,
+    badTokenAuthHelp,
+  );
+  const deletedSuHelp = await createAuthUser("deleted-su-auth-help");
+  await insertService("users", {
+    id: deletedSuHelp.id,
+    org_id: null,
+    email: deletedSuHelp.email,
+    username: `deleted-su-help-${runId}`,
+    display_name: "Deleted SU Help",
+    role: "su",
+    hourly_rate: 0,
+    is_deleted: true,
+  });
+  const deletedSuHelpToken = await signIn(deletedSuHelp.email, deletedSuHelp.password);
+  const deletedSuHelpCall = await shopAuthHelp(deletedSuHelpToken, {
+    userId: authHelpUser.id,
+    action: "reset-password",
+  });
+  check(
+    "deactivated platform admin cannot use sign-in help",
+    deletedSuHelpCall.status === 403,
+    deletedSuHelpCall,
+  );
+  await serviceRest("DELETE", `users?id=eq.${enc(deletedSuHelp.id)}`);
+  await authAdmin("DELETE", `admin/users/${enc(deletedSuHelp.id)}`);
+  createdAuthUserIds.delete(deletedSuHelp.id);
   const badActionCall = await shopAuthHelp(users.su.token, {
     userId: authHelpUser.id,
     action: "delete-account",
