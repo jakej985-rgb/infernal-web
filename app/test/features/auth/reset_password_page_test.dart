@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:infernal_ink_steel/app/app.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:infernal_ink_steel/features/auth/presentation/reset_password_page.dart';
@@ -11,6 +12,7 @@ class _RecoveryAuthService extends AuthService {
 
   final bool recovery;
   String? updatedPassword;
+  int cancelCalls = 0;
 
   @override
   FutureOr<AuthState> build() {
@@ -22,6 +24,12 @@ class _RecoveryAuthService extends AuthService {
   @override
   Future<void> completePasswordRecovery(String password) async {
     updatedPassword = password;
+    state = const AsyncValue.data(AuthState.unauthenticated());
+  }
+
+  @override
+  Future<void> cancelPasswordRecovery() async {
+    cancelCalls += 1;
     state = const AsyncValue.data(AuthState.unauthenticated());
   }
 }
@@ -88,5 +96,26 @@ void main() {
     expect(find.text('RESET LINK INVALID'), findsOneWidget);
     expect(find.textContaining('invalid or has expired'), findsOneWidget);
     expect(find.text('UPDATE PASSWORD'), findsNothing);
+  });
+
+  testWidgets('cancels recovery and returns to the sign-in screen', (
+    tester,
+  ) async {
+    final auth = _RecoveryAuthService();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [authServiceProvider.overrideWith(() => auth)],
+        child: const InfernalApp(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('RESET PASSWORD'), findsOneWidget);
+    await tester.tap(find.text('BACK TO SIGN IN'));
+    await tester.pumpAndSettle();
+
+    expect(auth.cancelCalls, 1);
+    expect(find.text('ENTER THE SANCTUM'), findsOneWidget);
+    expect(find.text('RESET PASSWORD'), findsNothing);
   });
 }
