@@ -135,7 +135,15 @@ cat <<'EOT' > .vercel/output/config.json
       "handle": "filesystem"
     },
     {
-      "src": "/((?!assets/|.*\\..*$).*)",
+      "src": "^/assets/.*",
+      "status": 404
+    },
+    {
+      "src": "^/.*\\..*$",
+      "status": 404
+    },
+    {
+      "src": "/(.*)",
       "dest": "/index.html"
     }
   ]
