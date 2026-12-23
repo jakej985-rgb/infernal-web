@@ -39,10 +39,9 @@ function readJson(file) {
 }
 
 function sourceMatches(source, pathname) {
-  // vercel.json rewrites use path-to-regexp syntax. The fallback uses the
-  // simple catch-all pattern /(.*), which is also a valid regular expression.
-  if (source === "/(.*)") return pathname.startsWith("/");
-  return new RegExp(source).test(pathname);
+  // vercel.json rewrites use path-to-regexp syntax. The fallback pattern is
+  // also a valid regular expression once anchored to the full path.
+  return new RegExp(`^${source}$`).test(pathname);
 }
 
 function checkVercelJson() {
@@ -79,6 +78,23 @@ function checkVercelJson() {
     check(
       `vercel.json rewrites direct path ${pathname} to the app shell`,
       Boolean(route),
+      rewrites,
+    );
+  }
+
+  for (const pathname of [
+    "/assets/does-not-exist.js",
+    "/does-not-exist.js",
+    "/register.html",
+  ]) {
+    const route = rewrites.find(
+      (candidate) =>
+        typeof candidate.source === "string" &&
+        sourceMatches(candidate.source, pathname),
+    );
+    check(
+      `vercel.json does not rewrite missing file ${pathname} to the app shell`,
+      !route,
       rewrites,
     );
   }
