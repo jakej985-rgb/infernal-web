@@ -1,5 +1,5 @@
-// Regression test for direct app paths in the Vercel web output.
-// vercel.json owns the SPA rewrite; the build output only supplies static files.
+// Regression test for direct app paths in the built Flutter web output.
+// vercel.json owns the SPA rewrite; Vercel serves app/build/web as static files.
 
 import fs from "node:fs";
 import http from "node:http";
@@ -7,12 +7,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const STATIC_DIR = path.join(
-  process.env.VERCEL_OUTPUT_DIR || path.join(ROOT_DIR, ".vercel", "output"),
-  "static",
+const STATIC_DIR = path.resolve(
+  process.env.DIRECT_PATHS_WEB_DIR || path.join(ROOT_DIR, "app", "build", "web"),
 );
 const VERCEL_JSON = path.join(ROOT_DIR, "vercel.json");
-const BUILD_CONFIG = path.join(ROOT_DIR, ".vercel", "output", "config.json");
 
 let passed = 0;
 function check(name, condition, detail) {
@@ -34,14 +32,14 @@ const htmlRewrite = rewrites.find(
 );
 check(
   "vercel.json does not combine cleanUrls with an .html rewrite destination",
-  !(config.cleanUrls === true && htmlRewrite),
+  !(config.cleanUrls && htmlRewrite),
   config,
 );
 
 const fallback = rewrites.find(
   (route) =>
     route.destination === "/index.html" ||
-    (config.cleanUrls === true && route.destination === "/index"),
+    (config.cleanUrls && route.destination === "/index"),
 );
 check("vercel.json has an app shell fallback rewrite", Boolean(fallback), rewrites);
 check(
@@ -79,43 +77,36 @@ for (const pathname of [
   );
 }
 
-if (fs.existsSync(BUILD_CONFIG)) {
-  const buildConfig = JSON.parse(fs.readFileSync(BUILD_CONFIG, "utf8"));
-  check(
-    "build output config delegates routing to vercel.json",
-    buildConfig.version === 3 && !buildConfig.routes && !buildConfig.cleanUrls,
-    buildConfig,
-  );
-}
-
 const indexFile = path.join(STATIC_DIR, "index.html");
+const bootstrapFile = path.join(STATIC_DIR, "flutter_bootstrap.js");
 check("built app shell exists", fs.existsSync(indexFile), indexFile);
+check("built Flutter bootstrap exists", fs.existsSync(bootstrapFile), bootstrapFile);
 const indexBody = fs.readFileSync(indexFile, "utf8");
+const bootstrapBody = fs.readFileSync(bootstrapFile);
 check(
   "built app shell loads Flutter",
   indexBody.includes("flutter_bootstrap.js"),
   indexBody.slice(0, 200),
 );
 
-// Serve the built files with the same order as Vercel: filesystem first,
-// then the app shell rewrite for non-file paths.
+// Serve the two built files with the same order as Vercel: existing files
+// first, then the app shell rewrite for non-file paths.
 const server = http.createServer((req, res) => {
-  const pathname = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
-  const relative = pathname.replace(/^\/+/, "");
-  const candidate = path.join(STATIC_DIR, relative);
-  const isFile =
-    relative &&
-    candidate.startsWith(`${STATIC_DIR}${path.sep}`) &&
-    fs.existsSync(candidate) &&
-    fs.statSync(candidate).isFile();
-  if (!relative || isFile || matchesFallback(pathname)) {
-    const file = isFile ? candidate : indexFile;
-    res.writeHead(200, {
-      "Content-Type": file.endsWith(".js")
-        ? "text/javascript; charset=utf-8"
-        : "text/html; charset=utf-8",
-    });
-    res.end(fs.readFileSync(file));
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
+  } catch {
+    res.writeHead(400, { "Content-Type": "text/plain" }).end();
+    return;
+  }
+  if (pathname === "/flutter_bootstrap.js") {
+    res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" });
+    res.end(bootstrapBody);
+    return;
+  }
+  if (pathname === "/" || pathname === "/index.html" || matchesFallback(pathname)) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(indexBody);
     return;
   }
   res.writeHead(404, { "Content-Type": "text/plain" }).end();
@@ -147,7 +138,9 @@ try {
   const assetBody = await assetResponse.text();
   check(
     "existing static asset is served as a file",
-    assetResponse.status === 200 && assetBody !== indexBody,
+    assetResponse.status === 200 &&
+      assetBody !== indexBody &&
+      assetBody === bootstrapBody.toString("utf8"),
     assetResponse.status,
   );
   for (const pathname of [
