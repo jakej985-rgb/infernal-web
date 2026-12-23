@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../app/theme/tokens.dart';
+import '../../auth/domain/password_policy.dart';
 import '../data/user_management_provider.dart';
 import '../../../../shared/domain/user.dart';
 import '../../../../shared/domain/enums.dart';
@@ -91,7 +92,9 @@ class _UserFormPageState extends ConsumerState<UserFormPage> {
       } else {
         await service.createUser(
           email: _emailCtrl.text,
-          username: _usernameCtrl.text.isNotEmpty ? _usernameCtrl.text : _emailCtrl.text.split('@').first,
+          username: _usernameCtrl.text.isNotEmpty
+              ? _usernameCtrl.text
+              : _emailCtrl.text.split('@').first,
           password: _passwordCtrl.text,
           displayName: _displayNameCtrl.text,
           role: _selectedRole,
@@ -217,14 +220,16 @@ class _UserFormPageState extends ConsumerState<UserFormPage> {
                     : 'New Password (Optional)',
                 prefixIcon: const Icon(Icons.lock_outline),
                 helperText: _existingUser == null
-                    ? 'Initial password for the user'
+                    ? '8+ characters with uppercase, lowercase, and a special character'
                     : 'Leave blank to keep current password. If entered, a reset email will be sent.',
+                helperMaxLines: 2,
               ),
               obscureText: true,
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               style: const TextStyle(color: InfernalColors.textPrimary),
               validator: (v) {
-                if (_existingUser == null && (v == null || v.isEmpty)) {
-                  return 'Required';
+                if (_existingUser == null) {
+                  return PasswordPolicy.validate(v);
                 }
                 return null;
               },
