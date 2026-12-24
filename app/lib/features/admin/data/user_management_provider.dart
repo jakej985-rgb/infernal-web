@@ -25,9 +25,34 @@ UserManagementService userManagementService(Ref ref) {
   return UserManagementService(ref);
 }
 
+typedef ResetPasswordEmailSender =
+    Future<void> Function(String email, {String? redirectTo});
+
 class UserManagementService {
+  UserManagementService(
+    this._ref, {
+    ResetPasswordEmailSender? resetPasswordEmailSender,
+    bool? isWeb,
+    Uri? baseUri,
+  }) : _resetPasswordEmailSender =
+           resetPasswordEmailSender ?? _sendResetPasswordEmail,
+       _isWeb = isWeb ?? kIsWeb,
+       _baseUri = baseUri ?? Uri.base;
+
+  static Future<void> _sendResetPasswordEmail(
+    String email, {
+    String? redirectTo,
+  }) {
+    return Supabase.instance.client.auth.resetPasswordForEmail(
+      email,
+      redirectTo: redirectTo,
+    );
+  }
+
   final Ref _ref;
-  UserManagementService(this._ref);
+  final ResetPasswordEmailSender _resetPasswordEmailSender;
+  final bool _isWeb;
+  final Uri _baseUri;
 
   UserService get _userService => _ref.read(userServiceProvider);
 
@@ -106,11 +131,8 @@ class UserManagementService {
 
       // Trigger a password reset email via Supabase Auth and open the
       // recovery screen on the same app origin that sent the request.
-      final redirectTo = kIsWeb ? '${Uri.base.origin}/reset-password' : null;
-      await Supabase.instance.client.auth.resetPasswordForEmail(
-        resolvedEmail,
-        redirectTo: redirectTo,
-      );
+      final redirectTo = _isWeb ? '${_baseUri.origin}/reset-password' : null;
+      await _resetPasswordEmailSender(resolvedEmail, redirectTo: redirectTo);
     }
   }
 
