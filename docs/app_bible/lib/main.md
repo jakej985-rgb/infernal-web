@@ -16,6 +16,7 @@ Infernal Ink & Steel Suite - Main entry point A tattoo shop management applicati
 * `package:supabase_flutter/supabase_flutter.dart`
 * `package:flutter_web_plugins/url_strategy.dart`
 * `app/app.dart`
+* `shared/config/app_version.dart`
 * `shared/util/shared_prefs_provider.dart`
 * `shared/util/app_version_helper.dart`
 * `shared/util/url_helper.dart`
@@ -24,7 +25,7 @@ Infernal Ink & Steel Suite - Main entry point A tattoo shop management applicati
 
 ## ⚙️ Methods & Routines (CQS Boundaries)
 * **`main()`**: Handles data retrieval queries (Query).
-* **`checkAppVersion()`**: Handles data retrieval queries (Query).
+* **`checkWebCacheVersion()`**: Clears cached web state when the cache marker changes.
 * **`InfernalApp()`**: Handles data retrieval queries (Query).
 
 ---
