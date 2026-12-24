@@ -205,16 +205,19 @@ void main() {
             PlatformShopTableStats(
               tableName: 'clients',
               rowCount: 5,
+              sizeBytes: 2048,
               lastActivity: DateTime(2026, 1, 3, 10, 30),
             ),
             PlatformShopTableStats(
               tableName: 'users',
               rowCount: 3,
+              sizeBytes: 5 * 1024 * 1024,
               deletedCount: 1,
               lastActivity: DateTime(2026, 1, 4, 12, 0),
             ),
           ],
           totalRows: 8,
+          totalBytes: 5 * 1024 * 1024 + 2048,
           totalDeleted: 1,
           lastActivity: DateTime(2026, 1, 4, 12, 0),
         ),
@@ -254,16 +257,29 @@ void main() {
     expect(find.text('3 users · 1 active shop admin'), findsOneWidget);
     expect(find.text('NO ACTIVE SHOP ADMIN'), findsNothing);
 
-    // Database usage panel shows row counts, deleted rows and activity.
+    // Database usage panel shows row counts, sizes, deleted rows and activity.
     expect(find.text('DATABASE USAGE'), findsOneWidget);
-    expect(find.text('8 rows · 1 deleted'), findsOneWidget);
+    expect(find.text('8 rows · 1 deleted · 5 MB'), findsOneWidget);
     expect(find.textContaining('Last activity: '), findsWidgets);
     expect(find.text('Appointments'), findsOneWidget);
     expect(find.text('Clients'), findsOneWidget);
     expect(find.text('Users'), findsOneWidget);
+    expect(find.text('0 B'), findsOneWidget);
     expect(find.text('5 rows'), findsOneWidget);
+    expect(find.text('2 KB'), findsOneWidget);
     expect(find.text('3 rows · 1 deleted'), findsOneWidget);
+    expect(find.text('5 MB'), findsOneWidget);
     expect(find.text('No activity'), findsOneWidget);
+  });
+
+  test('formats database byte sizes', () {
+    expect(formatByteSize(0), '0 B');
+    expect(formatByteSize(512), '512 B');
+    expect(formatByteSize(1024), '1 KB');
+    expect(formatByteSize(1536), '1.5 KB');
+    expect(formatByteSize(5 * 1024 * 1024), '5 MB');
+    expect(formatByteSize(2 * 1024 * 1024 * 1024), '2 GB');
+    expect(formatByteSize(1536 * 1024 * 1024 * 1024), '1.5 TB');
   });
 
   testWidgets('warns when a shop has no active shop admin', (tester) async {

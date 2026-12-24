@@ -419,7 +419,7 @@ class _DbTrackerSection extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '$rowLabel · $deletedLabel',
+                    '$rowLabel · $deletedLabel · ${formatByteSize(stats.totalBytes)}',
                     style: const TextStyle(
                       color: InfernalColors.textPrimary,
                       fontWeight: FontWeight.bold,
@@ -492,12 +492,25 @@ class _DbTableRow extends StatelessWidget {
           ),
           Expanded(
             flex: 2,
-            child: Text(
-              countText,
-              style: const TextStyle(
-                color: InfernalColors.textPrimary,
-                fontSize: 13,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  countText,
+                  style: const TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  formatByteSize(stats.sizeBytes),
+                  style: const TextStyle(
+                    color: InfernalColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -533,6 +546,23 @@ String _dbTableLabel(String tableName) => switch (tableName) {
 String _formatActivity(DateTime? time) => time == null
     ? 'No activity'
     : DateFormat('MMM d, yyyy HH:mm').format(time);
+
+String formatByteSize(int bytes) {
+  if (bytes <= 0) return '0 B';
+  if (bytes < 1024) return '$bytes B';
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  var value = bytes / 1024;
+  var unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  final rounded = value.toStringAsFixed(1);
+  final text = rounded.endsWith('.0')
+      ? rounded.substring(0, rounded.length - 2)
+      : rounded;
+  return '$text ${units[unit]}';
+}
 
 class _UsersSection extends StatelessWidget {
   const _UsersSection({
