@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'app/app.dart';
+import 'shared/config/app_version.dart';
 import 'shared/config/supabase_config.dart';
 import 'shared/core/services/crash_reporter.dart';
 import 'shared/core/services/database_error_reporting_client.dart';
@@ -21,11 +22,14 @@ import 'shared/util/shared_prefs_provider.dart';
 import 'shared/util/app_version_helper.dart';
 import 'shared/util/url_helper.dart';
 
-const String appVersion = "1.0.3"; // bump every deploy
+// Cache-reset marker for web builds. Keep this unchanged across deploys to
+// avoid signing everyone out. Bump it only when cached web state must be
+// cleared. This is separate from the app version shown in crash reports.
+const String webCacheVersion = '1.0.3';
 
 void main() async {
   final crashReporter = CrashReporter(
-    appVersion: appVersion,
+    appVersion: AppVersion.value,
     routeProvider: _currentRoute,
   );
   _installCrashReporting(crashReporter);
@@ -68,8 +72,8 @@ void main() async {
         debugPrint('Supabase initialization skipped: $supabaseConfigError');
       }
 
-      // Version check (kills 90% of bugs)
-      await checkAppVersion(appVersion);
+      // Clear stale web cache state only when the cache marker changes.
+      await checkWebCacheVersion(webCacheVersion);
 
       final prefs = await SharedPreferences.getInstance();
 

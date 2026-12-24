@@ -7,9 +7,13 @@ echo "============================================="
 echo "  Starting Vercel Build for Flutter Web      "
 echo "============================================="
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+APP_VERSION="$(bash "${SCRIPT_DIR}/scripts/read_app_version.sh")"
+
 # 1. Check build environment
 echo "Vercel environment: ${VERCEL_ENV:-local}"
 echo "Git branch: ${VERCEL_GIT_COMMIT_REF:-local}"
+echo "App version: ${APP_VERSION}"
 
 trim() {
   local value="$1"
@@ -109,6 +113,7 @@ dart run build_runner build --delete-conflicting-outputs
 
 echo "Building web bundle..."
 flutter build web --release \
+  --dart-define=APP_VERSION="$APP_VERSION" \
   --dart-define=SUPABASE_URL="$SUPABASE_URL" \
   --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
   --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"

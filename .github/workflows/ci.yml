@@ -165,7 +165,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=$(grep -E '^version:' app/pubspec.yaml | head -1 | sed -E 's/version:[[:space:]]*//; s/\+.*//' | tr -d '[:space:]')
+          base=$(bash scripts/read_app_version.sh)
           git fetch --tags --force
           if git rev-parse -q --verify "refs/tags/v${base}" >/dev/null; then
             echo "::error::v${base} is already released. Bump version in app/pubspec.yaml before promoting to main."
