@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/config/supabase_config.dart';
@@ -102,9 +103,14 @@ class UserManagementService {
 
     if (newPassword != null && newPassword.isNotEmpty) {
       final resolvedEmail = user.email.isNotEmpty ? user.email : user.username;
-      
-      // Trigger a password reset email via Supabase Auth
-      await Supabase.instance.client.auth.resetPasswordForEmail(resolvedEmail);
+
+      // Trigger a password reset email via Supabase Auth and open the
+      // recovery screen on the same app origin that sent the request.
+      final redirectTo = kIsWeb ? '${Uri.base.origin}/reset-password' : null;
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        resolvedEmail,
+        redirectTo: redirectTo,
+      );
     }
   }
 
