@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme/tokens.dart';
-import '../../../shared/data/org_provider.dart';
 import '../../../shared/core/services/integration_service.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
-import '../../../shared/util/url_launcher_helper.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
   const IntegrationsPage({super.key});
@@ -24,7 +22,6 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   bool _isTesting = false;
   bool _isSaving = false;
   bool _isDisconnecting = false;
-  bool _isSyncing = false;
   bool _showSmtpForm = false;
 
 
@@ -35,30 +32,6 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     _userController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  Future<void> _connectGoogle() async {
-    final orgId = ref.read(orgIdProvider);
-    final redirect = getCurrentUrl();
-    
-    // Construct functions URL for authGoogle
-    // In production, functions are deployed under project region and id
-    // We target us-central1 region and project 'm3tal-project'
-    final authUrl = 'https://us-central1-m3tal-project.cloudfunctions.net/authGoogle'
-        '?orgId=$orgId&redirectUrl=${Uri.encodeComponent(redirect)}';
-        
-    try {
-      openUrl(authUrl);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: InfernalColors.error,
-            content: Text('Failed to launch connection ritual: $e'),
-          ),
-        );
-      }
-    }
   }
 
   Future<void> _testSmtpConnection() async {
@@ -189,34 +162,6 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     }
   }
 
-  Future<void> _forceSyncCalendar() async {
-    setState(() => _isSyncing = true);
-    try {
-      final result = await ref.read(integrationServiceProvider).syncAllAppointments();
-      final synced = result['synced'] ?? 0;
-      final failed = result['failed'] ?? 0;
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: InfernalColors.success,
-            content: Text('Calendar Sync Ritual Complete! Synced $synced sessions, failed $failed.'),
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: InfernalColors.error,
-            content: Text('Calendar Sync Failed: $e'),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSyncing = false);
-    }
-  }
-
   @override
 
   Widget build(BuildContext context) {
@@ -272,17 +217,17 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
 
     return Column(
       children: [
-        // 1. Google OAuth Gateway
+        // 1. Google connection (coming soon, not set up yet)
         NeonPlate(
-          color: activeType == 'google' ? InfernalColors.success : InfernalColors.blood,
+          color: InfernalColors.gold,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  Icon(
+                  const Icon(
                     Icons.mail_outline,
-                    color: activeType == 'google' ? InfernalColors.success : InfernalColors.blood,
+                    color: InfernalColors.gold,
                     size: 32,
                   ),
                   const SizedBox(width: InfernalSpacing.md),
@@ -291,7 +236,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'GOOGLE CONDUIT',
+                          'GOOGLE',
                           style: TextStyle(
                             color: InfernalColors.textPrimary,
                             fontWeight: FontWeight.bold,
@@ -301,96 +246,46 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Gmail API + Google Calendar + Contacts list',
+                          'Gmail sending and Google account connection',
                           style: TextStyle(color: InfernalColors.textMuted, fontSize: 11),
                         ),
                       ],
                     ),
                   ),
-                  if (activeType == 'google')
-                    const Icon(Icons.check_circle, color: InfernalColors.success, size: 20),
+                  const Text(
+                    'COMING SOON',
+                    style: TextStyle(
+                      color: InfernalColors.gold,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: InfernalSpacing.md),
               const Divider(color: InfernalColors.border, height: 1),
               const SizedBox(height: InfernalSpacing.md),
-              if (activeType == 'google') ...[
-                _buildGatewayInfo('Connected Account', config.google.email),
-                _buildGatewayInfo('Calendar Integration', 'Enabled (Real-time Sync)'),
-                _buildGatewayInfo('Contacts API', 'Enabled (Autofill Collector Search)'),
-                const SizedBox(height: InfernalSpacing.md),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: InfernalColors.blood,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        icon: _isSyncing
-                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                            : const Icon(Icons.sync, color: Colors.white, size: 16),
-                        label: const Text(
-                          'FORCE SYNC',
-                          style: TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold),
-                        ),
-                        onPressed: _isSyncing || _isDisconnecting ? null : _forceSyncCalendar,
-                      ),
-                    ),
-                    const SizedBox(width: InfernalSpacing.sm),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: InfernalColors.border, width: 0.5),
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        icon: const Icon(Icons.refresh, color: InfernalColors.textPrimary, size: 16),
-                        label: const Text(
-                          'RE-CONNECT',
-                          style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5),
-                        ),
-                        onPressed: _isSyncing || _isDisconnecting ? null : _connectGoogle,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: InfernalColors.error.withValues(alpha: 0.1),
-                      side: const BorderSide(color: InfernalColors.error, width: 0.5),
-                    ),
-                    icon: _isDisconnecting
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: InfernalColors.textPrimary))
-                        : const Icon(Icons.link_off, color: InfernalColors.error, size: 16),
-                    label: const Text('DISCONNECT CONDUIT', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5)),
-                    onPressed: _isSyncing || _isDisconnecting ? null : _disconnect,
+              const Text(
+                'Google connection is not set up yet. This option is coming soon.',
+                style: TextStyle(color: InfernalColors.textSecondary, fontSize: 12, height: 1.4),
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: InfernalColors.border, width: 0.5),
+                    padding: const EdgeInsets.symmetric(vertical: 12),
                   ),
-                ),
-              ] else ...[
-                const Text(
-                  'Connects to Gmail API to dispatch communications and hooks into Google Calendar to automatically update shop sessions.',
-                  style: TextStyle(color: InfernalColors.textSecondary, fontSize: 12, height: 1.4),
-                ),
-                const SizedBox(height: InfernalSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: InfernalColors.blood,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: const Icon(Icons.electric_bolt, color: Colors.white, size: 16),
-                    label: const Text(
-                      'CONNECT GOOGLE SERVICE',
-                      style: TextStyle(color: Colors.white, fontSize: 11, letterSpacing: 1.5, fontWeight: FontWeight.bold),
-                    ),
-                    onPressed: activeType != null ? null : _connectGoogle,
+                  icon: const Icon(Icons.hourglass_empty, color: InfernalColors.textMuted, size: 16),
+                  label: const Text(
+                    'NOT SET UP YET',
+                    style: TextStyle(color: InfernalColors.textMuted, fontSize: 11, letterSpacing: 1.5),
                   ),
+                  onPressed: null,
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -477,9 +372,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                       'CONFIGURE SMTP GATEWAY',
                       style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5),
                     ),
-                    onPressed: activeType != null
-                        ? null
-                        : () => setState(() => _showSmtpForm = true),
+                    onPressed: () => setState(() => _showSmtpForm = true),
                   ),
                 ),
               ],

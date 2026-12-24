@@ -55,6 +55,8 @@ void main() {
     await _pumpSettings(tester, _user(role: UserRole.su, orgId: ''));
 
     expect(find.text('READ-ONLY ACCESS'), findsOneWidget);
+    expect(find.text('Email Settings'), findsOneWidget);
+    expect(find.text('Integrations'), findsNothing);
 
     await tester.ensureVisible(find.text('Shop Profile'));
     await tester.tap(find.text('Shop Profile'));
@@ -71,6 +73,7 @@ void main() {
     await _pumpSettings(tester, _user(role: UserRole.admin, orgId: 'shop-1'));
 
     expect(find.text('READ-ONLY ACCESS'), findsNothing);
+    expect(find.text('Integrations'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Shop Profile'));
     await tester.tap(find.text('Shop Profile'));

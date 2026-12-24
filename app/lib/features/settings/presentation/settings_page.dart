@@ -122,10 +122,14 @@ class SettingsPage extends ConsumerWidget {
               ),
             ),
             _SettingsItem(
-              title: 'Integrations',
-              subtitle: 'Google OAuth & SMTP fallback',
-              icon: Icons.sync,
-              onTap: () => context.go(AppRoutes.settingsIntegrations),
+              title: isSystemAdmin ? 'Email Settings' : 'Integrations',
+              subtitle: 'SMTP sender (Google coming soon)',
+              icon: Icons.email_outlined,
+              onTap: () => context.go(
+                isSystemAdmin
+                    ? AppRoutes.platformEmail
+                    : AppRoutes.settingsIntegrations,
+              ),
             ),
           ],
         ),
