@@ -183,6 +183,15 @@ Future<void> _pumpPage(
 double _shopTop(WidgetTester tester, String name) =>
     tester.getTopLeft(find.text(name)).dy;
 
+void _expectShopOrder(WidgetTester tester, List<String> names) {
+  for (var i = 0; i < names.length - 1; i++) {
+    expect(
+      _shopTop(tester, names[i]),
+      lessThan(_shopTop(tester, names[i + 1])),
+    );
+  }
+}
+
 Future<void> _selectShopSort(WidgetTester tester, String label) async {
   await tester.tap(find.byKey(const Key('shops-sort-dropdown')));
   await tester.pumpAndSettle();
@@ -323,19 +332,17 @@ void main() {
     );
 
     // Newest first by default.
-    expect(_shopTop(tester, 'Alpha'), lessThan(_shopTop(tester, 'Bravo')));
-    expect(_shopTop(tester, 'Bravo'), lessThan(_shopTop(tester, 'Charlie')));
+    _expectShopOrder(tester, ['Alpha', 'Bravo', 'Charlie']);
 
     await _selectShopSort(tester, 'Largest database first');
-    expect(_shopTop(tester, 'Bravo'), lessThan(_shopTop(tester, 'Alpha')));
-    expect(_shopTop(tester, 'Alpha'), lessThan(_shopTop(tester, 'Charlie')));
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
     expect(_inShopCard('Bravo', 'Database size: 5 MB'), findsOneWidget);
 
     // Refresh keeps the selected sort.
     await tester.tap(find.byTooltip('Refresh'));
     await tester.pumpAndSettle();
     expect(find.text('Largest database first'), findsOneWidget);
-    expect(_shopTop(tester, 'Bravo'), lessThan(_shopTop(tester, 'Alpha')));
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
 
     // Returning from shop detail keeps the selected sort.
     await tester.tap(find.text('Bravo'));
@@ -344,15 +351,13 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Largest database first'), findsOneWidget);
-    expect(_shopTop(tester, 'Bravo'), lessThan(_shopTop(tester, 'Alpha')));
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
 
     await _selectShopSort(tester, 'Smallest database first');
-    expect(_shopTop(tester, 'Charlie'), lessThan(_shopTop(tester, 'Alpha')));
-    expect(_shopTop(tester, 'Alpha'), lessThan(_shopTop(tester, 'Bravo')));
+    _expectShopOrder(tester, ['Charlie', 'Alpha', 'Bravo']);
 
     await _selectShopSort(tester, 'Newest first');
-    expect(_shopTop(tester, 'Alpha'), lessThan(_shopTop(tester, 'Bravo')));
-    expect(_shopTop(tester, 'Bravo'), lessThan(_shopTop(tester, 'Charlie')));
+    _expectShopOrder(tester, ['Alpha', 'Bravo', 'Charlie']);
   });
 
   testWidgets('keeps shops without a database size at the end of size sorts', (
@@ -393,20 +398,14 @@ void main() {
     expect(_inShopCard('Pending', 'Database size: loading...'), findsOneWidget);
 
     await _selectShopSort(tester, 'Largest database first');
-    expect(_shopTop(tester, 'Huge'), lessThan(_shopTop(tester, 'Tiny')));
-    expect(_shopTop(tester, 'Tiny'), lessThan(_shopTop(tester, 'Broken')));
-    expect(_shopTop(tester, 'Broken'), lessThan(_shopTop(tester, 'Pending')));
+    _expectShopOrder(tester, ['Huge', 'Tiny', 'Broken', 'Pending']);
 
     pending.complete(const PlatformShopDbStats(totalBytes: 20 * 1024 * 1024));
     await tester.pumpAndSettle();
-    expect(_shopTop(tester, 'Pending'), lessThan(_shopTop(tester, 'Huge')));
-    expect(_shopTop(tester, 'Huge'), lessThan(_shopTop(tester, 'Tiny')));
-    expect(_shopTop(tester, 'Tiny'), lessThan(_shopTop(tester, 'Broken')));
+    _expectShopOrder(tester, ['Pending', 'Huge', 'Tiny', 'Broken']);
 
     await _selectShopSort(tester, 'Smallest database first');
-    expect(_shopTop(tester, 'Tiny'), lessThan(_shopTop(tester, 'Huge')));
-    expect(_shopTop(tester, 'Huge'), lessThan(_shopTop(tester, 'Pending')));
-    expect(_shopTop(tester, 'Pending'), lessThan(_shopTop(tester, 'Broken')));
+    _expectShopOrder(tester, ['Tiny', 'Huge', 'Pending', 'Broken']);
   });
 
   testWidgets('scrolls to the top when the sort changes', (tester) async {
@@ -440,7 +439,7 @@ void main() {
       tester.widget<ListView>(find.byType(ListView)).controller!.offset,
       0,
     );
-    expect(_shopTop(tester, 'Shop 25'), lessThan(_shopTop(tester, 'Shop 24')));
+    _expectShopOrder(tester, ['Shop 25', 'Shop 24']);
   });
 
   testWidgets('shows unavailable when a shop database size fails to load', (

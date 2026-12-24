@@ -69,12 +69,11 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
     await _refresh();
   }
 
-  List<PlatformShop> _orderedShops(List<PlatformShop> shops) {
+  List<PlatformShop> _orderedShops(
+    List<PlatformShop> shops,
+    Map<String, AsyncValue<PlatformShopDbStats>> statsByShop,
+  ) {
     if (_sort == _ShopSort.newestFirst) return shops;
-    final statsByShop = <String, AsyncValue<PlatformShopDbStats>>{
-      for (final shop in shops)
-        shop.id: ref.watch(platformShopDbStatsProvider(shop.id)),
-    };
     int? sizeOf(PlatformShop shop) {
       final stats = statsByShop[shop.id];
       if (stats == null || stats.hasError) return null;
@@ -119,6 +118,12 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
     }
 
     final shopsAsync = ref.watch(platformShopsProvider);
+    final statsByShop = <String, AsyncValue<PlatformShopDbStats>>{};
+    if (_sort != _ShopSort.newestFirst) {
+      for (final shop in shopsAsync.value ?? const <PlatformShop>[]) {
+        statsByShop[shop.id] = ref.watch(platformShopDbStatsProvider(shop.id));
+      }
+    }
     final isNarrow = MediaQuery.sizeOf(context).width < 800;
 
     return Scaffold(
@@ -154,7 +159,7 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
             );
           }
 
-          final orderedShops = _orderedShops(shops);
+          final orderedShops = _orderedShops(shops, statsByShop);
           return Column(
             children: [
               if (orderedShops.length > 1)
