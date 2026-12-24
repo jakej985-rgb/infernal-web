@@ -171,7 +171,8 @@ class _AddPlatformAdminDialogState
             password: _passwordCtrl.text,
             displayName: _nameCtrl.text,
           );
-      if (mounted) Navigator.pop(context, true);
+      if (!mounted) return;
+      Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
         setState(() {

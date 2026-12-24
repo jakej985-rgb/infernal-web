@@ -12,6 +12,10 @@ additional_redirect_urls = [
   "https://infernal-web-m3tal-creates.vercel.app/**",
   "https://infernal-*-web-m3tal-creates.vercel.app",
   "https://infernal-*-web-m3tal-creates.vercel.app/**",
+  "http://localhost:3000/**",
+  "http://127.0.0.1:3000/**",
+  "http://localhost:*/**",
+  "http://127.0.0.1:*/**",
 ]
 
 # Reject passwords shorter than 8 characters on the Auth server. Keep this in
