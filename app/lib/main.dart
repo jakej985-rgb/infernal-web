@@ -8,6 +8,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -15,6 +16,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'app/app.dart';
 import 'shared/config/supabase_config.dart';
 import 'shared/core/services/crash_reporter.dart';
+import 'shared/core/services/database_error_reporting_client.dart';
 import 'shared/util/shared_prefs_provider.dart';
 import 'shared/util/app_version_helper.dart';
 import 'shared/util/url_helper.dart';
@@ -40,6 +42,24 @@ void main() async {
           await Supabase.initialize(
             url: SupabaseConfig.url,
             publishableKey: SupabaseConfig.key,
+            httpClient: DatabaseErrorReportingClient(
+              http.Client(),
+              ({
+                required String method,
+                required String path,
+                required int statusCode,
+                required String responseBody,
+              }) {
+                unawaited(
+                  crashReporter.reportDatabaseFailure(
+                    method: method,
+                    path: path,
+                    statusCode: statusCode,
+                    responseBody: responseBody,
+                  ),
+                );
+              },
+            ),
           );
         } catch (e) {
           debugPrint('Supabase initialization failed: $e');
