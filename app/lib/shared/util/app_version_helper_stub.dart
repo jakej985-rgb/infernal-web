@@ -1,6 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-Future<void> checkAppVersion(String appVersion) async {
+Future<void> checkWebCacheVersion(String cacheVersion) async {
   // No-op on mobile/stub
 }
 

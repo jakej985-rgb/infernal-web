@@ -2,26 +2,27 @@
 import 'dart:html' as html;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-Future<void> checkAppVersion(String appVersion) async {
+/// Clears cached web state when [cacheVersion] differs from the stored marker.
+Future<void> checkWebCacheVersion(String cacheVersion) async {
   final storedVersion = html.window.localStorage['app_version'];
   
   if (storedVersion == null) {
-    html.window.localStorage['app_version'] = appVersion;
+    html.window.localStorage['app_version'] = cacheVersion;
     return;
   }
 
-  if (storedVersion != appVersion) {
+  if (storedVersion != cacheVersion) {
     // Set version first before reload to prevent infinite startup loops
-    html.window.localStorage['app_version'] = appVersion;
+    html.window.localStorage['app_version'] = cacheVersion;
 
     try {
       await Supabase.instance.client.auth.signOut();
     } catch (_) {}
 
     // Safely remove the version flag from storage before clearing, then write it back
-    // We clear to ensure old cached data is purged, but we preserve the new app version
+    // We clear to ensure old cached data is purged, but we preserve the new marker
     html.window.localStorage.clear();
-    html.window.localStorage['app_version'] = appVersion;
+    html.window.localStorage['app_version'] = cacheVersion;
 
     html.window.location.reload();
   }

@@ -15,7 +15,7 @@ Defines the implementation and structures for app_version_helper_stub.dart.
 ---
 
 ## ⚙️ Methods & Routines (CQS Boundaries)
-* **`checkAppVersion()`**: Handles data retrieval queries (Query).
+* **`checkWebCacheVersion()`**: No-op on mobile/stub.
 * **`resetApp()`**: Handles state mutation commands (Command).
 
 ---

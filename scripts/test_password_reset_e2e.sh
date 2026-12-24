@@ -9,6 +9,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+APP_VERSION="$(bash "${SCRIPT_DIR}/read_app_version.sh")"
 SUPABASE_VERSION="${SUPABASE_VERSION:-3.7.0}"
 SUPABASE=(npx --yes "supabase@${SUPABASE_VERSION}")
 SNAPSHOT_DIR="$(mktemp -d)"
@@ -84,6 +85,7 @@ snapshot_build_files
   flutter pub get
   dart run build_runner build --delete-conflicting-outputs
   flutter build web --release --no-web-resources-cdn \
+    --dart-define=APP_VERSION="${APP_VERSION}" \
     --dart-define=SUPABASE_URL="${API_URL}" \
     --dart-define=SUPABASE_PUBLISHABLE_KEY="${ANON_KEY}"
 )
