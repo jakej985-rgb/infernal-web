@@ -85,6 +85,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Check Auth redirect allowlist
+        run: npm run test:auth-redirects
+
       - name: Run local Supabase security checks
         run: npm run test:supabase:local
 
