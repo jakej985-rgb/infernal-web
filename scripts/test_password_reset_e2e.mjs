@@ -646,6 +646,19 @@ async function main() {
         await claimPage.locator("flt-semantics-host").innerText(),
       );
 
+      await claimPage
+        .getByRole("button", { name: "INITIALIZE SHOP", exact: true })
+        .click();
+      await waitForSemanticsText(claimPage, "Passwords must match");
+      check(
+        "claim submit shows a field error for mismatched passwords",
+        (await claimPage
+          .getByText("Passwords must match", { exact: true })
+          .count()) === 1 &&
+          new URL(claimPage.url()).pathname === "/register/claim",
+        await claimPage.locator("flt-semantics-host").innerText(),
+      );
+
       await typeInto(claimPage, "Set Password", "Abcdef1!");
       await typeInto(claimPage, "Confirm Password", "Abcdef1!");
       await waitForSemanticsText(claimPage, "Passwords match");
