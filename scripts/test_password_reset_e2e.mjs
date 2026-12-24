@@ -487,7 +487,7 @@ async function main() {
     );
 
     // Listen before the reset call so the email link points at this server.
-    const host = configuredAppUrl?.hostname ?? "127.0.0.1";
+    const host = configuredAppUrl?.hostname ?? "localhost";
     const port = DEFAULT_APP_PORT;
     const httpServer = createStaticServer();
     await new Promise((resolve, reject) => {
