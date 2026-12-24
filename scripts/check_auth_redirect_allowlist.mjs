@@ -13,6 +13,7 @@ const configPath = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(ROOT_DIR, "supabase/config.toml");
 const REQUIRED_LOCAL_REDIRECT = "http://localhost:3000/**";
+const LOOPBACK_TARGETS = ["localhost", "127.0.0.1", "[::1]"];
 
 function stripTomlComment(line) {
   let quote = null;
@@ -33,11 +34,43 @@ function stripTomlComment(line) {
   return line;
 }
 
+function extractQuotedStrings(text) {
+  const values = [];
+  let quote = null;
+  let current = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (quote) {
+      if (char === "\\" && quote === '"' && i + 1 < text.length) {
+        current += text[i + 1];
+        i += 1;
+      } else if (char === quote) {
+        values.push(current);
+        quote = null;
+        current = "";
+      } else {
+        current += char;
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+      current = "";
+    }
+  }
+  return values;
+}
+
 function readRedirectPatterns(source) {
-  const lines = source.split(/\r?\n/).map(stripTomlComment);
-  const start = lines.findIndex((line) =>
-    /^\s*additional_redirect_urls\s*=\s*\[/.test(line),
-  );
+  const lines = source
+    .split("\n")
+    .map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line))
+    .map(stripTomlComment);
+  const start = lines.findIndex((line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("additional_redirect_urls")) return false;
+    const equals = trimmed.indexOf("=");
+    if (equals === -1) return false;
+    return trimmed.slice(equals + 1).trimStart().startsWith("[");
+  });
   if (start === -1) {
     throw new Error("Could not find auth.additional_redirect_urls in config.");
   }
@@ -62,26 +95,47 @@ function readRedirectPatterns(source) {
   if (!closed) {
     throw new Error("auth.additional_redirect_urls is not closed with ].");
   }
-  return [...body.join("\n").matchAll(/["']([^"']+)["']/g)].map(
-    (match) => match[1],
-  );
+  return extractQuotedStrings(body.join("\n"));
+}
+
+function escapeRegExp(text) {
+  let result = "";
+  for (const char of text) {
+    if (".+?^${}()|[]\\".includes(char)) result += "\\";
+    result += char;
+  }
+  return result;
+}
+
+function wildcardPatternMatches(pattern, candidate) {
+  if (!pattern.includes("*")) return pattern === candidate;
+  const body = pattern.split("*").map(escapeRegExp).join(".*");
+  return new RegExp(`^${body}$`).test(candidate);
 }
 
 function isWildcardLoopbackRedirect(pattern) {
   const value = pattern.trim().toLowerCase();
   const schemeEnd = value.indexOf("://");
   if (schemeEnd === -1) return false;
-  const authority = value.slice(schemeEnd + 3).split(/[/?#]/, 1)[0];
+  const rest = value.slice(schemeEnd + 3);
+  let authorityEnd = rest.length;
+  for (const separator of ["/", "?", "#"]) {
+    const index = rest.indexOf(separator);
+    if (index !== -1 && index < authorityEnd) authorityEnd = index;
+  }
+  const authority = rest.slice(0, authorityEnd);
   const hostPort = authority.split("@").pop();
-  const host = hostPort.startsWith("[")
-    ? hostPort.slice(0, hostPort.indexOf("]") + 1)
-    : hostPort.split(":")[0];
-  const isLoopbackHost =
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "[::1]" ||
-    host.endsWith(".localhost");
-  return isLoopbackHost && hostPort.includes("*");
+  let host;
+  if (hostPort.startsWith("[")) {
+    const bracket = hostPort.indexOf("]");
+    host = bracket === -1 ? hostPort : hostPort.slice(0, bracket + 1);
+  } else {
+    host = hostPort.split(":")[0];
+  }
+  const hostCanMatchLoopback =
+    host.endsWith(".localhost") ||
+    LOOPBACK_TARGETS.some((target) => wildcardPatternMatches(host, target));
+  return hostCanMatchLoopback && hostPort.includes("*");
 }
 
 let patterns;
