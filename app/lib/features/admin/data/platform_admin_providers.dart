@@ -128,8 +128,8 @@ class PlatformShopTableStats {
   }
 }
 
-/// Database usage for one shop, from platform_shop_db_stats (migrations 25
-/// and 30).
+/// Database usage for one shop, from platform_shop_db_stats (migrations 25,
+/// 30 and 32).
 class PlatformShopDbStats {
   final List<PlatformShopTableStats> tables;
   final int totalRows;
@@ -428,8 +428,8 @@ final platformShopUsersProvider =
 
 /// Database usage for one shop: row counts, stored sizes and deleted row
 /// counts per org-scoped table, plus the newest activity date. Readable by
-/// platform admins through the platform_shop_db_stats RPC (migrations 25 and
-/// 30).
+/// platform admins through the platform_shop_db_stats RPC (migrations 25,
+/// 30 and 32).
 final platformShopDbStatsProvider =
     FutureProvider.family<PlatformShopDbStats, String>((ref, shopId) async {
   final data = await sb.Supabase.instance.client.rpc(
