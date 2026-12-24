@@ -5,6 +5,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/enums.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../../auth/domain/password_policy.dart';
 import '../data/user_management_provider.dart';
 
 /// App-wide platform admin team. Visible to platform admins (role su) only.
@@ -29,7 +30,8 @@ class PlatformAdminsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authServiceProvider).value;
-    final isPlatformAdmin = authState?.maybeWhen(
+    final isPlatformAdmin =
+        authState?.maybeWhen(
           authenticated: (user) => user.role == UserRole.su,
           orElse: () => false,
         ) ??
@@ -86,11 +88,7 @@ class PlatformAdminsPage extends ConsumerWidget {
                 child: ListTile(
                   leading: const CircleAvatar(
                     backgroundColor: InfernalColors.gold,
-                    child: Icon(
-                      Icons.shield,
-                      color: Colors.black,
-                      size: 20,
-                    ),
+                    child: Icon(Icons.shield, color: Colors.black, size: 20),
                   ),
                   title: Text(
                     admin.displayName.isEmpty
@@ -166,7 +164,9 @@ class _AddPlatformAdminDialogState
       _error = null;
     });
     try {
-      await ref.read(userManagementServiceProvider).createPlatformAdmin(
+      await ref
+          .read(userManagementServiceProvider)
+          .createPlatformAdmin(
             email: _emailCtrl.text,
             password: _passwordCtrl.text,
             displayName: _nameCtrl.text,
@@ -202,13 +202,13 @@ class _AddPlatformAdminDialogState
                   controller: _emailCtrl,
                   style: const TextStyle(color: InfernalColors.textPrimary),
                   keyboardType: TextInputType.emailAddress,
-                  decoration: const InputDecoration(
-                    labelText: 'Email Address',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Email Address'),
                   validator: (value) {
                     final email = value?.trim() ?? '';
                     if (email.isEmpty) return 'Email required';
-                    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
+                    if (!RegExp(
+                      r'^[^\s@]+@[^\s@]+\.[^\s@]+$',
+                    ).hasMatch(email)) {
                       return 'Enter a valid email address';
                     }
                     return null;
@@ -218,9 +218,7 @@ class _AddPlatformAdminDialogState
                 TextFormField(
                   controller: _nameCtrl,
                   style: const TextStyle(color: InfernalColors.textPrimary),
-                  decoration: const InputDecoration(
-                    labelText: 'Display Name',
-                  ),
+                  decoration: const InputDecoration(labelText: 'Display Name'),
                   validator: (value) => value == null || value.trim().isEmpty
                       ? 'Display name required'
                       : null,
@@ -230,19 +228,14 @@ class _AddPlatformAdminDialogState
                   controller: _passwordCtrl,
                   obscureText: true,
                   style: const TextStyle(color: InfernalColors.textPrimary),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   decoration: const InputDecoration(
                     labelText: 'Password',
-                    helperText: 'At least 8 characters',
+                    helperText:
+                        '8+ characters with uppercase, lowercase, and a special character',
+                    helperMaxLines: 2,
                   ),
-                  validator: (value) {
-                    if (value == null || value.isEmpty) {
-                      return 'Password required';
-                    }
-                    if (value.length < 8) {
-                      return 'Password must be at least 8 characters';
-                    }
-                    return null;
-                  },
+                  validator: PasswordPolicy.validate,
                 ),
                 if (_error != null) ...[
                   const SizedBox(height: InfernalSpacing.md),
@@ -260,7 +253,9 @@ class _AddPlatformAdminDialogState
         ),
         actions: [
           TextButton(
-            onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
+            onPressed: _isSubmitting
+                ? null
+                : () => Navigator.pop(context, false),
             child: const Text('CANCEL'),
           ),
           ElevatedButton(

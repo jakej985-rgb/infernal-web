@@ -1,6 +1,19 @@
 project_id = "infernal-web"
 
 [auth]
+# Production web app domain. Recovery links must land on /reset-password.
+site_url = "https://www.inkandsteel.xyz"
+additional_redirect_urls = [
+  "https://www.inkandsteel.xyz",
+  "https://www.inkandsteel.xyz/**",
+  "https://inkandsteel.xyz",
+  "https://inkandsteel.xyz/**",
+  "https://infernal-web-m3tal-creates.vercel.app/",
+  "https://infernal-web-m3tal-creates.vercel.app/**",
+  "https://infernal-*-web-m3tal-creates.vercel.app",
+  "https://infernal-*-web-m3tal-creates.vercel.app/**",
+]
+
 # Reject passwords shorter than 8 characters on the Auth server. Keep this in
 # sync with PasswordPolicy.minLength in the app.
 minimum_password_length = 8

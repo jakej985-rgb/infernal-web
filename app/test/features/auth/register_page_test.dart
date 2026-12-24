@@ -176,11 +176,13 @@ void main() {
     await _tapSubmit(tester);
 
     expect(find.text('Passwords do not match'), findsOneWidget);
+    expect(find.text('Passwords must match'), findsOneWidget);
     expect(auth.claimedPassword, isNull);
 
     await tester.enterText(confirmField, 'Abcdef1!');
     await tester.pump();
     expect(find.text('Passwords do not match'), findsNothing);
+    expect(find.text('Passwords must match'), findsNothing);
     expect(find.text('Passwords match'), findsOneWidget);
 
     await _tapSubmit(tester);
