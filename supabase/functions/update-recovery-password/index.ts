@@ -1,37 +1,19 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { failedPasswordRule } from "../shared/password_policy.ts";
 
 // Sets a new password for the signed-in recovery user.
 //
 // The app calls this after a password recovery link opens a session. The
 // password rule is checked here so a weak password cannot be set by calling
-// the function directly. Keep these rules in sync with PasswordPolicy in the
-// app.
+// the function directly. The rule is shared with the other password endpoints
+// and kept in sync with PasswordPolicy in the app.
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-
-const PASSWORD_RULES: Array<{ test: (value: string) => boolean; error: string }> = [
-  {
-    test: (value) => value.length >= 8,
-    error: "Password must be at least 8 characters.",
-  },
-  {
-    test: (value) => /[A-Z]/.test(value),
-    error: "Password must include an uppercase letter.",
-  },
-  {
-    test: (value) => /[a-z]/.test(value),
-    error: "Password must include a lowercase letter.",
-  },
-  {
-    test: (value) => /[^A-Za-z0-9\s]/.test(value),
-    error: "Password must include a special character.",
-  },
-];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -57,9 +39,9 @@ serve(async (req: Request) => {
 
     const payload = await req.json().catch(() => ({}));
     const password = typeof payload.password === "string" ? payload.password : "";
-    const failedRule = PASSWORD_RULES.find((rule) => !rule.test(password));
-    if (failedRule) {
-      return json({ error: failedRule.error }, 400);
+    const passwordError = failedPasswordRule(password);
+    if (passwordError) {
+      return json({ error: passwordError }, 400);
     }
 
     const supabaseAdmin = createClient(
