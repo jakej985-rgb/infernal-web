@@ -162,7 +162,9 @@ function isWildcardLoopbackRedirect(pattern) {
     host = hostPort.split(":")[0];
   }
   const normalizedHost = normalizeIPv6Host(host);
+  const wildcardBracketIPv6 = host.startsWith("[") && host.includes("*");
   const hostCanMatchLoopback =
+    wildcardBracketIPv6 ||
     normalizedHost.endsWith(".localhost") ||
     LOOPBACK_TARGETS.some((target) =>
       wildcardPatternMatches(normalizedHost, target),
@@ -182,7 +184,7 @@ const wildcardEntries = patterns.filter(isWildcardLoopbackRedirect);
 const errors = [];
 if (wildcardEntries.length > 0) {
   errors.push(
-    `Wildcard localhost redirect entries are not allowed: ${wildcardEntries.join(", ")}`,
+    `Wildcard localhost or loopback redirect entries are not allowed: ${wildcardEntries.join(", ")}`,
   );
 }
 if (!patterns.includes(REQUIRED_LOCAL_REDIRECT)) {
