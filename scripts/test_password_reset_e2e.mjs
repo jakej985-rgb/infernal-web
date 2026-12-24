@@ -62,7 +62,9 @@ if (SUPABASE_URL.includes(PROD_REF)) {
 }
 const supabaseUrl = requireLocalUrl("SUPABASE_TEST_URL", SUPABASE_URL);
 const mailpitUrl = requireLocalUrl("MAILPIT_URL", MAILPIT_URL);
-// Pick a free local port by default. An explicit URL can pin the port.
+// Use a fixed local port that the local Auth redirect allowlist permits.
+// An explicit URL can override it.
+const DEFAULT_APP_PORT = 3000;
 const configuredAppUrl = process.env.PASSWORD_RESET_E2E_APP_URL
   ? requireLocalUrl(
       "PASSWORD_RESET_E2E_APP_URL",
@@ -479,7 +481,9 @@ async function main() {
 
     // Listen before the reset call so the email link points at this server.
     const host = configuredAppUrl?.hostname ?? "127.0.0.1";
-    const port = configuredAppUrl ? Number(configuredAppUrl.port || 80) : 0;
+    const port = configuredAppUrl
+      ? Number(configuredAppUrl.port || 80)
+      : DEFAULT_APP_PORT;
     const httpServer = createStaticServer();
     await new Promise((resolve, reject) => {
       httpServer.once("error", reject);
