@@ -7,7 +7,7 @@
         "test:supabase": "node scripts/test_supabase_security.mjs",
         "test:supabase:local": "bash scripts/test_supabase_local.sh",
         "test:password-reset:local": "bash scripts/test_password_reset_e2e.sh",
-        "test:auth-redirects": "node scripts/check_auth_redirect_allowlist.mjs",
+        "test:auth-redirects": "node scripts/check_auth_redirect_allowlist.mjs && node --test scripts/check_auth_redirect_allowlist_test.mjs",
         "test:direct-paths": "node scripts/test_direct_paths.mjs",
         "test:alerts": "deno test --no-lock supabase/functions/report-crash/alerts_test.ts",
         "setup:platform-admin": "node scripts/setup_platform_admin.mjs"
