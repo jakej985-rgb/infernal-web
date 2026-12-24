@@ -130,11 +130,6 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
 
   void _handleSubmit() {
     if (!_formKey.currentState!.validate()) return;
-    // The live match indicator already tells the user about a mismatch.
-    if (_isClaimMode &&
-        _confirmPasswordController.text != _passwordController.text) {
-      return;
-    }
 
     if (_isClaimMode) {
       // Claim approved request
@@ -551,6 +546,9 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                           validator: (value) {
                             if (value == null || value.isEmpty) {
                               return 'Confirm password required';
+                            }
+                            if (value != _passwordController.text) {
+                              return 'Passwords must match';
                             }
                             return null;
                           },

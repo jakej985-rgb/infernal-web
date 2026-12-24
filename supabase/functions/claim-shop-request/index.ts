@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { failedPasswordRule } from "../shared/password_policy.ts";
 
 // Anonymous endpoint for the approved-shop invitation flow.
 //
@@ -19,26 +20,6 @@ const corsHeaders = {
 // Approved invite links stay valid for seven days. This matches the app's
 // shopInviteLifetime value.
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-// Keep these rules in sync with PasswordPolicy in the app.
-const PASSWORD_RULES: Array<{ test: (value: string) => boolean; error: string }> = [
-  {
-    test: (value) => value.length >= 8,
-    error: "Password must be at least 8 characters.",
-  },
-  {
-    test: (value) => /[A-Z]/.test(value),
-    error: "Password must include an uppercase letter.",
-  },
-  {
-    test: (value) => /[a-z]/.test(value),
-    error: "Password must include a lowercase letter.",
-  },
-  {
-    test: (value) => /[^A-Za-z0-9\s]/.test(value),
-    error: "Password must include a special character.",
-  },
-];
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -119,9 +100,9 @@ serve(async (req: Request) => {
     }
 
     const password = typeof payload.password === "string" ? payload.password : "";
-    const failedPasswordRule = PASSWORD_RULES.find((rule) => !rule.test(password));
-    if (failedPasswordRule) {
-      return json({ error: failedPasswordRule.error }, 400);
+    const passwordError = failedPasswordRule(password);
+    if (passwordError) {
+      return json({ error: passwordError }, 400);
     }
 
     const email = String(requestRow.email ?? "").trim().toLowerCase();

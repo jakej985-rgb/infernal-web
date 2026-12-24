@@ -1948,19 +1948,70 @@ async function main() {
     createAdminBadEmail.status === 400,
     createAdminBadEmail,
   );
+  // Derive invalid passwords from the run-specific platform admin password.
+  const adminShortPass = users.su.password.slice(0, 7);
+  const adminNoUpperPass = users.su.password.toLowerCase();
+  const adminNoLowerPass = users.su.password.toUpperCase();
+  const adminNoSpecialPass = users.su.password.replace(/[^A-Za-z0-9]/g, "");
   const createAdminShortPassword = await httpJson(fnUrl("create-platform-admin"), {
     method: "POST",
     headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
     body: {
       email: `${tag}-short-pass@example.com`,
-      password: "short",
+      password: adminShortPass,
       displayName: "Short Pass",
     },
   });
   check(
-    "create-platform-admin validates the password",
-    createAdminShortPassword.status === 400,
+    "create-platform-admin rejects a short password",
+    createAdminShortPassword.status === 400 &&
+      /at least 8/i.test(createAdminShortPassword.data?.error ?? ""),
     createAdminShortPassword,
+  );
+  const createAdminNoUpper = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: `${tag}-no-upper@example.com`,
+      password: adminNoUpperPass,
+      displayName: "No Upper",
+    },
+  });
+  check(
+    "create-platform-admin rejects a password without an uppercase letter",
+    createAdminNoUpper.status === 400 &&
+      /uppercase/i.test(createAdminNoUpper.data?.error ?? ""),
+    createAdminNoUpper,
+  );
+  const createAdminNoLower = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: `${tag}-no-lower@example.com`,
+      password: adminNoLowerPass,
+      displayName: "No Lower",
+    },
+  });
+  check(
+    "create-platform-admin rejects a password without a lowercase letter",
+    createAdminNoLower.status === 400 &&
+      /lowercase/i.test(createAdminNoLower.data?.error ?? ""),
+    createAdminNoLower,
+  );
+  const createAdminNoSpecial = await httpJson(fnUrl("create-platform-admin"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.su.token}` },
+    body: {
+      email: `${tag}-no-special@example.com`,
+      password: adminNoSpecialPass,
+      displayName: "No Special",
+    },
+  });
+  check(
+    "create-platform-admin rejects a password without a special character",
+    createAdminNoSpecial.status === 400 &&
+      /special/i.test(createAdminNoSpecial.data?.error ?? ""),
+    createAdminNoSpecial,
   );
 
   // -------------------------------------------------------------------------

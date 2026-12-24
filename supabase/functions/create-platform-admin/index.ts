@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { failedPasswordRule } from "../shared/password_policy.ts";
 
 // Signed-in endpoint for the platform admin team.
 //
@@ -71,8 +72,9 @@ serve(async (req: Request) => {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return json({ error: "Enter a valid email address." }, 400);
     }
-    if (password.length < 8) {
-      return json({ error: "Password must be at least 8 characters." }, 400);
+    const passwordError = failedPasswordRule(password);
+    if (passwordError) {
+      return json({ error: passwordError }, 400);
     }
 
     const displayName = rawDisplayName || email.split("@")[0];
