@@ -251,6 +251,67 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
     }
   }
 
+  Widget _cancelButton(String requestId) {
+    return TextButton(
+      onPressed: () => _cancelInvite(requestId),
+      style: TextButton.styleFrom(foregroundColor: InfernalColors.error),
+      child: const Text('CANCEL'),
+    );
+  }
+
+  Future<void> _cancelInvite(String requestId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: InfernalColors.surface,
+        title: const Text(
+          'CANCEL INVITE?',
+          style: TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+        ),
+        content: const Text(
+          'The claim link will stop working. The shop code can be invited again later.',
+          style: TextStyle(color: InfernalColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('KEEP INVITE'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: InfernalColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('CANCEL INVITE'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ref.read(authServiceProvider.notifier).cancelShopRequest(requestId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Invite cancelled.'),
+            backgroundColor: InfernalColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      final message = e.toString().replaceFirst('Exception: ', '');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to cancel invite: $message'),
+            backgroundColor: InfernalColors.error,
+          ),
+        );
+      }
+    }
+  }
+
   Future<String?> _refreshInviteToken(String requestId) async {
     try {
       final token = _uuid.v4();
@@ -422,7 +483,15 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
             return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: InfernalColors.error)));
           }
 
-          final requests = snapshot.data ?? [];
+          // Claimed requests leave the review list. The new shop is already
+          // listed on the Shops page.
+          final requests = (snapshot.data ?? [])
+              .where(
+                (data) => isVisibleShopRequestStatus(
+                  data['status'] as String?,
+                ),
+              )
+              .toList();
           if (requests.isEmpty) {
             return const Center(
               child: Text(
@@ -433,7 +502,12 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
           }
 
           return ListView.builder(
-            padding: const EdgeInsets.all(InfernalSpacing.lg),
+            padding: const EdgeInsets.fromLTRB(
+              InfernalSpacing.lg,
+              InfernalSpacing.lg,
+              InfernalSpacing.lg,
+              96,
+            ),
             itemCount: requests.length,
             itemBuilder: (context, index) {
               final data = requests[index];
@@ -468,8 +542,8 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                 case 'expired':
                   statusColor = InfernalColors.warning;
                   break;
-                case 'claimed':
-                  statusColor = InfernalColors.gold;
+                case 'cancelled':
+                  statusColor = InfernalColors.arcane;
                   break;
                 default:
                   statusColor = InfernalColors.arcane;
@@ -566,6 +640,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                                 icon: const Icon(Icons.email, size: 16),
                                 label: const Text('RESEND EMAIL'),
                               ),
+                              _cancelButton(id),
                             ],
                           )
                         ] else if (status == 'approved') ...[
@@ -598,11 +673,12 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
                                 icon: const Icon(Icons.email, size: 16),
                                 label: const Text('EMAIL INVITE'),
                               ),
+                              _cancelButton(id),
                             ],
                           )
-                        ] else if (status == 'claimed') ...[
+                        ] else if (status == 'cancelled') ...[
                           const Text(
-                            'Setup completed. This sanctum is active.',
+                            'This invitation has been cancelled.',
                             style: TextStyle(color: InfernalColors.textMuted, fontStyle: FontStyle.italic),
                           ),
                         ] else ...[

@@ -3752,6 +3752,21 @@ async function main() {
       Boolean(claimedAfterReopen[0]?.claimed_at),
     claimedAfterReopen,
   );
+  const cancelClaimed = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(request1)}`,
+    users.su.token,
+    {
+      body: { status: "cancelled", invite_token: null },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin cannot cancel a claimed shop request",
+    cancelClaimed.status >= 400 &&
+      /Claimed shop requests cannot be changed/i.test(cancelClaimed.text),
+    cancelClaimed,
+  );
   const orgOneRows = await serviceRows(
     "organizations",
     `id=eq.${enc(shopOne)}&select=id,name`,
@@ -4057,6 +4072,72 @@ async function main() {
     rollbackOrgRows.length === 0,
     rollbackOrgRows,
   );
+
+  // -------------------------------------------------------------------------
+  // Cancelling an approved invite closes the link and frees the shop code.
+  // -------------------------------------------------------------------------
+  const adminCancel = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(rollbackRequestId)}`,
+    users.adminA.token,
+    {
+      body: { status: "cancelled", invite_token: null },
+      prefer: "return=representation",
+    },
+  );
+  check("shop admin cannot cancel a shop invite", blocked(adminCancel), adminCancel);
+  const cancelInvite = await userRest(
+    "PATCH",
+    `requests?id=eq.${enc(rollbackRequestId)}`,
+    users.su.token,
+    {
+      body: { status: "cancelled", invite_token: null },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform su cancels an approved shop invite",
+    cancelInvite.status === 200 &&
+      cancelInvite.data.length === 1 &&
+      cancelInvite.data[0].status === "cancelled" &&
+      cancelInvite.data[0].invite_token === null,
+    cancelInvite,
+  );
+  const cancelledLookup = await callFunction("claim-shop-request", {
+    action: "lookup",
+    requestId: rollbackRequestId,
+    inviteToken: rollbackToken,
+  });
+  check(
+    "cancelled invite link stops working",
+    cancelledLookup.status === 404,
+    cancelledLookup,
+  );
+  const cancelledClaim = await callFunction("claim-shop-request", {
+    action: "claim",
+    requestId: rollbackRequestId,
+    inviteToken: rollbackToken,
+    password: `RollbackPass!${runId}`,
+  });
+  check(
+    "cancelled invite cannot be claimed",
+    cancelledClaim.status === 404,
+    cancelledClaim,
+  );
+  const resubmitCancelled = await callFunction("submit-shop-request", {
+    email: `${tag}-cancelled-reopen@example.com`,
+    shopName: "Reopened Rollback Shop",
+    shopId: rollbackShop,
+    displayName: "Reopened",
+  });
+  check(
+    "submit allows a new request after an invite is cancelled",
+    resubmitCancelled.status === 200 && resubmitCancelled.data?.success === true,
+    resubmitCancelled,
+  );
+  if (resubmitCancelled.data?.requestId) {
+    createdRequestIds.add(resubmitCancelled.data.requestId);
+  }
 
   // Anonymous access stays blocked after the functions ran.
   for (const table of ["organizations", "settings", "users", "requests", "crash_reports", "crash_alert_state"]) {
