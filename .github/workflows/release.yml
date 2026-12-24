@@ -48,7 +48,7 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          base=$(grep -E '^version:' app/pubspec.yaml | head -1 | sed -E 's/version:[[:space:]]*//; s/\+.*//' | tr -d '[:space:]')
+          base=$(bash scripts/read_app_version.sh)
           if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Could not parse base version from app/pubspec.yaml: '$base'" >&2
             exit 1

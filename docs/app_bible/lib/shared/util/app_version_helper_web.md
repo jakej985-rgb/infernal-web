@@ -15,7 +15,7 @@ Defines the implementation and structures for app_version_helper_web.dart.
 ---
 
 ## ⚙️ Methods & Routines (CQS Boundaries)
-* **`checkAppVersion()`**: Handles data retrieval queries (Query).
+* **`checkWebCacheVersion()`**: Clears cached web state when the cache marker changes.
 * **`resetApp()`**: Handles state mutation commands (Command).
 
 ---
