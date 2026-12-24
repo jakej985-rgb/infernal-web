@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/byte_size_format.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
@@ -23,6 +24,7 @@ class PlatformShopsPage extends ConsumerStatefulWidget {
 class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
   Future<void> _refresh() async {
     ref.invalidate(platformShopsProvider);
+    ref.invalidate(platformShopDbStatsProvider);
     try {
       await ref.read(platformShopsProvider.future);
     } catch (_) {
@@ -162,15 +164,16 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
   }
 }
 
-class _ShopCard extends StatelessWidget {
+class _ShopCard extends ConsumerWidget {
   const _ShopCard({required this.shop, required this.onTap});
 
   final PlatformShop shop;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final created = shop.createdAt;
+    final dbStatsAsync = ref.watch(platformShopDbStatsProvider(shop.id));
     return NeonPlate(
       color: InfernalColors.blood,
       onTap: onTap,
@@ -212,6 +215,8 @@ class _ShopCard extends StatelessWidget {
                       fontSize: 12,
                     ),
                   ),
+                const SizedBox(height: InfernalSpacing.xs),
+                _buildDbSize(dbStatsAsync),
                 const SizedBox(height: InfernalSpacing.sm),
                 const Text(
                   'VIEW SHOP',
@@ -232,6 +237,30 @@ class _ShopCard extends StatelessWidget {
             size: 20,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDbSize(AsyncValue<PlatformShopDbStats> statsAsync) {
+    if (statsAsync.hasError) {
+      return const Text(
+        'Database size: unavailable',
+        style: TextStyle(color: InfernalColors.textMuted, fontSize: 12),
+      );
+    }
+    final stats = statsAsync.value;
+    if (stats == null) {
+      return const Text(
+        'Database size: loading...',
+        style: TextStyle(color: InfernalColors.textMuted, fontSize: 12),
+      );
+    }
+    return Text(
+      'Database size: ${formatByteSize(stats.totalBytes)}',
+      style: const TextStyle(
+        color: InfernalColors.arcane,
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
       ),
     );
   }

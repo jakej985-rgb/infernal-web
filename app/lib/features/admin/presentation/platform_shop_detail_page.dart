@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/byte_size_format.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
@@ -546,23 +547,6 @@ String _dbTableLabel(String tableName) => switch (tableName) {
 String _formatActivity(DateTime? time) => time == null
     ? 'No activity'
     : DateFormat('MMM d, yyyy HH:mm').format(time);
-
-String formatByteSize(int bytes) {
-  if (bytes <= 0) return '0 B';
-  if (bytes < 1024) return '$bytes B';
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  var value = bytes / 1024;
-  var unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit++;
-  }
-  final rounded = value.toStringAsFixed(1);
-  final text = rounded.endsWith('.0')
-      ? rounded.substring(0, rounded.length - 2)
-      : rounded;
-  return '$text ${units[unit]}';
-}
 
 class _UsersSection extends StatelessWidget {
   const _UsersSection({
