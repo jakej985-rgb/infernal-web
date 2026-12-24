@@ -13,7 +13,13 @@ const configPath = process.argv[2]
   ? path.resolve(process.argv[2])
   : path.join(ROOT_DIR, "supabase/config.toml");
 const REQUIRED_LOCAL_REDIRECT = "http://localhost:3000/**";
-const LOOPBACK_TARGETS = ["localhost", "127.0.0.1", "[::1]"];
+const LOOPBACK_TARGETS = [
+  "localhost",
+  "127.0.0.1",
+  "[::1]",
+  "[0:0:0:0:0:0:0:1]",
+  "[::ffff:7f00:1]",
+];
 
 function stripTomlComment(line) {
   let quote = null;
@@ -125,6 +131,17 @@ function wildcardPatternMatches(pattern, candidate) {
   return new RegExp(`^${body}$`).test(candidate);
 }
 
+function normalizeIPv6Host(host) {
+  if (!host.startsWith("[") || !host.endsWith("]") || host.includes("*")) {
+    return host;
+  }
+  try {
+    return new URL(`http://${host}/`).hostname;
+  } catch {
+    return host;
+  }
+}
+
 function isWildcardLoopbackRedirect(pattern) {
   const value = pattern.trim().toLowerCase();
   const schemeEnd = value.indexOf("://");
@@ -144,9 +161,12 @@ function isWildcardLoopbackRedirect(pattern) {
   } else {
     host = hostPort.split(":")[0];
   }
+  const normalizedHost = normalizeIPv6Host(host);
   const hostCanMatchLoopback =
-    host.endsWith(".localhost") ||
-    LOOPBACK_TARGETS.some((target) => wildcardPatternMatches(host, target));
+    normalizedHost.endsWith(".localhost") ||
+    LOOPBACK_TARGETS.some((target) =>
+      wildcardPatternMatches(normalizedHost, target),
+    );
   return hostCanMatchLoopback && hostPort.includes("*");
 }
 
