@@ -32,7 +32,10 @@ function json(body: unknown, status = 200): Response {
 }
 
 function getSecretKey(): Buffer {
-  const keyBase = Deno.env.get("SMTP_ENCRYPTION_KEY") || "infernal-ink-steel-suite-salt-key";
+  const keyBase = (Deno.env.get("PLATFORM_SMTP_ENCRYPTION_KEY") ?? "").trim();
+  if (!keyBase) {
+    throw new Error("Platform SMTP encryption key is not configured on the server.");
+  }
   return crypto.createHash("sha256").update(keyBase).digest();
 }
 

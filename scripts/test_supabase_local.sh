@@ -7,8 +7,18 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SUPABASE_VERSION="${SUPABASE_VERSION:-3.7.0}"
 SUPABASE=(npx --yes "supabase@${SUPABASE_VERSION}")
 
+FUNCTIONS_ENV="${ROOT_DIR}/supabase/functions/.env"
+CREATED_FUNCTIONS_ENV=0
+if [ ! -f "${FUNCTIONS_ENV}" ]; then
+  printf 'PLATFORM_SMTP_ENCRYPTION_KEY=local-platform-smtp-test-key\n' > "${FUNCTIONS_ENV}"
+  CREATED_FUNCTIONS_ENV=1
+fi
+
 cleanup() {
   "${SUPABASE[@]}" stop --workdir "${ROOT_DIR}" --no-backup >/dev/null 2>&1 || true
+  if [ "${CREATED_FUNCTIONS_ENV}" = "1" ]; then
+    rm -f "${FUNCTIONS_ENV}"
+  fi
 }
 trap cleanup EXIT
 

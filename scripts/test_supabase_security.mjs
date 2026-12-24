@@ -64,6 +64,7 @@ if (
 
 const runId = crypto.randomBytes(4).toString("hex");
 const tag = `reltest-${runId}`;
+const platformSmtpPassword = `SmtpPass!${runId}-Aa1`;
 const orgA = `${tag}-org-a`;
 const orgB = `${tag}-org-b`;
 const orgC = `${tag}-org-c`;
@@ -2178,7 +2179,7 @@ async function main() {
     host: "127.0.0.1",
     port: 70000,
     user: "sender@example.test",
-    password: "SuperSecret123!",
+    password: platformSmtpPassword,
   });
   check(
     "platform email validates the SMTP port",
@@ -2202,7 +2203,7 @@ async function main() {
     host: "127.0.0.1",
     port: 1,
     user: "sender@example.test",
-    password: "SuperSecret123!",
+    password: platformSmtpPassword,
   });
   check(
     "platform admin can save SMTP settings",
@@ -2234,7 +2235,7 @@ async function main() {
     savedSecrets.length === 1 &&
       typeof savedSecrets[0].smtp_password === "string" &&
       savedSecrets[0].smtp_password.includes(":") &&
-      savedSecrets[0].smtp_password !== "SuperSecret123!",
+      savedSecrets[0].smtp_password !== platformSmtpPassword,
     savedSecrets,
   );
 
