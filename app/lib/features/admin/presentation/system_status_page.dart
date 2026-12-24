@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../shared/config/app_version.dart';
 import '../../../shared/config/supabase_config.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
@@ -181,7 +182,12 @@ class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
                 ? SupabaseConfig.url
                 : 'Not configured',
           ),
-          const _InfoRow(label: 'Platform Version', value: 'v1.0.3 (Flutter Web)'),
+          _InfoRow(
+            label: 'Platform Version',
+            value: AppVersion.value.isEmpty
+                ? 'unknown (Flutter Web)'
+                : 'v${AppVersion.value} (Flutter Web)',
+          ),
           const _InfoRow(label: 'Spirit Sync Mode', value: 'Offline-First + Cloud Hybrid'),
           const SizedBox(height: InfernalSpacing.lg),
           Center(
