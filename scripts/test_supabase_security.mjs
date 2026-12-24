@@ -963,6 +963,68 @@ async function main() {
     anonDbStats,
   );
 
+  // Database usage must count deleted rows and last activity from the same
+  // single pass over each table (migration 32).
+  const dbStatsDeletedOrg = `${tag}-org-db-deleted`;
+  createdOrgIds.add(dbStatsDeletedOrg);
+  await insertService("organizations", {
+    id: dbStatsDeletedOrg,
+    name: `Org DB Deleted ${runId}`,
+  });
+  await insertService("settings", {
+    org_id: dbStatsDeletedOrg,
+    shop_name: `Org DB Deleted Shop ${runId}`,
+    created_at: "2026-01-01T03:04:05.000Z",
+    updated_at: "2026-01-01T03:04:05.000Z",
+  });
+  const dbStatsDeletedUserId = crypto.randomUUID();
+  createdUserProfileIds.add(dbStatsDeletedUserId);
+  await insertService("users", {
+    id: dbStatsDeletedUserId,
+    org_id: dbStatsDeletedOrg,
+    email: `${tag}-db-deleted@example.com`,
+    username: `db-deleted-${runId}`,
+    display_name: "DB Deleted User",
+    role: "artist",
+    is_deleted: true,
+    created_at: "2026-01-02T03:04:05.000Z",
+    updated_at: "2026-01-03T03:04:05.000Z",
+  });
+  const suDbStatsDeleted = await userRest(
+    "POST",
+    "rpc/platform_shop_db_stats",
+    users.su.token,
+    { body: { p_org_id: dbStatsDeletedOrg } },
+  );
+  const suDbTablesDeleted = Array.isArray(suDbStatsDeleted.data?.tables)
+    ? suDbStatsDeleted.data.tables
+    : [];
+  const deletedUserTable = suDbTablesDeleted.find(
+    (row) => row.table_name === "users",
+  );
+  const deletedSettingsTable = suDbTablesDeleted.find(
+    (row) => row.table_name === "settings",
+  );
+  check(
+    "shop database usage counts deleted rows and last activity",
+    suDbStatsDeleted.status === 200 &&
+      Number(suDbStatsDeleted.data?.total_rows) === 2 &&
+      Number(suDbStatsDeleted.data?.total_deleted) === 1 &&
+      Number(suDbStatsDeleted.data?.total_bytes) > 0 &&
+      Number(deletedUserTable?.row_count) === 1 &&
+      Number(deletedUserTable?.deleted_count) === 1 &&
+      Number(deletedUserTable?.size_bytes) > 0 &&
+      String(deletedUserTable?.last_activity || "").startsWith(
+        "2026-01-03T03:04:05",
+      ) &&
+      Number(deletedSettingsTable?.row_count) === 1 &&
+      Number(deletedSettingsTable?.deleted_count) === 0 &&
+      String(suDbStatsDeleted.data?.last_activity || "").startsWith(
+        "2026-01-03T03:04:05",
+      ),
+    suDbStatsDeleted,
+  );
+
   // Platform admin shop view: user access actions (migration 26).
   const shopUserAction = (user, body) =>
     userRest("POST", "rpc/platform_update_shop_user", user.token, { body });
