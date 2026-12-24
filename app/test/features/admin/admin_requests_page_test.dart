@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:infernal_ink_steel/features/admin/data/platform_admin_providers.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/admin_requests_page.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
@@ -74,6 +76,23 @@ class _SuRequestsAuthService extends AuthService {
   }
 }
 
+class _FakePlatformEmailActions extends PlatformEmailActions {
+  _FakePlatformEmailActions(this.result);
+
+  final PlatformEmailSendResult result;
+  final List<({String to, String subject, String text})> sent = [];
+
+  @override
+  Future<PlatformEmailSendResult> sendEmail({
+    required String to,
+    required String subject,
+    required String text,
+  }) async {
+    sent.add((to: to, subject: subject, text: text));
+    return result;
+  }
+}
+
 void main() {
   test('buildClaimLink builds a direct claim URL without a hash route', () {
     final link = buildClaimLink(
@@ -122,6 +141,78 @@ void main() {
     expect(shareSize.width, greaterThan(shareSize.height));
     expect(shareSize.height, lessThan(100));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('email invite falls back to system email when no connection exists', (
+    tester,
+  ) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final actions = _FakePlatformEmailActions(
+      const PlatformEmailSendResult(sent: false, fallback: 'system'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authServiceProvider.overrideWith(() => _SuRequestsAuthService()),
+          platformEmailActionsProvider.overrideWithValue(actions),
+        ],
+        child: const MaterialApp(home: AdminRequestsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('EMAIL INVITE'));
+    await tester.tap(find.text('EMAIL INVITE'));
+    await tester.pumpAndSettle();
+
+    expect(actions.sent, hasLength(1));
+    expect(actions.sent.single.to, 'kibblestattoosnbits@gmail.com');
+    expect(actions.sent.single.subject, contains('Kibblestattoosnbits Shop'));
+    expect(
+      find.textContaining('No SMTP connection. Opening system email'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('email invite sends through SMTP when connected', (tester) async {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    final actions = _FakePlatformEmailActions(
+      const PlatformEmailSendResult(sent: true, fallback: 'system'),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authServiceProvider.overrideWith(() => _SuRequestsAuthService()),
+          platformEmailActionsProvider.overrideWithValue(actions),
+        ],
+        child: const MaterialApp(home: AdminRequestsPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('EMAIL INVITE'));
+    await tester.tap(find.text('EMAIL INVITE'));
+    await tester.pumpAndSettle();
+
+    expect(actions.sent, hasLength(1));
+    expect(find.text('Invitation email sent. Claim link copied.'), findsOneWidget);
+    expect(find.textContaining('No SMTP connection'), findsNothing);
   });
 
   testWidgets('refreshes an expired invite link', (tester) async {

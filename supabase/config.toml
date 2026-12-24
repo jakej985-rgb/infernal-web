@@ -42,6 +42,12 @@ verify_jwt = true
 [functions.shop-user-auth-help]
 verify_jwt = true
 
+# Platform admin email sender. Callers must be active platform admins (role
+# su). It saves and tests SMTP settings and sends invite email, or returns a
+# system email fallback when no connection is set up.
+[functions.platform-email]
+verify_jwt = true
+
 # Password recovery update. The caller must have a valid recovery session;
 # the function checks the password rule on the server before updating.
 [functions.update-recovery-password]
