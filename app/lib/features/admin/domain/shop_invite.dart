@@ -2,6 +2,13 @@
 /// flow. An approved invite link is valid for seven days from approval.
 const Duration shopInviteLifetime = Duration(days: 7);
 
+/// Claimed requests leave review lists because the shop now appears on the
+/// Shops page.
+const String claimedShopRequestStatus = 'claimed';
+
+bool isVisibleShopRequestStatus(String? status) =>
+    status != claimedShopRequestStatus;
+
 DateTime? shopInviteExpiresAt(DateTime? approvedAt, {DateTime? requestedAt}) {
   final start = approvedAt ?? requestedAt;
   return start?.toUtc().add(shopInviteLifetime);
