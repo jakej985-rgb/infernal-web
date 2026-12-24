@@ -11,9 +11,19 @@ import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
 import 'platform_shop_detail_page.dart';
 
+enum _ShopSort {
+  newestFirst('Newest first'),
+  largestDatabase('Largest database first'),
+  smallestDatabase('Smallest database first');
+
+  const _ShopSort(this.label);
+
+  final String label;
+}
+
 /// Existing shops for platform admins (role su). New and pending shop requests
 /// stay on the separate Shop Requests page. Tapping a shop opens the read-only
-/// shop detail page.
+/// shop detail page. The list can be sorted by total database size.
 class PlatformShopsPage extends ConsumerStatefulWidget {
   const PlatformShopsPage({super.key});
 
@@ -22,6 +32,23 @@ class PlatformShopsPage extends ConsumerStatefulWidget {
 }
 
 class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
+  final ScrollController _scrollController = ScrollController();
+  _ShopSort _sort = _ShopSort.newestFirst;
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _setSort(_ShopSort value) {
+    if (value == _sort) return;
+    setState(() => _sort = value);
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
   Future<void> _refresh() async {
     ref.invalidate(platformShopsProvider);
     ref.invalidate(platformShopDbStatsProvider);
@@ -40,6 +67,34 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
     );
     if (!mounted) return;
     await _refresh();
+  }
+
+  List<PlatformShop> _orderedShops(List<PlatformShop> shops) {
+    if (_sort == _ShopSort.newestFirst) return shops;
+    final statsByShop = <String, AsyncValue<PlatformShopDbStats>>{
+      for (final shop in shops)
+        shop.id: ref.watch(platformShopDbStatsProvider(shop.id)),
+    };
+    int? sizeOf(PlatformShop shop) {
+      final stats = statsByShop[shop.id];
+      if (stats == null || stats.hasError) return null;
+      return stats.value?.totalBytes;
+    }
+
+    final entries = shops.indexed.toList();
+    entries.sort((a, b) {
+      final aSize = sizeOf(a.$2);
+      final bSize = sizeOf(b.$2);
+      if (aSize != null && bSize == null) return -1;
+      if (aSize == null && bSize != null) return 1;
+      if (aSize != null && bSize != null && aSize != bSize) {
+        return _sort == _ShopSort.largestDatabase
+            ? bSize.compareTo(aSize)
+            : aSize.compareTo(bSize);
+      }
+      return a.$1.compareTo(b.$1);
+    });
+    return [for (final (_, shop) in entries) shop];
   }
 
   @override
@@ -99,41 +154,53 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
             );
           }
 
-          return RefreshIndicator(
-            color: InfernalColors.blood,
-            backgroundColor: InfernalColors.surface,
-            onRefresh: _refresh,
-            child: ListView.separated(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.all(InfernalSpacing.md),
-              itemCount: shops.length + 1,
-              separatorBuilder: (_, _) =>
-                  const SizedBox(height: InfernalSpacing.sm),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.only(
-                      bottom: InfernalSpacing.xs,
-                    ),
-                    child: Text(
-                      shops.length == 1
-                          ? '1 existing shop · tap to view'
-                          : '${shops.length} existing shops · tap to view',
-                      style: const TextStyle(
-                        color: InfernalColors.textMuted,
-                        fontSize: 12,
-                        letterSpacing: 0.5,
-                      ),
-                    ),
-                  );
-                }
-                final shop = shops[index - 1];
-                return _ShopCard(
-                  shop: shop,
-                  onTap: () => _openShop(shop),
-                );
-              },
-            ),
+          final orderedShops = _orderedShops(shops);
+          return Column(
+            children: [
+              if (orderedShops.length > 1)
+                _ShopSortBar(sort: _sort, onChanged: _setSort),
+              Expanded(
+                child: RefreshIndicator(
+                  color: InfernalColors.blood,
+                  backgroundColor: InfernalColors.surface,
+                  onRefresh: _refresh,
+                  child: ListView.separated(
+                    controller: _scrollController,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(InfernalSpacing.md),
+                    itemCount: orderedShops.length + 1,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: InfernalSpacing.sm),
+                    itemBuilder: (context, index) {
+                      if (index == 0) {
+                        return Padding(
+                          padding: const EdgeInsets.only(
+                            bottom: InfernalSpacing.xs,
+                          ),
+                          child: Text(
+                            orderedShops.length == 1
+                                ? '1 existing shop · tap to view'
+                                : '${orderedShops.length} existing shops · '
+                                    'tap to view',
+                            style: const TextStyle(
+                              color: InfernalColors.textMuted,
+                              fontSize: 12,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        );
+                      }
+                      final shop = orderedShops[index - 1];
+                      return _ShopCard(
+                        key: ValueKey(shop.id),
+                        shop: shop,
+                        onTap: () => _openShop(shop),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
           );
         },
         loading: () => const Center(
@@ -164,8 +231,83 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
   }
 }
 
+class _ShopSortBar extends StatelessWidget {
+  const _ShopSortBar({required this.sort, required this.onChanged});
+
+  final _ShopSort sort;
+  final ValueChanged<_ShopSort> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        0,
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 340),
+          child: Row(
+            children: [
+              const Text(
+                'SORT',
+                style: TextStyle(
+                  color: InfernalColors.textMuted,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 1,
+                ),
+              ),
+              const SizedBox(width: InfernalSpacing.sm),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: InfernalSpacing.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: InfernalColors.surface,
+                    borderRadius: BorderRadius.circular(InfernalRadius.md),
+                    border: Border.all(color: InfernalColors.divider),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<_ShopSort>(
+                      key: const Key('shops-sort-dropdown'),
+                      value: sort,
+                      isDense: true,
+                      isExpanded: true,
+                      dropdownColor: InfernalColors.surface,
+                      borderRadius: BorderRadius.circular(InfernalRadius.md),
+                      style: const TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 13,
+                      ),
+                      items: [
+                        for (final option in _ShopSort.values)
+                          DropdownMenuItem<_ShopSort>(
+                            value: option,
+                            child: Text(option.label),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) onChanged(value);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ShopCard extends ConsumerWidget {
-  const _ShopCard({required this.shop, required this.onTap});
+  const _ShopCard({super.key, required this.shop, required this.onTap});
 
   final PlatformShop shop;
   final VoidCallback onTap;
