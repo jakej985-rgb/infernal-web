@@ -100,16 +100,18 @@ class PlatformShopUser {
       };
 }
 
-/// Row counts for one org-scoped table in a shop.
+/// Row counts and stored size for one org-scoped table in a shop.
 class PlatformShopTableStats {
   final String tableName;
   final int rowCount;
+  final int sizeBytes;
   final int deletedCount;
   final DateTime? lastActivity;
 
   const PlatformShopTableStats({
     required this.tableName,
     this.rowCount = 0,
+    this.sizeBytes = 0,
     this.deletedCount = 0,
     this.lastActivity,
   });
@@ -119,22 +121,26 @@ class PlatformShopTableStats {
     return PlatformShopTableStats(
       tableName: name is String ? name : '',
       rowCount: (json['row_count'] as num?)?.toInt() ?? 0,
+      sizeBytes: (json['size_bytes'] as num?)?.toInt() ?? 0,
       deletedCount: (json['deleted_count'] as num?)?.toInt() ?? 0,
       lastActivity: _parseTime(json['last_activity']),
     );
   }
 }
 
-/// Database usage for one shop, from platform_shop_db_stats (migration 25).
+/// Database usage for one shop, from platform_shop_db_stats (migrations 25
+/// and 30).
 class PlatformShopDbStats {
   final List<PlatformShopTableStats> tables;
   final int totalRows;
+  final int totalBytes;
   final int totalDeleted;
   final DateTime? lastActivity;
 
   const PlatformShopDbStats({
     this.tables = const [],
     this.totalRows = 0,
+    this.totalBytes = 0,
     this.totalDeleted = 0,
     this.lastActivity,
   });
@@ -154,6 +160,7 @@ class PlatformShopDbStats {
     return PlatformShopDbStats(
       tables: tables,
       totalRows: (json['total_rows'] as num?)?.toInt() ?? 0,
+      totalBytes: (json['total_bytes'] as num?)?.toInt() ?? 0,
       totalDeleted: (json['total_deleted'] as num?)?.toInt() ?? 0,
       lastActivity: _parseTime(json['last_activity']),
     );
@@ -419,9 +426,10 @@ final platformShopUsersProvider =
   return users;
 });
 
-/// Database usage for one shop: row counts per org-scoped table, deleted row
-/// counts and the newest activity date. Readable by platform admins through
-/// the platform_shop_db_stats RPC (migration 25).
+/// Database usage for one shop: row counts, stored sizes and deleted row
+/// counts per org-scoped table, plus the newest activity date. Readable by
+/// platform admins through the platform_shop_db_stats RPC (migrations 25 and
+/// 30).
 final platformShopDbStatsProvider =
     FutureProvider.family<PlatformShopDbStats, String>((ref, shopId) async {
   final data = await sb.Supabase.instance.client.rpc(
