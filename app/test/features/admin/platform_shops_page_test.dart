@@ -10,6 +10,7 @@ import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:infernal_ink_steel/shared/domain/enums.dart';
 import 'package:infernal_ink_steel/shared/domain/user.dart';
 import 'package:infernal_ink_steel/shared/presentation/widgets/neon_plate.dart';
+import 'package:infernal_ink_steel/shared/util/byte_size_format.dart';
 
 class _FakeAuthService extends AuthService {
   _FakeAuthService(this.role);
@@ -66,6 +67,13 @@ class _FakeShopActions extends PlatformShopActions {
 }
 
 Finder _inUserCard(String name, String text) => find.descendant(
+      of: find
+          .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
+          .first,
+      matching: find.text(text),
+    );
+
+Finder _inShopCard(String name, String text) => find.descendant(
       of: find
           .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
           .first,
@@ -139,6 +147,8 @@ Future<void> _pumpPage(
   required _FakeShopActions actions,
   Map<String, List<PlatformShopUser>> usersByShop = const {},
   Map<String, PlatformShopDbStats> dbStatsByShop = const {},
+  Set<String> failingDbStats = const {},
+  Future<PlatformShopDbStats> Function(String shopId)? loadDbStats,
   UserRole role = UserRole.su,
 }) async {
   tester.view.physicalSize = const Size(1080, 2400);
@@ -154,10 +164,14 @@ Future<void> _pumpPage(
         platformShopUsersProvider.overrideWith(
           (ref, shopId) async => usersByShop[shopId] ?? const [],
         ),
-        platformShopDbStatsProvider.overrideWith(
-          (ref, shopId) async =>
-              dbStatsByShop[shopId] ?? const PlatformShopDbStats(),
-        ),
+        platformShopDbStatsProvider.overrideWith((ref, shopId) async {
+          if (failingDbStats.contains(shopId)) {
+            throw Exception('stats failed');
+          }
+          final loader = loadDbStats;
+          if (loader != null) return loader(shopId);
+          return dbStatsByShop[shopId] ?? const PlatformShopDbStats();
+        }),
       ],
       child: const MaterialApp(home: PlatformShopsPage()),
     ),
@@ -227,6 +241,8 @@ void main() {
     expect(find.text('Mystic'), findsOneWidget);
     expect(find.text('TEST'), findsOneWidget);
     expect(find.text('Shop ID: mystic'), findsOneWidget);
+    expect(_inShopCard('Mystic', 'Database size: 5 MB'), findsOneWidget);
+    expect(_inShopCard('TEST', 'Database size: 0 B'), findsOneWidget);
     expect(find.text('VIEW SHOP'), findsNWidgets(2));
     expect(find.text('VIEW / EDIT SHOP'), findsNothing);
 
@@ -270,6 +286,73 @@ void main() {
     expect(find.text('3 rows · 1 deleted'), findsOneWidget);
     expect(find.text('5 MB'), findsOneWidget);
     expect(find.text('No activity'), findsOneWidget);
+  });
+
+  testWidgets('shows unavailable when a shop database size fails to load', (
+    tester,
+  ) async {
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      failingDbStats: {'mystic'},
+    );
+
+    expect(_inShopCard('Mystic', 'Database size: unavailable'), findsOneWidget);
+    expect(_inShopCard('TEST', 'Database size: 0 B'), findsOneWidget);
+  });
+
+  testWidgets('shows loading while shop database size loads', (
+    tester,
+  ) async {
+    final mysticStats = Completer<PlatformShopDbStats>();
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      loadDbStats: (shopId) => shopId == 'mystic'
+          ? mysticStats.future
+          : Future.value(const PlatformShopDbStats(totalBytes: 1024)),
+    );
+
+    expect(_inShopCard('Mystic', 'Database size: loading...'), findsOneWidget);
+    expect(_inShopCard('TEST', 'Database size: 1 KB'), findsOneWidget);
+
+    mysticStats.complete(const PlatformShopDbStats(totalBytes: 1536));
+    await tester.pumpAndSettle();
+    expect(_inShopCard('Mystic', 'Database size: 1.5 KB'), findsOneWidget);
+  });
+
+  testWidgets('reloads shop database sizes on refresh and after shop detail', (
+    tester,
+  ) async {
+    var loads = 0;
+    const sizes = [1024, 2048, 3072];
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      loadDbStats: (shopId) async {
+        if (shopId != 'mystic') return const PlatformShopDbStats();
+        final size = sizes[loads < sizes.length ? loads : sizes.length - 1];
+        loads += 1;
+        return PlatformShopDbStats(totalBytes: size);
+      },
+    );
+
+    expect(_inShopCard('Mystic', 'Database size: 1 KB'), findsOneWidget);
+    expect(loads, 1);
+
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(_inShopCard('Mystic', 'Database size: 2 KB'), findsOneWidget);
+    expect(loads, 2);
+
+    await tester.tap(find.text('Mystic'));
+    await tester.pumpAndSettle();
+    expect(find.text('SHOP DETAILS'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    expect(_inShopCard('Mystic', 'Database size: 3 KB'), findsOneWidget);
+    expect(loads, 3);
   });
 
   test('formats database byte sizes', () {
