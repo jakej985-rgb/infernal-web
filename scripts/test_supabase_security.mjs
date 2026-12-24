@@ -874,7 +874,7 @@ async function main() {
     artistCrossUsers,
   );
 
-  // Platform admin shop view: database usage per shop (migration 25).
+  // Platform admin shop view: database usage per shop (migrations 25 and 30).
   const suDbStatsA = await userRest(
     "POST",
     "rpc/platform_shop_db_stats",
@@ -891,16 +891,28 @@ async function main() {
     suDbStatsA.status === 200 &&
       Number(suDbStatsA.data?.total_rows) === 6 &&
       Number(suDbStatsA.data?.total_deleted) === 0 &&
+      Number(suDbStatsA.data?.total_bytes) > 0 &&
       Number(suDbTable("users")?.row_count) === 3 &&
+      Number(suDbTable("users")?.size_bytes) > 0 &&
       Number(suDbTable("clients")?.row_count) === 2 &&
-      Number(suDbTable("settings")?.row_count) === 1,
+      Number(suDbTable("clients")?.size_bytes) > 0 &&
+      Number(suDbTable("settings")?.row_count) === 1 &&
+      Number(suDbTable("settings")?.size_bytes) > 0,
     suDbStatsA,
   );
   check(
     "shop database usage has no raw client rows",
     suDbTablesA.every((row) => Object.keys(row).sort().join(",") ===
-      "deleted_count,last_activity,row_count,table_name"),
+      "deleted_count,last_activity,row_count,size_bytes,table_name"),
     suDbTablesA,
+  );
+  check(
+    "shop database usage size total matches table sizes",
+    Number(suDbStatsA.data?.total_bytes) === suDbTablesA.reduce(
+      (sum, row) => sum + Number(row.size_bytes || 0),
+      0,
+    ),
+    suDbStatsA,
   );
   const suDbStatsB = await userRest(
     "POST",
