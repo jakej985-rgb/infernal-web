@@ -1,15 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:uuid/uuid.dart';
 
+import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_helper.dart';
+import '../data/platform_admin_providers.dart';
 import '../domain/shop_invite.dart';
 
 /// Builds the direct claim URL. The app router serves this path after a
@@ -68,15 +71,12 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
         'approved_at': DateTime.now().toUtc().toIso8601String(),
       });
 
-      if (mounted) {
-        _copyLink(requestId, inviteToken);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Invitation created & claim link copied to clipboard!'),
-            backgroundColor: InfernalColors.success,
-          ),
-        );
-      }
+      await _resendInviteEmail(
+        email: email,
+        shopName: finalShopName,
+        id: requestId,
+        token: inviteToken,
+      );
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -284,7 +284,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
   }) async {
     final token = await _refreshInviteToken(requestId);
     if (token == null || !mounted) return;
-    _resendInviteEmail(
+    await _resendInviteEmail(
       email: email,
       shopName: shopName,
       id: requestId,
@@ -296,12 +296,15 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
     return buildClaimLink(Uri.base, id, token);
   }
 
-  void _resendInviteEmail({
+  /// Sends the invite through the platform SMTP server when one is
+  /// connected. With no SMTP or Google connection, or when SMTP fails, the
+  /// invite falls back to the system email app.
+  Future<void> _resendInviteEmail({
     required String email,
     required String shopName,
     required String id,
     required String token,
-  }) {
+  }) async {
     final claimLink = _claimLink(id, token);
 
     final subject = 'Infernal Ink & Steel - Sanctuary Setup Invitation: $shopName';
@@ -313,7 +316,46 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
         'Regards,\n'
         'Arch-Admin';
 
-    _copyLink(id, token);
+    var sentBySmtp = false;
+    String? sendError;
+    try {
+      final result = await ref.read(platformEmailActionsProvider).sendEmail(
+            to: email,
+            subject: subject,
+            text: body,
+          );
+      sentBySmtp = result.sent;
+      sendError = result.error;
+    } catch (e) {
+      sendError = e.toString().replaceFirst('Exception: ', '');
+    }
+
+    try {
+      await Clipboard.setData(ClipboardData(text: claimLink));
+    } catch (_) {
+      // The clipboard is not available in some hosts and tests.
+    }
+    if (!mounted) return;
+
+    if (sentBySmtp) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Invitation email sent. Claim link copied.'),
+          backgroundColor: InfernalColors.success,
+        ),
+      );
+      return;
+    }
+
+    final message = sendError == null || sendError.isEmpty
+        ? 'No SMTP connection. Opening system email and copying the claim link.'
+        : 'SMTP send failed: $sendError. Opening system email.';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: InfernalColors.warning,
+      ),
+    );
     openMailto(to: email, subject: subject, body: body);
   }
 
@@ -355,6 +397,13 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
         centerTitle: true,
+        actions: [
+          IconButton(
+            tooltip: 'Email settings',
+            icon: const Icon(Icons.mark_email_read_outlined),
+            onPressed: () => context.go(AppRoutes.platformEmail),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: InfernalColors.blood,
