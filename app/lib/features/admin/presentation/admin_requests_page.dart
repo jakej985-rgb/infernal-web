@@ -287,8 +287,8 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
           ),
         ],
       ),
-    );
-    if (confirmed != true || !mounted) return;
+    ) ?? false;
+    if (!confirmed || !mounted) return;
     try {
       await ref.read(authServiceProvider.notifier).cancelShopRequest(requestId);
       if (mounted) {

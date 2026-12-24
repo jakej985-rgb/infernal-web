@@ -4021,6 +4021,7 @@ async function main() {
   const rollbackRequestId = crypto.randomUUID();
   createdRequestIds.add(rollbackRequestId);
   const rollbackToken = crypto.randomUUID();
+  const rollbackPass = `RollbackPass!${runId}`;
   const createRollback = await userRest(
     "POST",
     "requests",
@@ -4051,7 +4052,7 @@ async function main() {
     action: "claim",
     requestId: rollbackRequestId,
     inviteToken: rollbackToken,
-    password: `RollbackPass!${runId}`,
+    password: rollbackPass,
   });
   check("claim with duplicate email fails", rollbackClaim.status >= 400, rollbackClaim);
   const rollbackAfter = await serviceRows(
@@ -4117,7 +4118,7 @@ async function main() {
     action: "claim",
     requestId: rollbackRequestId,
     inviteToken: rollbackToken,
-    password: `RollbackPass!${runId}`,
+    password: rollbackPass,
   });
   check(
     "cancelled invite cannot be claimed",
