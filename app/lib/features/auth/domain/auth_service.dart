@@ -268,6 +268,25 @@ class AuthService extends _$AuthService {
     }
   }
 
+  /// Cancels an approved or expired shop invite. The invite token is cleared
+  /// and the status becomes cancelled, so the claim link stops working and
+  /// the shop code can be requested or invited again.
+  Future<void> cancelShopRequest(String requestId) async {
+    final client = sb.Supabase.instance.client;
+    final rows = await client
+        .from('requests')
+        .update({
+          'status': 'cancelled',
+          'invite_token': null,
+        })
+        .eq('id', requestId)
+        .eq('status', 'approved')
+        .select('id');
+    if (rows.isEmpty) {
+      throw Exception('This invite is no longer open for cancellation.');
+    }
+  }
+
   Future<void> rejectShopRequest(String requestId) async {
     try {
       final client = sb.Supabase.instance.client;

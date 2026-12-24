@@ -443,11 +443,13 @@ final platformShopDbStatsProvider =
 });
 
 /// Shop requests, newest first. Readable by platform admins through RLS.
+/// Claimed requests are hidden because the shop is now on the Shops page.
 final platformShopRequestsProvider =
     FutureProvider<List<PlatformShopRequest>>((ref) async {
   final rows = await sb.Supabase.instance.client
       .from('requests')
       .select('id, shop_name, email, display_name, status, requested_at, approved_at')
+      .neq('status', claimedShopRequestStatus)
       .order('requested_at', ascending: false);
   return rows.map((row) {
     final data = Map<String, dynamic>.from(row);
