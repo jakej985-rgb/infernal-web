@@ -145,6 +145,7 @@ final _mysticUsers = [
 Future<void> _pumpPage(
   WidgetTester tester, {
   required _FakeShopActions actions,
+  List<PlatformShop>? shops,
   Map<String, List<PlatformShopUser>> usersByShop = const {},
   Map<String, PlatformShopDbStats> dbStatsByShop = const {},
   Set<String> failingDbStats = const {},
@@ -159,7 +160,7 @@ Future<void> _pumpPage(
     ProviderScope(
       overrides: [
         authServiceProvider.overrideWith(() => _FakeAuthService(role)),
-        platformShopsProvider.overrideWith((ref) async => _shops),
+        platformShopsProvider.overrideWith((ref) async => shops ?? _shops),
         platformShopActionsProvider.overrideWithValue(actions),
         platformShopUsersProvider.overrideWith(
           (ref, shopId) async => usersByShop[shopId] ?? const [],
@@ -176,6 +177,25 @@ Future<void> _pumpPage(
       child: const MaterialApp(home: PlatformShopsPage()),
     ),
   );
+  await tester.pumpAndSettle();
+}
+
+double _shopTop(WidgetTester tester, String name) =>
+    tester.getTopLeft(find.text(name)).dy;
+
+void _expectShopOrder(WidgetTester tester, List<String> names) {
+  for (var i = 0; i < names.length - 1; i++) {
+    expect(
+      _shopTop(tester, names[i]),
+      lessThan(_shopTop(tester, names[i + 1])),
+    );
+  }
+}
+
+Future<void> _selectShopSort(WidgetTester tester, String label) async {
+  await tester.tap(find.byKey(const Key('shops-sort-dropdown')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
   await tester.pumpAndSettle();
 }
 
@@ -286,6 +306,140 @@ void main() {
     expect(find.text('3 rows · 1 deleted'), findsOneWidget);
     expect(find.text('5 MB'), findsOneWidget);
     expect(find.text('No activity'), findsOneWidget);
+  });
+
+  testWidgets('sorts shops by total database size in both directions', (
+    tester,
+  ) async {
+    final shops = [
+      PlatformShop(id: 'alpha', name: 'Alpha', createdAt: DateTime(2026, 1, 3)),
+      PlatformShop(id: 'bravo', name: 'Bravo', createdAt: DateTime(2026, 1, 2)),
+      PlatformShop(
+        id: 'charlie',
+        name: 'Charlie',
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    ];
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      shops: shops,
+      dbStatsByShop: {
+        'alpha': const PlatformShopDbStats(totalBytes: 1024 * 1024),
+        'bravo': const PlatformShopDbStats(totalBytes: 5 * 1024 * 1024),
+        'charlie': const PlatformShopDbStats(totalBytes: 2048),
+      },
+    );
+
+    // Newest first by default.
+    _expectShopOrder(tester, ['Alpha', 'Bravo', 'Charlie']);
+
+    await _selectShopSort(tester, 'Largest database first');
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
+    expect(_inShopCard('Bravo', 'Database size: 5 MB'), findsOneWidget);
+
+    // Refresh keeps the selected sort.
+    await tester.tap(find.byTooltip('Refresh'));
+    await tester.pumpAndSettle();
+    expect(find.text('Largest database first'), findsOneWidget);
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
+
+    // Returning from shop detail keeps the selected sort.
+    await tester.tap(find.text('Bravo'));
+    await tester.pumpAndSettle();
+    expect(find.text('SHOP DETAILS'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Largest database first'), findsOneWidget);
+    _expectShopOrder(tester, ['Bravo', 'Alpha', 'Charlie']);
+
+    await _selectShopSort(tester, 'Smallest database first');
+    _expectShopOrder(tester, ['Charlie', 'Alpha', 'Bravo']);
+
+    await _selectShopSort(tester, 'Newest first');
+    _expectShopOrder(tester, ['Alpha', 'Bravo', 'Charlie']);
+  });
+
+  testWidgets('keeps shops without a database size at the end of size sorts', (
+    tester,
+  ) async {
+    final pending = Completer<PlatformShopDbStats>();
+    final shops = [
+      PlatformShop(id: 'tiny', name: 'Tiny', createdAt: DateTime(2026, 1, 4)),
+      PlatformShop(id: 'huge', name: 'Huge', createdAt: DateTime(2026, 1, 3)),
+      PlatformShop(
+        id: 'broken',
+        name: 'Broken',
+        createdAt: DateTime(2026, 1, 2),
+      ),
+      PlatformShop(
+        id: 'pending',
+        name: 'Pending',
+        createdAt: DateTime(2026, 1, 1),
+      ),
+    ];
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      shops: shops,
+      failingDbStats: {'broken'},
+      loadDbStats: (shopId) {
+        if (shopId == 'pending') return pending.future;
+        final bytes = switch (shopId) {
+          'huge' => 9 * 1024 * 1024,
+          'tiny' => 1024,
+          _ => 0,
+        };
+        return Future.value(PlatformShopDbStats(totalBytes: bytes));
+      },
+    );
+
+    expect(_inShopCard('Broken', 'Database size: unavailable'), findsOneWidget);
+    expect(_inShopCard('Pending', 'Database size: loading...'), findsOneWidget);
+
+    await _selectShopSort(tester, 'Largest database first');
+    _expectShopOrder(tester, ['Huge', 'Tiny', 'Broken', 'Pending']);
+
+    pending.complete(const PlatformShopDbStats(totalBytes: 20 * 1024 * 1024));
+    await tester.pumpAndSettle();
+    _expectShopOrder(tester, ['Pending', 'Huge', 'Tiny', 'Broken']);
+
+    await _selectShopSort(tester, 'Smallest database first');
+    _expectShopOrder(tester, ['Tiny', 'Huge', 'Pending', 'Broken']);
+  });
+
+  testWidgets('scrolls to the top when the sort changes', (tester) async {
+    final shops = [
+      for (var i = 1; i <= 25; i++)
+        PlatformShop(
+          id: 'shop-$i',
+          name: 'Shop $i',
+          createdAt: DateTime(2026, 1, 26 - i),
+        ),
+    ];
+    await _pumpPage(
+      tester,
+      actions: _FakeShopActions(),
+      shops: shops,
+      dbStatsByShop: {
+        for (var i = 1; i <= 25; i++)
+          'shop-$i': PlatformShopDbStats(totalBytes: i * 1024 * 1024),
+      },
+    );
+
+    await tester.drag(find.byType(ListView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+      greaterThan(0),
+    );
+
+    await _selectShopSort(tester, 'Largest database first');
+    expect(
+      tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+      0,
+    );
+    _expectShopOrder(tester, ['Shop 25', 'Shop 24']);
   });
 
   testWidgets('shows unavailable when a shop database size fails to load', (
