@@ -321,6 +321,12 @@ class PlatformDashboardPage extends ConsumerWidget {
                     onTap: () => context.go(AppRoutes.platformAdmins),
                   ),
                   _ShortcutTile(
+                    title: 'Email Settings',
+                    subtitle: 'SMTP sender and system email',
+                    icon: Icons.mark_email_read_outlined,
+                    onTap: () => context.go(AppRoutes.platformEmail),
+                  ),
+                  _ShortcutTile(
                     title: 'System Status',
                     subtitle: 'Audit logs & machine health',
                     icon: Icons.analytics,

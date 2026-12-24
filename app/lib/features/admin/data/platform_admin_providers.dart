@@ -607,3 +607,154 @@ class CrashReportActions {
 
 final crashReportActionsProvider =
     Provider<CrashReportActions>((ref) => const CrashReportActions());
+
+/// Platform admin email sender settings from platform_email_settings
+/// (migration 31). When no SMTP server is connected, invite emails open in the
+/// system email app. Google is coming soon and is not set up yet.
+class PlatformEmailConfig {
+  final String? type;
+  final bool smtpConnected;
+  final String smtpHost;
+  final int smtpPort;
+  final String smtpUser;
+  final bool googleConnected;
+
+  const PlatformEmailConfig({
+    this.type,
+    this.smtpConnected = false,
+    this.smtpHost = '',
+    this.smtpPort = 587,
+    this.smtpUser = '',
+    this.googleConnected = false,
+  });
+
+  bool get smtpReady =>
+      smtpConnected && type == 'smtp' && smtpHost.isNotEmpty;
+
+  factory PlatformEmailConfig.fromRow(Map<String, dynamic> row) {
+    final type = row['type'];
+    return PlatformEmailConfig(
+      type: type is String && type.isNotEmpty ? type : null,
+      smtpConnected: row['smtp_connected'] as bool? ?? false,
+      smtpHost: row['smtp_host'] as String? ?? '',
+      smtpPort: (row['smtp_port'] as num?)?.toInt() ?? 587,
+      smtpUser: row['smtp_user'] as String? ?? '',
+      googleConnected: row['google_connected'] as bool? ?? false,
+    );
+  }
+}
+
+/// Result of a platform email send attempt. When [sent] is false, the app
+/// opens the system email app ([fallback] is 'system').
+class PlatformEmailSendResult {
+  final bool sent;
+  final String fallback;
+  final String? error;
+
+  const PlatformEmailSendResult({
+    required this.sent,
+    this.fallback = 'system',
+    this.error,
+  });
+}
+
+/// Saves and tests platform SMTP settings and sends platform admin email
+/// through the platform-email Edge Function. The function checks platform
+/// admin access itself.
+class PlatformEmailActions {
+  const PlatformEmailActions();
+
+  Future<PlatformEmailConfig> fetchConfig() async {
+    final row = await sb.Supabase.instance.client
+        .from('platform_email_settings')
+        .select(
+          'type, smtp_connected, smtp_host, smtp_port, smtp_user, '
+          'google_connected',
+        )
+        .eq('id', 1)
+        .maybeSingle();
+    return row == null
+        ? const PlatformEmailConfig()
+        : PlatformEmailConfig.fromRow(Map<String, dynamic>.from(row));
+  }
+
+  Future<void> saveSmtpConfig({
+    required String host,
+    required int port,
+    required String user,
+    required String password,
+  }) async {
+    await _invoke('save-smtp', {
+      'host': host,
+      'port': port,
+      'user': user,
+      'password': password,
+    });
+  }
+
+  Future<void> testSmtpConnection({
+    required String host,
+    required int port,
+    required String user,
+    required String password,
+  }) async {
+    await _invoke('test-smtp', {
+      'host': host,
+      'port': port,
+      'user': user,
+      'password': password,
+    });
+  }
+
+  Future<void> disconnect() async {
+    await _invoke('disconnect', const {});
+  }
+
+  Future<PlatformEmailSendResult> sendEmail({
+    required String to,
+    required String subject,
+    required String text,
+  }) async {
+    final data = await _invoke('send', {
+      'to': to,
+      'subject': subject,
+      'text': text,
+    });
+    final fallback = data['fallback'];
+    final error = data['error'];
+    return PlatformEmailSendResult(
+      sent: data['sent'] == true,
+      fallback: fallback is String && fallback.isNotEmpty
+          ? fallback
+          : 'system',
+      error: error is String && error.isNotEmpty ? error : null,
+    );
+  }
+
+  Future<Map<String, dynamic>> _invoke(
+    String action,
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final response = await sb.Supabase.instance.client.functions.invoke(
+        'platform-email',
+        body: {'action': action, ...body},
+      );
+      final data = response.data;
+      return data is Map
+          ? Map<String, dynamic>.from(data)
+          : <String, dynamic>{};
+    } catch (e) {
+      throw Exception(_functionErrorMessage(e));
+    }
+  }
+}
+
+final platformEmailActionsProvider =
+    Provider<PlatformEmailActions>((ref) => const PlatformEmailActions());
+
+/// Current platform email sender configuration, readable by platform admins
+/// through RLS (migration 31).
+final platformEmailConfigProvider =
+    FutureProvider<PlatformEmailConfig>((ref) =>
+        ref.read(platformEmailActionsProvider).fetchConfig());

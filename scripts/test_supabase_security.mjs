@@ -2027,6 +2027,305 @@ async function main() {
   );
 
   // -------------------------------------------------------------------------
+  // Platform admin email settings and sender (migration 31 + platform-email).
+  // -------------------------------------------------------------------------
+  const platformEmail = (token, body) =>
+    httpJson(fnUrl("platform-email"), {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${token}` },
+      body,
+    });
+
+  const anonPlatformEmail = await httpJson(fnUrl("platform-email"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY },
+    body: {
+      action: "send",
+      to: "owner@example.com",
+      subject: "Invitation",
+      text: "Claim your shop.",
+    },
+  });
+  check(
+    "platform email rejects anonymous callers",
+    anonPlatformEmail.status === 401,
+    anonPlatformEmail,
+  );
+  const shopAdminPlatformEmail = await platformEmail(users.adminA.token, {
+    action: "send",
+    to: "owner@example.com",
+    subject: "Invitation",
+    text: "Claim your shop.",
+  });
+  check(
+    "shop admin cannot use platform email",
+    shopAdminPlatformEmail.status === 403,
+    shopAdminPlatformEmail,
+  );
+  const artistPlatformEmail = await platformEmail(users.artistA.token, {
+    action: "send",
+    to: "owner@example.com",
+    subject: "Invitation",
+    text: "Claim your shop.",
+  });
+  check(
+    "artist cannot use platform email",
+    artistPlatformEmail.status === 403,
+    artistPlatformEmail,
+  );
+
+  const anonPlatformEmailSettings = await anonRest(
+    "GET",
+    "platform_email_settings?select=*",
+  );
+  check(
+    "anon cannot read platform email settings",
+    blocked(anonPlatformEmailSettings),
+    anonPlatformEmailSettings,
+  );
+  const shopAdminPlatformEmailSettings = await userRest(
+    "GET",
+    "platform_email_settings?select=*",
+    users.adminA.token,
+  );
+  check(
+    "shop admin cannot read platform email settings",
+    blocked(shopAdminPlatformEmailSettings),
+    shopAdminPlatformEmailSettings,
+  );
+  const anonPlatformEmailSecrets = await anonRest(
+    "GET",
+    "platform_email_secrets?select=*",
+  );
+  check(
+    "anon cannot read platform email secrets",
+    blocked(anonPlatformEmailSecrets),
+    anonPlatformEmailSecrets,
+  );
+  const shopAdminPlatformEmailSecrets = await userRest(
+    "GET",
+    "platform_email_secrets?select=*",
+    users.adminA.token,
+  );
+  check(
+    "shop admin cannot read platform email secrets",
+    blocked(shopAdminPlatformEmailSecrets),
+    shopAdminPlatformEmailSecrets,
+  );
+
+  // Reset any old test config before the fallback checks.
+  const platformEmailReset = await platformEmail(users.su.token, {
+    action: "disconnect",
+  });
+  check(
+    "platform admin can reset platform email settings",
+    platformEmailReset.status === 200 && platformEmailReset.data?.success === true,
+    platformEmailReset,
+  );
+
+  const suPlatformSettings = await userRest(
+    "GET",
+    "platform_email_settings?select=type,smtp_connected,smtp_host,smtp_port,smtp_user,google_connected",
+    users.su.token,
+  );
+  check(
+    "platform admin sees platform email settings",
+    suPlatformSettings.status === 200 &&
+      suPlatformSettings.data.length === 1 &&
+      suPlatformSettings.data[0].type === null &&
+      suPlatformSettings.data[0].smtp_connected === false &&
+      suPlatformSettings.data[0].google_connected === false,
+    suPlatformSettings,
+  );
+
+  const fallbackSend = await platformEmail(users.su.token, {
+    action: "send",
+    to: "owner@example.com",
+    subject: "Shop invitation",
+    text: "Claim your shop.",
+  });
+  check(
+    "platform email uses the system email app when no connection exists",
+    fallbackSend.status === 200 &&
+      fallbackSend.data?.sent === false &&
+      fallbackSend.data?.fallback === "system",
+    fallbackSend,
+  );
+
+  const badEmailSend = await platformEmail(users.su.token, {
+    action: "send",
+    to: "not-an-email",
+    subject: "Shop invitation",
+    text: "Claim your shop.",
+  });
+  check(
+    "platform email rejects a bad recipient",
+    badEmailSend.status === 400,
+    badEmailSend,
+  );
+
+  const missingSmtp = await platformEmail(users.su.token, {
+    action: "save-smtp",
+    host: "127.0.0.1",
+  });
+  check(
+    "platform email requires all SMTP fields",
+    missingSmtp.status === 400,
+    missingSmtp,
+  );
+  const badPort = await platformEmail(users.su.token, {
+    action: "save-smtp",
+    host: "127.0.0.1",
+    port: 70000,
+    user: "sender@example.test",
+    password: "SuperSecret123!",
+  });
+  check(
+    "platform email validates the SMTP port",
+    badPort.status === 400,
+    badPort,
+  );
+  const badTestSmtp = await platformEmail(users.su.token, {
+    action: "test-smtp",
+    host: "127.0.0.1",
+    port: 587,
+    user: "sender@example.test",
+  });
+  check(
+    "platform SMTP test requires all fields",
+    badTestSmtp.status === 400,
+    badTestSmtp,
+  );
+
+  const saveSmtp = await platformEmail(users.su.token, {
+    action: "save-smtp",
+    host: "127.0.0.1",
+    port: 1,
+    user: "sender@example.test",
+    password: "SuperSecret123!",
+  });
+  check(
+    "platform admin can save SMTP settings",
+    saveSmtp.status === 200 && saveSmtp.data?.success === true,
+    saveSmtp,
+  );
+
+  const savedSettings = await serviceRows(
+    "platform_email_settings",
+    "id=eq.1&select=type,smtp_connected,smtp_host,smtp_port,smtp_user,google_connected",
+  );
+  check(
+    "saved platform SMTP settings are stored",
+    savedSettings.length === 1 &&
+      savedSettings[0].type === "smtp" &&
+      savedSettings[0].smtp_connected === true &&
+      savedSettings[0].smtp_host === "127.0.0.1" &&
+      Number(savedSettings[0].smtp_port) === 1 &&
+      savedSettings[0].smtp_user === "sender@example.test" &&
+      savedSettings[0].google_connected === false,
+    savedSettings,
+  );
+  const savedSecrets = await serviceRows(
+    "platform_email_secrets",
+    "id=eq.1&select=smtp_password",
+  );
+  check(
+    "platform SMTP password is stored encrypted",
+    savedSecrets.length === 1 &&
+      typeof savedSecrets[0].smtp_password === "string" &&
+      savedSecrets[0].smtp_password.includes(":") &&
+      savedSecrets[0].smtp_password !== "SuperSecret123!",
+    savedSecrets,
+  );
+
+  const suSettingsAfterSave = await userRest(
+    "GET",
+    "platform_email_settings?select=type,smtp_connected,smtp_host,smtp_port,smtp_user,google_connected",
+    users.su.token,
+  );
+  check(
+    "platform admin sees the saved SMTP connection",
+    suSettingsAfterSave.status === 200 &&
+      suSettingsAfterSave.data.length === 1 &&
+      suSettingsAfterSave.data[0].type === "smtp" &&
+      suSettingsAfterSave.data[0].smtp_connected === true &&
+      suSettingsAfterSave.data[0].smtp_host === "127.0.0.1",
+    suSettingsAfterSave,
+  );
+  const secretReadBySu = await userRest(
+    "GET",
+    "platform_email_secrets?select=*",
+    users.su.token,
+  );
+  check(
+    "platform admin cannot read platform email secrets",
+    blocked(secretReadBySu),
+    secretReadBySu,
+  );
+  const suDirectSettingsWrite = await userRest(
+    "PATCH",
+    "platform_email_settings?id=eq.1",
+    users.su.token,
+    {
+      body: { smtp_host: "evil.example.test" },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "platform admin cannot edit email settings directly",
+    blocked(suDirectSettingsWrite),
+    suDirectSettingsWrite,
+  );
+
+  const smtpFallbackSend = await platformEmail(users.su.token, {
+    action: "send",
+    to: "owner@example.com",
+    subject: "Shop invitation",
+    text: "Claim your shop.",
+  });
+  check(
+    "platform email falls back to the system email app when SMTP fails",
+    smtpFallbackSend.status === 200 &&
+      smtpFallbackSend.data?.sent === false &&
+      smtpFallbackSend.data?.fallback === "system" &&
+      typeof smtpFallbackSend.data?.error === "string" &&
+      smtpFallbackSend.data.error.length > 0,
+    smtpFallbackSend,
+  );
+
+  const disconnectSmtp = await platformEmail(users.su.token, {
+    action: "disconnect",
+  });
+  check(
+    "platform admin can disconnect SMTP",
+    disconnectSmtp.status === 200 && disconnectSmtp.data?.success === true,
+    disconnectSmtp,
+  );
+  const settingsAfterDisconnect = await serviceRows(
+    "platform_email_settings",
+    "id=eq.1&select=type,smtp_connected,smtp_host,smtp_port,smtp_user",
+  );
+  check(
+    "disconnected platform email settings are cleared",
+    settingsAfterDisconnect.length === 1 &&
+      settingsAfterDisconnect[0].type === null &&
+      settingsAfterDisconnect[0].smtp_connected === false &&
+      settingsAfterDisconnect[0].smtp_host === null &&
+      settingsAfterDisconnect[0].smtp_user === null &&
+      Number(settingsAfterDisconnect[0].smtp_port) === 587,
+    settingsAfterDisconnect,
+  );
+  const secretsAfterDisconnect = await serviceRows(
+    "platform_email_secrets",
+    "id=eq.1&select=smtp_password",
+  );
+  check(
+    "disconnect removes the platform SMTP password",
+    secretsAfterDisconnect.length === 0,
+    secretsAfterDisconnect,
+  );
+
+  // -------------------------------------------------------------------------
   // Crash reports: stored through report-crash, read by platform admins only.
   // -------------------------------------------------------------------------
   for (const [label, token] of [
