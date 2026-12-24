@@ -74,28 +74,40 @@ function readRedirectPatterns(source) {
   if (start === -1) {
     throw new Error("Could not find auth.additional_redirect_urls in config.");
   }
-  const body = [];
+  let body = "";
   let started = false;
   let closed = false;
-  for (let i = start; i < lines.length; i += 1) {
+  let quote = null;
+  for (let i = start; i < lines.length && !closed; i += 1) {
     const line = lines[i];
-    let segment = line;
-    if (!started) {
-      segment = line.slice(line.indexOf("[") + 1);
-      started = true;
+    const offset = started ? 0 : line.indexOf("[") + 1;
+    started = true;
+    for (let j = offset; j < line.length; j += 1) {
+      const char = line[j];
+      if (quote) {
+        body += char;
+        if (char === "\\" && quote === '"' && j + 1 < line.length) {
+          body += line[j + 1];
+          j += 1;
+        } else if (char === quote) {
+          quote = null;
+        }
+      } else if (char === '"' || char === "'") {
+        quote = char;
+        body += char;
+      } else if (char === "]") {
+        closed = true;
+        break;
+      } else {
+        body += char;
+      }
     }
-    const end = segment.indexOf("]");
-    if (end !== -1) {
-      body.push(segment.slice(0, end));
-      closed = true;
-      break;
-    }
-    body.push(segment);
+    if (!closed) body += "\n";
   }
   if (!closed) {
     throw new Error("auth.additional_redirect_urls is not closed with ].");
   }
-  return extractQuotedStrings(body.join("\n"));
+  return extractQuotedStrings(body);
 }
 
 function escapeRegExp(text) {
