@@ -62,7 +62,7 @@ jobs:
         run: node scripts/test_direct_paths.mjs
 
   deno:
-    name: Deno Edge Function tests
+    name: Deno alert tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
