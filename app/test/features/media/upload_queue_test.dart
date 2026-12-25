@@ -320,6 +320,19 @@ class _FailUploadedSaveStore extends MemoryUploadQueueStore {
   }
 }
 
+/// Pauses inside [saveBytes] so a test can dispose the container mid-enqueue.
+class _BlockingSaveBytesStore extends MemoryUploadQueueStore {
+  final Completer<void> started = Completer<void>();
+  final Completer<void> gate = Completer<void>();
+
+  @override
+  Future<void> saveBytes(String taskId, String variant, Uint8List bytes) async {
+    await super.saveBytes(taskId, variant, bytes);
+    if (!started.isCompleted) started.complete();
+    await gate.future;
+  }
+}
+
 Future<void> _waitFor(
   ProviderContainer container,
   bool Function(UploadQueueState state) predicate, {
@@ -1584,6 +1597,46 @@ void main() {
         container.dispose();
         await Future<void>.delayed(const Duration(milliseconds: 50));
 
+        expect(backend.requestKeys, isEmpty);
+        expect(transport.puts, isEmpty);
+      },
+    );
+
+    test(
+      'enqueueImage discards saved bytes and throws queue_closed if disposed during saveBytes',
+      () async {
+        final store = _BlockingSaveBytesStore();
+        final backend = _FakeMediaBackend();
+        final transport = _FakeTransport(backend);
+        final container = _createContainer(
+          store: store,
+          backend: backend,
+          transport: transport,
+        );
+
+        await container.read(uploadQueueProvider.future);
+        final enqueueFuture = container
+            .read(uploadQueueProvider.notifier)
+            .enqueueImage(
+              bytes: _samplePng(),
+              fileName: 'disposed-mid-save.png',
+              category: MediaCategory.portfolio,
+            );
+        await store.started.future;
+        container.dispose();
+        store.gate.complete();
+
+        await expectLater(
+          enqueueFuture,
+          throwsA(
+            isA<StorageException>().having(
+              (error) => error.code,
+              'code',
+              'queue_closed',
+            ),
+          ),
+        );
+        expect(store.blobs, isEmpty);
         expect(backend.requestKeys, isEmpty);
         expect(transport.puts, isEmpty);
       },

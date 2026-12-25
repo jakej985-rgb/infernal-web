@@ -131,7 +131,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       _find(_current.tasks, taskId)?.status == UploadTaskStatus.cancelled;
 
   Future<void> _abortQuietly(String? sessionId) async {
-    if (sessionId == null) return;
+    if (_disposed || sessionId == null) return;
     final service = ref.read(mediaStorageServiceProvider);
     try {
       await service.abortUpload(sessionId, reason: 'cancelled');
@@ -369,6 +369,14 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       );
     }
 
+    if (_disposed) {
+      await _discardBytes(store, id);
+      throw const StorageException(
+        code: 'queue_closed',
+        message: 'The upload queue was closed before the image was saved.',
+      );
+    }
+
     final now = DateTime.now();
     final actor = ref.read(uploadQueueActorProvider);
     if (actor == null) {
@@ -450,6 +458,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       return;
     }
     if (!await _ensureReady()) return;
+    if (_disposed) return;
     if (ref.read(uploadQueueActorProvider) == null) return;
     if (_running) {
       _rerunRequested = true;
@@ -718,6 +727,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
         updatedAt: DateTime.now(),
       ),
     );
+    if (_disposed) return;
     final store = ref.read(uploadQueueStoreProvider);
     try {
       await store.deleteTaskBytes(taskId);
@@ -741,6 +751,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       final tasks = [..._current.tasks]..removeWhere((t) => t.id == taskId);
       await _persist(tasks);
     });
+    if (_disposed) return;
     try {
       await ref.read(uploadQueueStoreProvider).deleteTaskBytes(taskId);
     } on UploadQueueStorageException {
