@@ -46,6 +46,10 @@ jobs:
         working-directory: app
         run: flutter test
 
+      - name: Run IndexedDB upload queue store tests (Chrome)
+        working-directory: app
+        run: flutter test --platform chrome test/features/media/upload_queue_store_web_test.dart
+
       - name: Test Vercel web build with preview settings
         env:
           VERCEL_ENV: preview
@@ -71,6 +75,12 @@ jobs:
 
       - name: Run Deno alert tests
         run: deno test --no-lock supabase/functions/report-crash/alerts_test.ts
+
+      - name: Run Deno media storage tests
+        run: deno test --no-lock supabase/functions/media-storage/
+
+      - name: Deno type check Edge Functions
+        run: deno check --no-lock supabase/functions/media-storage/index.ts supabase/functions/claim-shop-request/index.ts
 
   supabase:
     name: Supabase security checks

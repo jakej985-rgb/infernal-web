@@ -80,6 +80,13 @@ const navItems = [
     selectedIcon: Icons.build,
     route: AppRoutes.tools,
   ),
+  NavItem(
+    id: 'media',
+    label: 'Media',
+    icon: Icons.photo_library_outlined,
+    selectedIcon: Icons.photo_library,
+    route: AppRoutes.media,
+  ),
 ];
 
 /// Platform navigation items for platform admins (role su).
@@ -118,6 +125,13 @@ const platformNavItems = [
     icon: Icons.shield_outlined,
     selectedIcon: Icons.shield,
     route: AppRoutes.platformAdmins,
+  ),
+  NavItem(
+    id: 'platform_storage',
+    label: 'Storage',
+    icon: Icons.cloud_queue_outlined,
+    selectedIcon: Icons.cloud_queue,
+    route: AppRoutes.adminStorage,
   ),
   NavItem(
     id: 'platform_settings',

@@ -83,6 +83,8 @@ const createdAlertGroupKeys = new Set();
 const createdAuthUserIds = new Set();
 const createdUserProfileIds = new Set();
 let passed = 0;
+let originalMaxActiveShops = null;
+let raisedActiveShopLimit = false;
 
 const enc = encodeURIComponent;
 const isJwt = (key) => key.split(".").length === 3;
@@ -262,6 +264,13 @@ async function cleanup() {
     await del("crash_alert_state", `group_key=eq.${enc(groupKey)}`);
   }
   for (const orgId of createdOrgIds) {
+    await del("storage_audit_logs", `organization_id=eq.${enc(orgId)}`);
+    await del("media_upload_sessions", `organization_id=eq.${enc(orgId)}`);
+    await del("media_objects", `organization_id=eq.${enc(orgId)}`);
+    await del("storage_providers", `organization_id=eq.${enc(orgId)}`);
+    await del("organization_storage_usage", `organization_id=eq.${enc(orgId)}`);
+  }
+  for (const orgId of createdOrgIds) {
     await del("settings", `org_id=eq.${enc(orgId)}`);
     await del("clients", `org_id=eq.${enc(orgId)}`);
     await del("appointments", `org_id=eq.${enc(orgId)}`);
@@ -280,6 +289,15 @@ async function cleanup() {
       errors.push(`auth user ${userId}: ${response.status} ${response.text}`);
     }
   }
+  if (raisedActiveShopLimit && originalMaxActiveShops !== null) {
+    const restore = await serviceRest("PATCH", "platform_settings?id=eq.1", {
+      body: { max_active_shops: originalMaxActiveShops },
+      prefer: "return=minimal",
+    });
+    if (restore.status >= 300) {
+      errors.push(`restore max_active_shops: ${restore.status} ${restore.text}`);
+    }
+  }
   if (errors.length > 0) {
     console.warn(`Cleanup warnings:\n${errors.join("\n")}`);
   }
@@ -291,6 +309,57 @@ async function main() {
   createdOrgIds.add(orgA);
   createdOrgIds.add(orgB);
   createdOrgIds.add(orgC);
+
+  // -------------------------------------------------------------------------
+  // Media storage initial configuration (migrations 33 and 34).
+  // -------------------------------------------------------------------------
+  const platformSettingsBefore = await serviceRows(
+    "platform_settings",
+    "id=eq.1&select=*",
+  );
+  check(
+    "platform_settings singleton row exists",
+    platformSettingsBefore.length === 1,
+    platformSettingsBefore,
+  );
+  const initialSettings = platformSettingsBefore[0];
+  originalMaxActiveShops = initialSettings.max_active_shops;
+  check(
+    "initial shop storage quota is 5 GiB (5368709120 bytes)",
+    Number(initialSettings.initial_storage_quota_bytes) === 5368709120,
+    initialSettings,
+  );
+  check(
+    "initial default storage provider is Cloudflare R2",
+    initialSettings.default_storage_provider === "cloudflare_r2",
+    initialSettings,
+  );
+  check(
+    "platform starts with at least one active shop slot",
+    Number(initialSettings.max_active_shops) >= 1,
+    initialSettings,
+  );
+  const anonPlatformSettings = await anonRest(
+    "GET",
+    "platform_settings?select=*",
+  );
+  check(
+    "anon cannot read platform_settings",
+    blocked(anonPlatformSettings),
+    anonPlatformSettings,
+  );
+  // The test run creates several temporary shops; raise the limit while the
+  // checks run (cleanup restores the original value).
+  const raiseShopLimit = await serviceRest("PATCH", "platform_settings?id=eq.1", {
+    body: { max_active_shops: 50 },
+    prefer: "return=minimal",
+  });
+  check(
+    "active shop limit raised for test seeding",
+    raiseShopLimit.status < 300,
+    raiseShopLimit,
+  );
+  raisedActiveShopLimit = true;
 
   // -------------------------------------------------------------------------
   // Seed two orgs, users, settings and one pending request.
@@ -375,7 +444,20 @@ async function main() {
   // -------------------------------------------------------------------------
   // Anonymous access is blocked.
   // -------------------------------------------------------------------------
-  for (const table of ["organizations", "settings", "users", "requests", "crash_reports", "crash_alert_state"]) {
+  for (const table of [
+    "organizations",
+    "settings",
+    "users",
+    "requests",
+    "crash_reports",
+    "crash_alert_state",
+    "platform_settings",
+    "storage_providers",
+    "organization_storage_usage",
+    "media_objects",
+    "media_upload_sessions",
+    "storage_audit_logs",
+  ]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(`anon GET ${table} returns no rows`, blocked(response), response);
   }
@@ -4140,8 +4222,672 @@ async function main() {
     createdRequestIds.add(resubmitCancelled.data.requestId);
   }
 
+  // -------------------------------------------------------------------------
+  // Media storage: RLS, provider isolation, quota enforcement, reservations,
+  // deletion, uploads toggle, reconciliation and the active shop limit.
+  // -------------------------------------------------------------------------
+  const providersA = await serviceRows(
+    "storage_providers",
+    `organization_id=eq.${enc(orgA)}&is_active=eq.true&select=id,provider_type`,
+  );
+  const providersB = await serviceRows(
+    "storage_providers",
+    `organization_id=eq.${enc(orgB)}&is_active=eq.true&select=id,provider_type`,
+  );
+  check(
+    "new shop gets an active Cloudflare R2 provider",
+    providersA.length === 1 &&
+      providersA[0].provider_type === "cloudflare_r2" &&
+      providersB.length === 1 &&
+      providersB[0].provider_type === "cloudflare_r2",
+    { providersA, providersB },
+  );
+  const providerA = providersA[0].id;
+  const providerB = providersB[0].id;
+
+  const usageAInitial = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  const usageBInitial = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgB)}&select=*`,
+  );
+  check(
+    "new shop gets a 5 GiB storage quota row",
+    usageAInitial.length === 1 &&
+      Number(usageAInitial[0].storage_quota_bytes) === 5368709120 &&
+      usageBInitial.length === 1 &&
+      Number(usageBInitial[0].storage_quota_bytes) === 5368709120,
+    { usageAInitial, usageBInitial },
+  );
+
+  const adminAToken = users.adminA.token;
+  const adminBToken = users.adminB.token;
+  const suToken = users.su.token;
+
+  // Platform admin RPCs reject ordinary shop admins.
+  const quotaByShopAdmin = await userRest(
+    "POST",
+    "rpc/platform_set_storage_quota",
+    adminAToken,
+    { body: { p_org_id: orgA, p_quota_bytes: 10000 } },
+  );
+  check(
+    "shop admin cannot change a storage quota through the admin RPC",
+    quotaByShopAdmin.status >= 400,
+    quotaByShopAdmin,
+  );
+  const quotaBySu = await userRest(
+    "POST",
+    "rpc/platform_set_storage_quota",
+    suToken,
+    { body: { p_org_id: orgA, p_quota_bytes: 10000 } },
+  );
+  check(
+    "platform admin can set a shop storage quota",
+    quotaBySu.status === 200 &&
+      Number(quotaBySu.data?.storage_quota_bytes) === 10000,
+    quotaBySu,
+  );
+
+  // Seed one stored media row in each org through the service role.
+  const mediaIdA = crypto.randomUUID();
+  const mediaIdB = crypto.randomUUID();
+  const mediaRowA = await insertService("media_objects", {
+    id: mediaIdA,
+    organization_id: orgA,
+    uploaded_by: users.adminA.id,
+    provider_id: providerA,
+    object_key: `shops/${orgA}/portfolio/${mediaIdA}/original.webp`,
+    original_filename: "tattoo.webp",
+    content_type: "image/webp",
+    file_size_bytes: 800,
+    media_category: "portfolio",
+    thumbnail_object_key: `shops/${orgA}/portfolio/${mediaIdA}/thumbnail.webp`,
+    thumbnail_size_bytes: 200,
+  });
+  const mediaRowB = await insertService("media_objects", {
+    id: mediaIdB,
+    organization_id: orgB,
+    uploaded_by: users.adminB.id,
+    provider_id: providerB,
+    object_key: `shops/${orgB}/portfolio/${mediaIdB}/original.webp`,
+    original_filename: "org-b.webp",
+    content_type: "image/webp",
+    file_size_bytes: 500,
+    media_category: "portfolio",
+    thumbnail_object_key: null,
+    thumbnail_size_bytes: 0,
+  });
+  check(
+    "media_objects computes total size from original and thumbnail",
+    Number(mediaRowA[0].total_size_bytes) === 1000 &&
+      Number(mediaRowB[0].total_size_bytes) === 500,
+    { mediaRowA, mediaRowB },
+  );
+  await serviceRest(
+    "PATCH",
+    `organization_storage_usage?organization_id=eq.${enc(orgA)}`,
+    { body: { storage_used_bytes: 1000 }, prefer: "return=minimal" },
+  );
+  await serviceRest(
+    "PATCH",
+    `organization_storage_usage?organization_id=eq.${enc(orgB)}`,
+    { body: { storage_used_bytes: 500 }, prefer: "return=minimal" },
+  );
+
+  // RLS: each org sees only its own media metadata and usage.
+  const ownMediaA = await userRest(
+    "GET",
+    `media_objects?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
+    adminAToken,
+  );
+  check(
+    "org A admin reads its own media metadata",
+    ownMediaA.status === 200 &&
+      ownMediaA.data.length === 1 &&
+      ownMediaA.data[0].id === mediaIdA,
+    ownMediaA,
+  );
+  const ownMediaB = await userRest(
+    "GET",
+    `media_objects?organization_id=eq.${enc(orgB)}&select=id,organization_id`,
+    adminBToken,
+  );
+  check(
+    "org B admin reads its own media metadata",
+    ownMediaB.status === 200 &&
+      ownMediaB.data.length === 1 &&
+      ownMediaB.data[0].id === mediaIdB,
+    ownMediaB,
+  );
+  const crossMediaAB = await userRest(
+    "GET",
+    `media_objects?organization_id=eq.${enc(orgB)}&select=*`,
+    adminAToken,
+  );
+  const crossMediaBA = await userRest(
+    "GET",
+    `media_objects?organization_id=eq.${enc(orgA)}&select=*`,
+    adminBToken,
+  );
+  check(
+    "org A admin cannot read org B media metadata",
+    blocked(crossMediaAB),
+    crossMediaAB,
+  );
+  check(
+    "org B admin cannot read org A media metadata",
+    blocked(crossMediaBA),
+    crossMediaBA,
+  );
+  const suMedia = await userRest(
+    "GET",
+    `media_objects?id=eq.${enc(mediaIdB)}&select=id,organization_id`,
+    suToken,
+  );
+  check(
+    "platform admin can read any shop media metadata",
+    suMedia.status === 200 &&
+      suMedia.data.length === 1 &&
+      suMedia.data[0].organization_id === orgB,
+    suMedia,
+  );
+  const crossUsage = await userRest(
+    "GET",
+    `organization_storage_usage?organization_id=eq.${enc(orgB)}&select=*`,
+    adminAToken,
+  );
+  check(
+    "org A admin cannot read org B storage usage",
+    blocked(crossUsage),
+    crossUsage,
+  );
+  const crossProviders = await userRest(
+    "GET",
+    `storage_providers?organization_id=eq.${enc(orgB)}&select=*`,
+    adminAToken,
+  );
+  check(
+    "org A admin cannot read org B storage provider config",
+    blocked(crossProviders),
+    crossProviders,
+  );
+  const shopAuditLogs = await userRest(
+    "GET",
+    `storage_audit_logs?organization_id=eq.${enc(orgA)}&select=*`,
+    adminAToken,
+  );
+  check(
+    "shop admin cannot read storage audit logs",
+    blocked(shopAuditLogs),
+    shopAuditLogs,
+  );
+  const suAuditLogs = await userRest(
+    "GET",
+    `storage_audit_logs?organization_id=eq.${enc(orgA)}&select=action&action=eq.quota_updated`,
+    suToken,
+  );
+  check(
+    "platform admin can read storage audit logs",
+    suAuditLogs.status === 200 && suAuditLogs.data.length >= 1,
+    suAuditLogs,
+  );
+
+  // Shop users cannot write media tables directly; all writes go through the
+  // server-side RPCs and Edge Functions.
+  const directUsageUpdate = await userRest(
+    "PATCH",
+    `organization_storage_usage?organization_id=eq.${enc(orgA)}`,
+    adminAToken,
+    { body: { storage_used_bytes: 0 }, prefer: "return=representation" },
+  );
+  check(
+    "shop admin cannot reset storage usage directly",
+    blocked(directUsageUpdate),
+    directUsageUpdate,
+  );
+  const directMediaInsert = await userRest("POST", "media_objects", adminAToken, {
+    body: {
+      organization_id: orgA,
+      provider_id: providerA,
+      object_key: `shops/${orgA}/portfolio/${crypto.randomUUID()}/original.webp`,
+      original_filename: "direct.webp",
+      content_type: "image/webp",
+      file_size_bytes: 10,
+      media_category: "portfolio",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "shop admin cannot insert media_objects directly",
+    directMediaInsert.status >= 400,
+    directMediaInsert,
+  );
+  const directDelete = await userRest(
+    "DELETE",
+    `media_objects?id=eq.${enc(mediaIdA)}`,
+    adminAToken,
+  );
+  check(
+    "shop admin cannot delete media_objects directly",
+    directDelete.status >= 400 ||
+      (Array.isArray(directDelete.data) && directDelete.data.length === 0),
+    directDelete,
+  );
+  const directSessionInsert = await userRest(
+    "POST",
+    "media_upload_sessions",
+    adminAToken,
+    {
+      body: {
+        organization_id: orgA,
+        user_id: users.adminA.id,
+        provider_id: providerA,
+        media_id: crypto.randomUUID(),
+        object_key: `shops/${orgA}/portfolio/${crypto.randomUUID()}/original.webp`,
+        content_type: "image/webp",
+        expected_size_bytes: 100,
+        idempotency_key: `direct-${runId}`,
+      },
+      prefer: "return=representation",
+    },
+  );
+  check(
+    "shop admin cannot insert upload sessions directly",
+    directSessionInsert.status >= 400,
+    directSessionInsert,
+  );
+  const directProviderReadAfter = await serviceRows(
+    "storage_providers",
+    `organization_id=eq.${enc(orgA)}&select=configuration`,
+  );
+  check(
+    "provider config row never stores secret values",
+    !JSON.stringify(directProviderReadAfter).toLowerCase().includes("secret"),
+    directProviderReadAfter,
+  );
+
+  // Service-role RPC workflow: reserve -> idempotent retry -> finalize.
+  const reserveSql = (overrides = {}) =>
+    serviceRest("POST", "rpc/media_reserve_upload", {
+      body: {
+        p_organization_id: orgA,
+        p_user_id: users.adminA.id,
+        p_provider_id: providerA,
+        p_media_id: crypto.randomUUID(),
+        p_object_key: null,
+        p_thumbnail_object_key: null,
+        p_original_filename: "upload.webp",
+        p_media_category: "portfolio",
+        p_entity_id: null,
+        p_content_type: "image/webp",
+        p_thumbnail_content_type: "image/webp",
+        p_expected_size_bytes: 1000,
+        p_expected_thumbnail_size_bytes: 200,
+        p_width: 2560,
+        p_height: 1440,
+        p_idempotency_key: `idem-${crypto.randomUUID()}`,
+        p_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+        p_replaces_media_id: null,
+        ...overrides,
+      },
+    });
+  const newReserveArgs = (orgId = orgA) => {
+    const id = crypto.randomUUID();
+    const key = `idem-${id}`;
+    return {
+      p_media_id: id,
+      p_object_key: `shops/${orgId}/portfolio/${id}/original.webp`,
+      p_thumbnail_object_key: `shops/${orgId}/portfolio/${id}/thumbnail.webp`,
+      p_idempotency_key: key,
+    };
+  };
+  const reserveArgs1 = newReserveArgs();
+  const reserve1 = await reserveSql(reserveArgs1);
+  check(
+    "media_reserve_upload reserves original + thumbnail bytes",
+    reserve1.status === 200 && reserve1.data?.status === "ok",
+    reserve1,
+  );
+  const ownSessionsA = await userRest(
+    "GET",
+    `media_upload_sessions?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
+    adminAToken,
+  );
+  check(
+    "org A admin reads its own upload sessions",
+    ownSessionsA.status === 200 &&
+      ownSessionsA.data.length === 1 &&
+      ownSessionsA.data[0].organization_id === orgA,
+    ownSessionsA,
+  );
+  const crossSessionsAB = await userRest(
+    "GET",
+    `media_upload_sessions?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
+    adminBToken,
+  );
+  check(
+    "org B admin cannot read org A upload sessions",
+    blocked(crossSessionsAB),
+    crossSessionsAB,
+  );
+  const suSessions = await userRest(
+    "GET",
+    `media_upload_sessions?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
+    suToken,
+  );
+  check(
+    "platform admin can read any shop upload sessions",
+    suSessions.status === 200 && suSessions.data.length >= 1,
+    suSessions,
+  );
+  const usageAfterReserve = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "reservation adds expected original and thumbnail bytes",
+    Number(usageAfterReserve[0].storage_reserved_bytes) === 1200 &&
+      Number(usageAfterReserve[0].storage_used_bytes) === 1000,
+    usageAfterReserve,
+  );
+  const reserve1Duplicate = await reserveSql(reserveArgs1);
+  const usageAfterDuplicate = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "duplicate reserve with the same idempotency key is idempotent",
+    reserve1Duplicate.status === 200 &&
+      reserve1Duplicate.data?.status === "idempotent" &&
+      reserve1Duplicate.data?.session_id === reserve1.data?.session_id &&
+      Number(usageAfterDuplicate[0].storage_reserved_bytes) === 1200,
+    { reserve1Duplicate, usageAfterDuplicate },
+  );
+  const finalize1 = await serviceRest("POST", "rpc/media_finalize_upload", {
+    body: {
+      p_session_id: reserve1.data.session_id,
+      p_actual_size_bytes: 900,
+      p_actual_thumbnail_size_bytes: 180,
+    },
+  });
+  const usageAfterFinalize = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "finalize stores actual sizes, releases the reservation and updates usage",
+    finalize1.status === 200 &&
+      finalize1.data?.status === "ok" &&
+      Number(usageAfterFinalize[0].storage_reserved_bytes) === 0 &&
+      Number(usageAfterFinalize[0].storage_used_bytes) === 1000 + 1080,
+    { finalize1, usageAfterFinalize },
+  );
+  const aggregatesShop = await userRest(
+    "POST",
+    "rpc/platform_storage_aggregates",
+    suToken,
+    { body: { p_organization_id: orgA } },
+  );
+  const aggregateA = Array.isArray(aggregatesShop.data)
+    ? aggregatesShop.data.filter((row) => row.organization_id === orgA)
+    : [];
+  const aggregateTotals = aggregateA.reduce(
+    (sum, row) => ({
+      items: sum.items + Number(row.media_item_count ?? 0),
+      original: sum.original + Number(row.original_bytes ?? 0),
+      thumb: sum.thumb + Number(row.thumbnail_bytes ?? 0),
+      thumbObjects: sum.thumbObjects + Number(row.thumbnail_object_count ?? 0),
+    }),
+    { items: 0, original: 0, thumb: 0, thumbObjects: 0 },
+  );
+  check(
+    "platform admin aggregates finalized media per category without double counting",
+    aggregatesShop.status === 200 &&
+      aggregateA.length >= 1 &&
+      aggregateTotals.items === 2 &&
+      aggregateTotals.original === 1700 &&
+      aggregateTotals.thumb === 380 &&
+      aggregateTotals.thumbObjects === 2,
+    { aggregatesShop, aggregateTotals },
+  );
+  const aggregatesAll = await userRest(
+    "POST",
+    "rpc/platform_storage_aggregates",
+    suToken,
+    { body: {} },
+  );
+  const aggregateBRows = Array.isArray(aggregatesAll.data)
+    ? aggregatesAll.data.filter((row) => row.organization_id === orgB)
+    : [];
+  check(
+    "platform admin aggregates all shops when no org filter is given",
+    aggregatesAll.status === 200 &&
+      aggregateBRows.length >= 1 &&
+      aggregateBRows.reduce((n, row) => n + Number(row.original_bytes ?? 0), 0) === 500 &&
+      aggregateBRows.reduce((n, row) => n + Number(row.thumbnail_bytes ?? 0), 0) === 0,
+    aggregatesAll,
+  );
+  const aggregatesDenied = await userRest(
+    "POST",
+    "rpc/platform_storage_aggregates",
+    adminAToken,
+    { body: { p_organization_id: orgA } },
+  );
+  check(
+    "shop admin cannot call platform_storage_aggregates",
+    aggregatesDenied.status >= 400,
+    aggregatesDenied,
+  );
+
+  // Exact quota boundary: fill the remaining 7920 bytes exactly, then reject
+  // one more byte.
+  const reserveExact = await reserveSql({
+    ...newReserveArgs(),
+    p_expected_size_bytes: 7000,
+    p_expected_thumbnail_size_bytes: 920,
+  });
+  const finalizeExact = await serviceRest("POST", "rpc/media_finalize_upload", {
+    body: {
+      p_session_id: reserveExact.data.session_id,
+      p_actual_size_bytes: 7000,
+      p_actual_thumbnail_size_bytes: 920,
+    },
+  });
+  const usageAtExactQuota = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "upload that exactly fills the 10000 byte quota is accepted",
+    reserveExact.data?.status === "ok" &&
+      finalizeExact.data?.status === "ok" &&
+      Number(usageAtExactQuota[0].storage_used_bytes) === 10000 &&
+      Number(usageAtExactQuota[0].storage_reserved_bytes) === 0,
+    { reserveExact, finalizeExact, usageAtExactQuota },
+  );
+  const overQuota = await reserveSql({
+    ...newReserveArgs(),
+    p_expected_size_bytes: 1,
+    p_expected_thumbnail_size_bytes: 0,
+  });
+  check(
+    "upload one byte over the quota is rejected",
+    overQuota.status === 200 && overQuota.data?.status === "quota_exceeded",
+    overQuota,
+  );
+
+  // Free the exact-boundary media row and check quota release + cross-org delete.
+  const exactMediaId = reserveExact.data.media_id;
+  const crossOrgDelete = await serviceRest("POST", "rpc/media_delete_record", {
+    body: {
+      p_media_id: exactMediaId,
+      p_organization_id: orgB,
+      p_actor_id: users.adminB.id,
+      p_actor_role: "admin",
+    },
+  });
+  check(
+    "media_delete_record refuses to delete another org's media",
+    crossOrgDelete.status === 200 && crossOrgDelete.data?.status === "not_found",
+    crossOrgDelete,
+  );
+  const deleteExact = await serviceRest("POST", "rpc/media_delete_record", {
+    body: {
+      p_media_id: exactMediaId,
+      p_organization_id: orgA,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
+    },
+  });
+  const usageAfterDelete = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "permanent delete releases the media's storage bytes",
+    deleteExact.status === 200 &&
+      deleteExact.data?.status === "ok" &&
+      Number(usageAfterDelete[0].storage_used_bytes) === 2080,
+    { deleteExact, usageAfterDelete },
+  );
+
+  // Concurrent reservations cannot exceed the quota: 2080 used, 7920 free.
+  const reserveA = await reserveSql({
+    ...newReserveArgs(),
+    p_expected_size_bytes: 4000,
+    p_expected_thumbnail_size_bytes: 1000,
+  });
+  const reserveB = await reserveSql({
+    ...newReserveArgs(),
+    p_expected_size_bytes: 3000,
+    p_expected_thumbnail_size_bytes: 1000,
+  });
+  check(
+    "second concurrent reservation cannot exceed the remaining quota",
+    reserveA.data?.status === "ok" &&
+      reserveA.data?.media_id !== reserveB.data?.media_id &&
+      reserveB.data?.status === "quota_exceeded",
+    { reserveA, reserveB },
+  );
+  const failReserveA = await serviceRest("POST", "rpc/media_fail_upload", {
+    body: {
+      p_session_id: reserveA.data.session_id,
+      p_reason: "security test cancel",
+      p_status: "cancelled",
+    },
+  });
+  const usageAfterFail = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgA)}&select=*`,
+  );
+  check(
+    "failed upload releases the full reservation (original + thumbnail)",
+    failReserveA.status === 200 &&
+      failReserveA.data?.status === "ok" &&
+      Number(usageAfterFail[0].storage_reserved_bytes) === 0 &&
+      Number(usageAfterFail[0].storage_used_bytes) === 2080,
+    { failReserveA, usageAfterFail },
+  );
+
+  // Uploads can be disabled per shop by a platform admin.
+  const disableB = await userRest(
+    "POST",
+    "rpc/platform_set_organization_uploads_disabled",
+    suToken,
+    { body: { p_org_id: orgB, p_disabled: true } },
+  );
+  check(
+    "platform admin can disable uploads for a shop",
+    disableB.status === 200 && disableB.data?.uploads_disabled === true,
+    disableB,
+  );
+  const reserveDisabled = await reserveSql({
+    ...newReserveArgs(orgB),
+    p_organization_id: orgB,
+    p_user_id: users.adminB.id,
+    p_provider_id: providerB,
+  });
+  check(
+    "uploads are rejected while uploads are disabled",
+    reserveDisabled.status === 200 &&
+      reserveDisabled.data?.status === "uploads_disabled",
+    reserveDisabled,
+  );
+  const enableB = await userRest(
+    "POST",
+    "rpc/platform_set_organization_uploads_disabled",
+    suToken,
+    { body: { p_org_id: orgB, p_disabled: false } },
+  );
+  check(
+    "platform admin can re-enable uploads for a shop",
+    enableB.status === 200 && enableB.data?.uploads_disabled === false,
+    enableB,
+  );
+
+  // Reconciliation repairs drifted usage from the media_objects table.
+  await serviceRest(
+    "PATCH",
+    `organization_storage_usage?organization_id=eq.${enc(orgB)}`,
+    {
+      body: { storage_used_bytes: 999999, storage_reserved_bytes: 555 },
+      prefer: "return=minimal",
+    },
+  );
+  const reconcileB = await serviceRest("POST", "rpc/media_reconcile_usage", {
+    body: { p_organization_id: orgB },
+  });
+  const usageBAfter = await serviceRows(
+    "organization_storage_usage",
+    `organization_id=eq.${enc(orgB)}&select=*`,
+  );
+  check(
+    "media_reconcile_usage rebuilds used bytes from stored objects",
+    reconcileB.status === 200 &&
+      reconcileB.data?.status === "ok" &&
+      Number(usageBAfter[0].storage_used_bytes) === 500 &&
+      Number(usageBAfter[0].storage_reserved_bytes) === 0 &&
+      usageBAfter[0].last_reconciled_at !== null,
+    { reconcileB, usageBAfter },
+  );
+
+  // The active shop limit is enforced by the database trigger.
+  await serviceRest("PATCH", "platform_settings?id=eq.1", {
+    body: { max_active_shops: 1 },
+    prefer: "return=minimal",
+  });
+  const overLimitOrg = await serviceRest("POST", "organizations", {
+    body: { id: `${tag}-over-limit`, name: "Over Limit" },
+    prefer: "return=representation",
+  });
+  check(
+    "organizations trigger blocks a new shop when the active shop limit is reached",
+    overLimitOrg.status >= 400,
+    overLimitOrg,
+  );
+  await serviceRest("PATCH", "platform_settings?id=eq.1", {
+    body: { max_active_shops: 50 },
+    prefer: "return=minimal",
+  });
+
   // Anonymous access stays blocked after the functions ran.
-  for (const table of ["organizations", "settings", "users", "requests", "crash_reports", "crash_alert_state"]) {
+  for (const table of [
+    "organizations",
+    "settings",
+    "users",
+    "requests",
+    "crash_reports",
+    "crash_alert_state",
+    "platform_settings",
+    "storage_providers",
+    "organization_storage_usage",
+    "media_objects",
+    "media_upload_sessions",
+    "storage_audit_logs",
+  ]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(
       `anon still gets no ${table} rows after functions ran`,

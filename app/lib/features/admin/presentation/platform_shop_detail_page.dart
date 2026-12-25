@@ -10,7 +10,9 @@ import '../../../shared/util/byte_size_format.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
+import '../data/storage_admin_providers.dart';
 import 'platform_shop_user_actions.dart';
+import 'widgets/shop_storage_usage_section.dart';
 
 /// Detail page for one shop, shown to platform admins (role su). It lists the
 /// shop info and the shop users, and warns when the shop has no active shop
@@ -37,11 +39,14 @@ class _PlatformShopDetailPageState
     ref.invalidate(platformShopSettingsProvider(shopId));
     ref.invalidate(platformShopUsersProvider(shopId));
     ref.invalidate(platformShopDbStatsProvider(shopId));
+    ref.invalidate(platformShopStorageProvider(shopId));
+    ref.invalidate(storageAdminSnapshotProvider);
     try {
       await Future.wait([
         ref.read(platformShopSettingsProvider(shopId).future),
         ref.read(platformShopUsersProvider(shopId).future),
         ref.read(platformShopDbStatsProvider(shopId).future),
+        ref.read(platformShopStorageProvider(shopId).future),
       ]);
     } catch (_) {
       // The providers keep their error state and the page shows it with RETRY.
@@ -165,6 +170,13 @@ class _PlatformShopDetailPageState
                   _ShopInfoSection(settingsAsync: settingsAsync),
                   const SizedBox(height: InfernalSpacing.md),
                   _DbTrackerSection(statsAsync: dbStatsAsync),
+                  const SizedBox(height: InfernalSpacing.md),
+                  ShopStorageUsageSection(
+                    shopId: shopId,
+                    shopName: widget.shop.name.isEmpty
+                        ? widget.shop.id
+                        : widget.shop.name,
+                  ),
                   const SizedBox(height: InfernalSpacing.md),
                   _UsersSection(
                     users: users,

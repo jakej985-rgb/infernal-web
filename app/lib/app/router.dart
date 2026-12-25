@@ -15,6 +15,8 @@ import '../features/admin/presentation/platform_email_page.dart';
 import '../features/admin/presentation/platform_shops_page.dart';
 import '../features/admin/presentation/platform_admins_page.dart';
 import '../features/admin/presentation/crash_reports_page.dart';
+import '../features/admin/presentation/storage_management_page.dart';
+import '../features/media/presentation/media_gallery_page.dart';
 import '../features/auth/domain/auth_state.dart';
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/appointments/presentation/appointments_list_page.dart';
@@ -53,11 +55,13 @@ abstract final class AppRoutes {
   static const String platformAdmins = '/admin/platform-admins';
   static const String platformEmail = '/admin/email';
   static const String crashReports = '/admin/crash-reports';
+  static const String adminStorage = '/admin/storage';
   static const String dashboard = '/home';
   static const String appointments = '/calendar';
   static const String clients = '/contacts';
   static const String quotes = '/quotes';
   static const String documents = '/documents';
+  static const String media = '/media';
   static const String settings = '/settings';
   static const String settingsIntegrations = '/settings/integrations';
   static const String adminUsers = '/admin/users';
@@ -266,6 +270,12 @@ final routerProvider = Provider<GoRouter>((ref) {
             ],
           ),
           GoRoute(
+            path: AppRoutes.media,
+            name: 'media',
+            pageBuilder: (context, state) =>
+                const NoTransitionPage(child: MediaGalleryPage()),
+          ),
+          GoRoute(
             path: AppRoutes.settings,
             name: 'settings',
             pageBuilder: (context, state) =>
@@ -301,6 +311,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: AppRoutes.crashReports,
             name: 'crashReports',
             builder: (context, state) => const CrashReportsPage(),
+          ),
+          GoRoute(
+            path: AppRoutes.adminStorage,
+            name: 'adminStorage',
+            builder: (context, state) => const StorageManagementPage(),
           ),
           GoRoute(
             path: AppRoutes.adminUsers,

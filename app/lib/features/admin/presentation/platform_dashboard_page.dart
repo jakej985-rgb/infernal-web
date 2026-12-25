@@ -7,9 +7,12 @@ import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/byte_size_format.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../../media/domain/media_models.dart' show StorageWarningLevel;
 import '../data/platform_admin_providers.dart';
+import '../data/storage_admin_providers.dart';
 
 /// Home dashboard for platform admins (role su): shop management, crash reports
 /// and platform settings. Shop admins and artists keep the shop dashboard.
@@ -20,11 +23,13 @@ class PlatformDashboardPage extends ConsumerWidget {
     ref.invalidate(platformShopsProvider);
     ref.invalidate(platformShopRequestsProvider);
     ref.invalidate(crashReportsProvider);
+    ref.invalidate(storageAdminSnapshotProvider);
     try {
       await Future.wait([
         ref.read(platformShopsProvider.future),
         ref.read(platformShopRequestsProvider.future),
         ref.read(crashReportsProvider.future),
+        ref.read(storageAdminSnapshotProvider.future),
       ]);
     } catch (_) {
       // The providers keep their error state and the page shows it with RETRY.
@@ -56,6 +61,7 @@ class PlatformDashboardPage extends ConsumerWidget {
     final shopsAsync = ref.watch(platformShopsProvider);
     final requestsAsync = ref.watch(platformShopRequestsProvider);
     final reportsAsync = ref.watch(crashReportsProvider);
+    final storageAsync = ref.watch(storageAdminSnapshotProvider);
 
     final shops = shopsAsync.value ?? const <PlatformShop>[];
     final requests = requestsAsync.value ?? const <PlatformShopRequest>[];
@@ -276,6 +282,18 @@ class PlatformDashboardPage extends ConsumerWidget {
                       ),
                     ),
                 ],
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.lg),
+            _DashboardSection(
+              title: 'R2 Storage',
+              icon: Icons.cloud_outlined,
+              color: InfernalColors.arcane,
+              actionLabel: 'STORAGE',
+              onAction: () => context.go(AppRoutes.adminStorage),
+              child: _PlatformStorageSummary(
+                storageAsync: storageAsync,
+                onRetry: () => ref.invalidate(storageAdminSnapshotProvider),
               ),
             ),
             const SizedBox(height: InfernalSpacing.lg),
@@ -779,4 +797,209 @@ class _ShortcutTile extends StatelessWidget {
       onTap: onTap,
     );
   }
+}
+
+class _PlatformStorageSummary extends StatelessWidget {
+  const _PlatformStorageSummary({
+    required this.storageAsync,
+    required this.onRetry,
+  });
+
+  final AsyncValue<StorageAdminSnapshot> storageAsync;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return storageAsync.when(
+      loading: () => const Row(
+        children: [
+          SizedBox(
+            width: 18,
+            height: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: InfernalColors.arcane,
+            ),
+          ),
+          SizedBox(width: InfernalSpacing.sm),
+          Text(
+            'Loading storage summary...',
+            style: TextStyle(color: InfernalColors.textSecondary, fontSize: 13),
+          ),
+        ],
+      ),
+      error: (error, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Could not load storage summary: ${_storageErrorText(error)}',
+            style: const TextStyle(
+              color: InfernalColors.error,
+              fontSize: 13,
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: onRetry,
+              child: const Text('RETRY'),
+            ),
+          ),
+        ],
+      ),
+      data: (snapshot) {
+        final approaching = snapshot.shopsWithWarnings;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: InfernalSpacing.lg,
+              runSpacing: InfernalSpacing.sm,
+              children: [
+                _StorageMetric(
+                  label: 'TOTAL R2 USED',
+                  value: formatByteSize(snapshot.totalUsedBytes),
+                ),
+                _StorageMetric(
+                  label: 'ALLOCATED QUOTAS',
+                  value: formatByteSize(snapshot.totalQuotaBytes),
+                ),
+                _StorageMetric(
+                  label: 'ACTIVE SHOPS',
+                  value: '${snapshot.activeShopCount}',
+                ),
+                _StorageMetric(
+                  label: 'TOTAL MEDIA OBJECTS',
+                  value: '${snapshot.totalObjectCount}',
+                ),
+                _StorageMetric(
+                  label: 'SHOPS APPROACHING QUOTA',
+                  value: '${approaching.length}',
+                  valueColor: approaching.isEmpty
+                      ? null
+                      : InfernalColors.warning,
+                ),
+              ],
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            if (approaching.isEmpty)
+              const Text(
+                'No shops are approaching their storage quotas (80% or more).',
+                style: TextStyle(
+                  color: InfernalColors.textMuted,
+                  fontSize: 12,
+                ),
+              )
+            else
+              for (final shop in approaching.take(5))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          shop.shopName,
+                          style: const TextStyle(
+                            color: InfernalColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: InfernalSpacing.sm),
+                      Text(
+                        '${_storageWarningLabel(shop.warningLevel)} · '
+                        '${shop.percentageLabel} · '
+                        '${formatByteSize(shop.remainingBytes)} left',
+                        style: TextStyle(
+                          color: _storageWarningColor(shop.warningLevel),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            if (approaching.length > 5)
+              Text(
+                '+ ${approaching.length - 5} more shops approaching quota',
+                style: const TextStyle(
+                  color: InfernalColors.textMuted,
+                  fontSize: 12,
+                ),
+              ),
+            const SizedBox(height: InfernalSpacing.sm),
+            const Text(
+              'Based on PostgreSQL accounting of finalized media. Pending '
+              'reservations, temporary staging objects and orphaned R2 objects '
+              'are excluded, so these totals are not Cloudflare billing-level '
+              'bucket usage.',
+              style: TextStyle(
+                color: InfernalColors.textMuted,
+                fontSize: 11,
+                height: 1.35,
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _StorageMetric extends StatelessWidget {
+  const _StorageMetric({required this.label, required this.value, this.valueColor});
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: InfernalColors.textMuted,
+            fontSize: 10,
+            fontWeight: FontWeight.w600,
+            letterSpacing: 1.2,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            color: valueColor ?? InfernalColors.textPrimary,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String _storageWarningLabel(StorageWarningLevel level) => switch (level) {
+  StorageWarningLevel.ok => 'Normal',
+  StorageWarningLevel.warning => 'Warning',
+  StorageWarningLevel.critical => 'Critical',
+  StorageWarningLevel.full => 'Full',
+};
+
+Color _storageWarningColor(StorageWarningLevel level) => switch (level) {
+  StorageWarningLevel.ok => InfernalColors.success,
+  StorageWarningLevel.warning => InfernalColors.warning,
+  StorageWarningLevel.critical => InfernalColors.ember,
+  StorageWarningLevel.full => InfernalColors.error,
+};
+
+String _storageErrorText(Object error) {
+  final text = error.toString();
+  if (text.startsWith('Exception: ')) return text.substring(11);
+  return text;
 }

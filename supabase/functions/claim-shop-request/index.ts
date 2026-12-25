@@ -156,6 +156,35 @@ serve(async (req: Request) => {
       return json({ error: "This shop code is already taken." }, 409);
     }
 
+    // Respect the platform active shop limit before creating any account.
+    // The organizations trigger enforces the same limit in the database.
+    const { data: platformSettings, error: settingsCheckError } = await supabaseAdmin
+      .from("platform_settings")
+      .select("max_active_shops")
+      .eq("id", 1)
+      .maybeSingle();
+
+    if (settingsCheckError) {
+      await releaseClaim();
+      throw new Error(`Failed to check the active shop limit: ${settingsCheckError.message}`);
+    }
+    if (platformSettings && typeof platformSettings.max_active_shops === "number") {
+      const { count: activeShops, error: countError } = await supabaseAdmin
+        .from("organizations")
+        .select("id", { count: "exact", head: true });
+      if (countError) {
+        await releaseClaim();
+        throw new Error(`Failed to count active shops: ${countError.message}`);
+      }
+      if ((activeShops ?? 0) >= platformSettings.max_active_shops) {
+        await releaseClaim();
+        return json({
+          error:
+            "The platform has reached its active shop limit. Ask a platform admin to raise the limit.",
+        }, 409);
+      }
+    }
+
     // 1. Create the auth account.
     const { data: createdUser, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email,
