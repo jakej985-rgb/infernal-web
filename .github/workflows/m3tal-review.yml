@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: jakej985-rgb/-m3tal-review-
-          ref: cb83a8210ae1e9ac8c334ca319b310dbb0ded5e6
+          ref: 9fedf1862f7f22810a4a8e33d7ca84af56fdf568
           path: .m3tal-review-src
           persist-credentials: false
 
