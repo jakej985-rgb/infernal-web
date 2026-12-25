@@ -162,6 +162,13 @@ class SettingsPage extends ConsumerWidget {
               ),
             if (isSystemAdmin)
               _SettingsItem(
+                title: 'Storage',
+                subtitle: 'Media storage quotas, usage and reconciliation',
+                icon: Icons.cloud_queue_outlined,
+                onTap: () => context.go(AppRoutes.adminStorage),
+              ),
+            if (isSystemAdmin)
+              _SettingsItem(
                 title: 'Crash Reports',
                 subtitle: 'Errors and crashes from the app',
                 icon: Icons.bug_report_outlined,

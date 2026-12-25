@@ -52,3 +52,8 @@ verify_jwt = true
 # the function checks the password rule on the server before updating.
 [functions.update-recovery-password]
 verify_jwt = true
+
+# Media storage on Cloudflare R2. The caller must be signed in; the function
+# checks organization membership, quota and platform admin access itself.
+[functions.media-storage]
+verify_jwt = true

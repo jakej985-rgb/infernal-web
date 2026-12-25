@@ -1,0 +1,413 @@
+// Supabase implementation of MediaStore. Uses the service role on the server;
+// the caller's organization and role checks run in the request handler and the
+// database functions enforce quota and ownership again.
+
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type {
+  AuditEntry,
+  CallerProfile,
+  ListMediaOptions,
+  MediaRow,
+  MediaSizeEntry,
+  MediaStore,
+  OrganizationRow,
+  ReserveInput,
+  SessionRow,
+  StorageProviderRow,
+  UsageRow,
+} from "./store.ts";
+import { stagingObjectKey } from "./validation.ts";
+
+function num(value: unknown, fallback = 0): number {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function str(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function mapUsage(row: Record<string, unknown>): UsageRow {
+  return {
+    organizationId: str(row.organization_id),
+    quotaBytes: num(row.storage_quota_bytes),
+    usedBytes: num(row.storage_used_bytes),
+    reservedBytes: num(row.storage_reserved_bytes),
+    uploadsDisabled: row.uploads_disabled === true,
+    lastReconciledAt: typeof row.last_reconciled_at === "string" ? row.last_reconciled_at : null,
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function mapMedia(row: Record<string, unknown>): MediaRow {
+  const fileSize = num(row.file_size_bytes);
+  const thumbnailSize = num(row.thumbnail_size_bytes);
+  return {
+    id: str(row.id),
+    organizationId: str(row.organization_id),
+    uploadedBy: typeof row.uploaded_by === "string" ? row.uploaded_by : null,
+    providerId: typeof row.provider_id === "string" ? row.provider_id : null,
+    objectKey: str(row.object_key),
+    originalFilename: str(row.original_filename),
+    contentType: str(row.content_type),
+    fileSizeBytes: fileSize,
+    mediaCategory: str(row.media_category),
+    entityId: typeof row.entity_id === "string" ? row.entity_id : null,
+    thumbnailObjectKey: typeof row.thumbnail_object_key === "string" ? row.thumbnail_object_key : null,
+    thumbnailSizeBytes: thumbnailSize,
+    totalSizeBytes: row.total_size_bytes === undefined ? fileSize + thumbnailSize : num(row.total_size_bytes),
+    width: row.width === null || row.width === undefined ? null : num(row.width),
+    height: row.height === null || row.height === undefined ? null : num(row.height),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+  };
+}
+
+function mapSession(row: Record<string, unknown>): SessionRow {
+  return {
+    id: str(row.id),
+    organizationId: str(row.organization_id),
+    userId: str(row.user_id),
+    providerId: typeof row.provider_id === "string" ? row.provider_id : null,
+    mediaId: str(row.media_id),
+    replacesMediaId: typeof row.replaces_media_id === "string" ? row.replaces_media_id : null,
+    objectKey: str(row.object_key),
+    thumbnailObjectKey: typeof row.thumbnail_object_key === "string" ? row.thumbnail_object_key : null,
+    originalFilename: str(row.original_filename),
+    mediaCategory: str(row.media_category),
+    entityId: typeof row.entity_id === "string" ? row.entity_id : null,
+    contentType: str(row.content_type),
+    thumbnailContentType: typeof row.thumbnail_content_type === "string" ? row.thumbnail_content_type : null,
+    expectedSizeBytes: num(row.expected_size_bytes),
+    expectedThumbnailSizeBytes: num(row.expected_thumbnail_size_bytes),
+    actualSizeBytes: row.actual_size_bytes === null || row.actual_size_bytes === undefined ? null : num(row.actual_size_bytes),
+    actualThumbnailSizeBytes: row.actual_thumbnail_size_bytes === null || row.actual_thumbnail_size_bytes === undefined
+      ? null
+      : num(row.actual_thumbnail_size_bytes),
+    status: str(row.status),
+    failureReason: typeof row.failure_reason === "string" ? row.failure_reason : null,
+    idempotencyKey: typeof row.idempotency_key === "string" ? row.idempotency_key : null,
+    expiresAt: str(row.expires_at),
+    createdAt: str(row.created_at),
+    updatedAt: str(row.updated_at),
+    finalizedAt: typeof row.finalized_at === "string" ? row.finalized_at : null,
+  };
+}
+
+function mapProvider(row: Record<string, unknown>): StorageProviderRow {
+  return {
+    id: str(row.id),
+    organizationId: str(row.organization_id),
+    providerType: str(row.provider_type),
+    isActive: row.is_active === true,
+    configuration: row.configuration && typeof row.configuration === "object"
+      ? row.configuration as Record<string, unknown>
+      : {},
+  };
+}
+
+export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
+  async function rpc(name: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { data, error } = await client.rpc(name, params);
+    if (error) throw new Error(`Database error in ${name}: ${error.message}`);
+    return data && typeof data === "object" ? data as Record<string, unknown> : {};
+  }
+
+  return {
+    async getCallerProfile(userId: string): Promise<CallerProfile | null> {
+      const { data, error } = await client
+        .from("users")
+        .select("id, org_id, role, is_deleted, email")
+        .eq("id", userId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load caller profile: ${error.message}`);
+      if (!data) return null;
+      return {
+        id: str(data.id),
+        orgId: typeof data.org_id === "string" && data.org_id.trim() ? data.org_id : null,
+        role: str(data.role, "artist"),
+        isDeleted: data.is_deleted === true,
+        email: str(data.email),
+      };
+    },
+
+    async getOrganization(orgId: string): Promise<OrganizationRow | null> {
+      const { data, error } = await client
+        .from("organizations")
+        .select("id, name")
+        .eq("id", orgId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load organization: ${error.message}`);
+      return data ? { id: str(data.id), name: str(data.name) } : null;
+    },
+
+    async getActiveProvider(orgId: string): Promise<StorageProviderRow | null> {
+      const { data, error } = await client
+        .from("storage_providers")
+        .select("id, organization_id, provider_type, is_active, configuration")
+        .eq("organization_id", orgId)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load storage provider: ${error.message}`);
+      return data ? mapProvider(data as Record<string, unknown>) : null;
+    },
+
+    async getUsage(orgId: string): Promise<UsageRow | null> {
+      const { data, error } = await client
+        .from("organization_storage_usage")
+        .select(
+          "organization_id, storage_quota_bytes, storage_used_bytes, storage_reserved_bytes, uploads_disabled, last_reconciled_at, updated_at",
+        )
+        .eq("organization_id", orgId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load storage usage: ${error.message}`);
+      return data ? mapUsage(data as Record<string, unknown>) : null;
+    },
+
+    async countMedia(orgId: string): Promise<number> {
+      const { count, error } = await client
+        .from("media_objects")
+        .select("id", { count: "exact", head: true })
+        .eq("organization_id", orgId);
+      if (error) throw new Error(`Failed to count media: ${error.message}`);
+      return count ?? 0;
+    },
+
+    async reserveUpload(input: ReserveInput): Promise<Record<string, unknown>> {
+      return await rpc("media_reserve_upload", {
+        p_organization_id: input.organizationId,
+        p_user_id: input.userId,
+        p_provider_id: input.providerId,
+        p_media_id: input.mediaId,
+        p_object_key: input.objectKey,
+        p_thumbnail_object_key: input.thumbnailObjectKey,
+        p_original_filename: input.originalFilename,
+        p_media_category: input.mediaCategory,
+        p_entity_id: input.entityId,
+        p_content_type: input.contentType,
+        p_thumbnail_content_type: input.thumbnailContentType,
+        p_expected_size_bytes: input.expectedSizeBytes,
+        p_expected_thumbnail_size_bytes: input.expectedThumbnailSizeBytes,
+        p_width: input.width,
+        p_height: input.height,
+        p_idempotency_key: input.idempotencyKey,
+        p_expires_at: input.expiresAt,
+        p_replaces_media_id: input.replacesMediaId,
+      });
+    },
+
+    async getUploadSession(sessionId: string): Promise<SessionRow | null> {
+      const { data, error } = await client
+        .from("media_upload_sessions")
+        .select("*")
+        .eq("id", sessionId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load upload session: ${error.message}`);
+      return data ? mapSession(data as Record<string, unknown>) : null;
+    },
+
+    async finalizeUpload(
+      sessionId: string,
+      actualSizeBytes: number,
+      actualThumbnailSizeBytes: number,
+    ): Promise<Record<string, unknown>> {
+      return await rpc("media_finalize_upload", {
+        p_session_id: sessionId,
+        p_actual_size_bytes: actualSizeBytes,
+        p_actual_thumbnail_size_bytes: actualThumbnailSizeBytes,
+      });
+    },
+
+    async failUpload(
+      sessionId: string,
+      reason: string,
+      status: "failed" | "cancelled",
+    ): Promise<Record<string, unknown>> {
+      return await rpc("media_fail_upload", {
+        p_session_id: sessionId,
+        p_reason: reason,
+        p_status: status,
+      });
+    },
+
+    async getMedia(mediaId: string): Promise<MediaRow | null> {
+      const { data, error } = await client
+        .from("media_objects")
+        .select("*")
+        .eq("id", mediaId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load media: ${error.message}`);
+      return data ? mapMedia(data as Record<string, unknown>) : null;
+    },
+
+    async listMedia(orgId: string, options: ListMediaOptions): Promise<MediaRow[]> {
+      let query = client
+        .from("media_objects")
+        .select("*")
+        .eq("organization_id", orgId);
+      if (options.category) query = query.eq("media_category", options.category);
+      if (options.entityId) query = query.eq("entity_id", options.entityId);
+      const { data, error } = await query
+        .order("created_at", { ascending: false })
+        .range(options.offset, options.offset + options.limit - 1);
+      if (error) throw new Error(`Failed to list media: ${error.message}`);
+      return (data ?? []).map((row) => mapMedia(row as Record<string, unknown>));
+    },
+
+    async deleteRecord(
+      mediaId: string,
+      orgId: string,
+      actorId: string,
+      actorRole: string,
+    ): Promise<Record<string, unknown>> {
+      return await rpc("media_delete_record", {
+        p_media_id: mediaId,
+        p_organization_id: orgId,
+        p_actor_id: actorId,
+        p_actor_role: actorRole,
+      });
+    },
+
+    async reconcileUsage(orgId: string): Promise<Record<string, unknown>> {
+      return await rpc("media_reconcile_usage", { p_organization_id: orgId });
+    },
+
+    async expireSessions(orgId: string): Promise<number> {
+      const { data, error } = await client.rpc("media_expire_sessions", {
+        p_organization_id: orgId,
+      });
+      if (error) throw new Error(`Failed to expire upload sessions: ${error.message}`);
+      return num(data);
+    },
+
+    async listActiveObjectKeys(orgId: string): Promise<string[]> {
+      // Page through every row explicitly. PostgREST caps the number of rows
+      // it returns per request (default 1000), so a single unpaginated query
+      // would silently truncate the key list and reconciliation would treat
+      // active media as orphans. The loop continues until an empty page is
+      // returned, which also works when the server cap is below pageSize.
+      const pageSize = 1000;
+      const maxRows = 5_000_000;
+      const keys: string[] = [];
+
+      // Query active sessions BEFORE finalized media. A finalize commits by
+      // removing the session from pending/uploaded and inserting the media
+      // row. With this order, a finalize that lands during reconciliation is
+      // still covered by either the session snapshot or the media snapshot.
+      // Objects that belong to a pending or uploaded upload session (final
+      // keys reserved by the session plus the staging keys the presigned URLs
+      // target) are not orphans. Reconcile calls expireSessions() first, so
+      // expired sessions have already left these statuses and no clock
+      // comparison is needed here.
+      // Keyset pagination by id (id > lastSeenId) instead of offset ranges so
+      // concurrent inserts/deletes cannot shift pages and hide active keys
+      // from orphan protection.
+      let lastSessionId: string | null = null;
+      let sessionRowCount = 0;
+      for (;;) {
+        let query = client
+          .from("media_upload_sessions")
+          .select("id, object_key, thumbnail_object_key")
+          .eq("organization_id", orgId)
+          .in("status", ["pending", "uploaded"]);
+        if (lastSessionId !== null) query = query.gt("id", lastSessionId);
+        const { data, error } = await query
+          .order("id", { ascending: true })
+          .limit(pageSize);
+        if (error) throw new Error(`Failed to load active upload keys: ${error.message}`);
+        const rows = data ?? [];
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          if (typeof row.id !== "string" || row.id.length === 0) {
+            throw new Error("Active upload row is missing its id.");
+          }
+          if (typeof row.object_key === "string") keys.push(row.object_key);
+          if (typeof row.thumbnail_object_key === "string") keys.push(row.thumbnail_object_key);
+          keys.push(stagingObjectKey(orgId, row.id, "original"));
+          keys.push(stagingObjectKey(orgId, row.id, "thumbnail"));
+        }
+        lastSessionId = rows[rows.length - 1].id as string;
+        sessionRowCount += rows.length;
+        if (sessionRowCount > maxRows) throw new Error("Active upload listing exceeded the safety limit.");
+      }
+
+      let lastMediaId: string | null = null;
+      let mediaRowCount = 0;
+      for (;;) {
+        let query = client
+          .from("media_objects")
+          .select("id, object_key, thumbnail_object_key")
+          .eq("organization_id", orgId);
+        if (lastMediaId !== null) query = query.gt("id", lastMediaId);
+        const { data, error } = await query
+          .order("id", { ascending: true })
+          .limit(pageSize);
+        if (error) throw new Error(`Failed to load media keys: ${error.message}`);
+        const rows = data ?? [];
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          if (typeof row.id !== "string" || row.id.length === 0) {
+            throw new Error("Media object row is missing its id.");
+          }
+          if (typeof row.object_key === "string") keys.push(row.object_key);
+          if (typeof row.thumbnail_object_key === "string") keys.push(row.thumbnail_object_key);
+        }
+        lastMediaId = rows[rows.length - 1].id as string;
+        mediaRowCount += rows.length;
+        if (mediaRowCount > maxRows) throw new Error("Media object listing exceeded the safety limit.");
+      }
+
+      return keys;
+    },
+
+    async listMediaObjectSizes(orgId: string): Promise<MediaSizeEntry[]> {
+      const pageSize = 1000;
+      const maxRows = 5_000_000;
+      const entries: MediaSizeEntry[] = [];
+      let lastMediaId: string | null = null;
+      let rowCount = 0;
+      for (;;) {
+        let query = client
+          .from("media_objects")
+          .select("id, object_key, file_size_bytes, thumbnail_object_key, thumbnail_size_bytes")
+          .eq("organization_id", orgId);
+        if (lastMediaId !== null) query = query.gt("id", lastMediaId);
+        const { data, error } = await query
+          .order("id", { ascending: true })
+          .limit(pageSize);
+        if (error) throw new Error(`Failed to load media sizes: ${error.message}`);
+        const rows = data ?? [];
+        if (rows.length === 0) break;
+        for (const row of rows) {
+          if (typeof row.id !== "string" || row.id.length === 0) {
+            throw new Error("Media size row is missing its id.");
+          }
+          if (typeof row.object_key !== "string") continue;
+          entries.push({
+            objectKey: row.object_key,
+            fileSizeBytes: num(row.file_size_bytes),
+            thumbnailObjectKey: typeof row.thumbnail_object_key === "string" ? row.thumbnail_object_key : null,
+            thumbnailSizeBytes: num(row.thumbnail_size_bytes),
+          });
+        }
+        lastMediaId = rows[rows.length - 1].id as string;
+        rowCount += rows.length;
+        if (rowCount > maxRows) throw new Error("Media size listing exceeded the safety limit.");
+      }
+      return entries;
+    },
+
+    async logAudit(entry: AuditEntry): Promise<void> {
+      const { error } = await client.from("storage_audit_logs").insert({
+        organization_id: entry.organizationId,
+        actor_id: entry.actorId,
+        actor_role: entry.actorRole,
+        action: entry.action,
+        media_id: entry.mediaId ?? null,
+        object_key: entry.objectKey ?? null,
+        details: entry.details ?? {},
+      });
+      if (error) console.warn("media-storage audit log failed:", error.message);
+    },
+  };
+}

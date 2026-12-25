@@ -10,6 +10,7 @@
         "test:auth-redirects": "node scripts/check_auth_redirect_allowlist.mjs && node --test scripts/check_auth_redirect_allowlist_test.mjs",
         "test:direct-paths": "node scripts/test_direct_paths.mjs",
         "test:alerts": "deno test --no-lock supabase/functions/report-crash/alerts_test.ts",
+        "test:media-storage": "deno test --no-lock supabase/functions/media-storage/",
         "setup:platform-admin": "node scripts/setup_platform_admin.mjs"
     },
     "devDependencies": {
