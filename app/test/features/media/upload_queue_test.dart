@@ -1477,6 +1477,117 @@ void main() {
         expect(backend.requestKeys, [task.id, task.id]);
       },
     );
+
+    test('due persisted retry yields to the event loop and succeeds', () async {
+      final store = MemoryUploadQueueStore();
+      final bytes = Uint8List.fromList([1, 2, 3, 4]);
+      final now = DateTime.now();
+      store.tasks = [
+        {
+          'id': 'due-retry-1',
+          'orgId': 'shop-a',
+          'ownerId': 'user:1',
+          'category': 'portfolio',
+          'entityId': null,
+          'fileName': 'due-retry.webp',
+          'width': 8,
+          'height': 8,
+          'expectedSizeBytes': bytes.length,
+          'thumbnailSizeBytes': bytes.length,
+          'status': 'failed',
+          'error': 'Offline',
+          'errorCode': 'network_error',
+          'autoRetry': true,
+          'attempts': 1,
+          'sessionId': null,
+          'remoteMediaId': null,
+          'replacementMediaId': null,
+          'nextRetryAt': now
+              .subtract(const Duration(seconds: 10))
+              .toIso8601String(),
+          'createdAt': now.toIso8601String(),
+          'updatedAt': now.toIso8601String(),
+        },
+      ];
+      store.blobs[store.blobKey('due-retry-1', 'original')] = bytes;
+      store.blobs[store.blobKey('due-retry-1', 'thumbnail')] = bytes;
+
+      final backend = _FakeMediaBackend();
+      final transport = _FakeTransport(backend);
+      final container = _createContainer(
+        store: store,
+        backend: backend,
+        transport: transport,
+      );
+      addTearDown(container.dispose);
+
+      await container.read(uploadQueueProvider.future);
+      await Future<void>.microtask(() {});
+      expect(backend.requestKeys, isEmpty);
+
+      await _waitFor(
+        container,
+        (state) => state.tasks.single.status == UploadTaskStatus.uploaded,
+      );
+      final uploaded = container.read(uploadQueueProvider).value!.tasks.single;
+      expect(uploaded.attempts, 2);
+      expect(backend.requestKeys, ['due-retry-1']);
+      expect(backend.completedCount, 1);
+      expect(store.blobs, isEmpty);
+    });
+
+    test(
+      'due persisted retry does not start processQueue if disposed before the event-loop turn',
+      () async {
+        final store = MemoryUploadQueueStore();
+        final bytes = Uint8List.fromList([1, 2, 3, 4]);
+        final now = DateTime.now();
+        store.tasks = [
+          {
+            'id': 'due-retry-disposed',
+            'orgId': 'shop-a',
+            'ownerId': 'user:1',
+            'category': 'portfolio',
+            'entityId': null,
+            'fileName': 'due-retry-disposed.webp',
+            'width': 8,
+            'height': 8,
+            'expectedSizeBytes': bytes.length,
+            'thumbnailSizeBytes': bytes.length,
+            'status': 'failed',
+            'error': 'Offline',
+            'errorCode': 'network_error',
+            'autoRetry': true,
+            'attempts': 1,
+            'sessionId': null,
+            'remoteMediaId': null,
+            'replacementMediaId': null,
+            'nextRetryAt': now
+                .subtract(const Duration(seconds: 10))
+                .toIso8601String(),
+            'createdAt': now.toIso8601String(),
+            'updatedAt': now.toIso8601String(),
+          },
+        ];
+        store.blobs[store.blobKey('due-retry-disposed', 'original')] = bytes;
+        store.blobs[store.blobKey('due-retry-disposed', 'thumbnail')] = bytes;
+
+        final backend = _FakeMediaBackend();
+        final transport = _FakeTransport(backend);
+        final container = _createContainer(
+          store: store,
+          backend: backend,
+          transport: transport,
+        );
+
+        await container.read(uploadQueueProvider.future);
+        container.dispose();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+
+        expect(backend.requestKeys, isEmpty);
+        expect(transport.puts, isEmpty);
+      },
+    );
   });
 
   group('Offline media cache', () {

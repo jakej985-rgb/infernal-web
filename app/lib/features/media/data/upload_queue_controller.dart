@@ -783,9 +783,11 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       });
     }
     if (hasDue && !_running) {
-      Future<void>.microtask(() {
-        if (!_disposed) unawaited(processQueue());
-      });
+      unawaited(
+        Future<void>.delayed(Duration.zero, () {
+          if (!_disposed) unawaited(processQueue());
+        }),
+      );
     }
   }
 }
