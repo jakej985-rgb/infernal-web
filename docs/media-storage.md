@@ -5,6 +5,19 @@ ownership, quota accounting and audit records. Cloudflare R2 stores the image
 binaries in a private bucket. The Flutter app never talks to R2 directly and
 never sees R2 credentials.
 
+> **Status (Phase 5B–5C.1 checkpoint update):**
+> **Phase 5B staging C1 upload PASS; C2 upload PASS** (existing successful
+> staging C1/C2 uploads preserved intact). **Phase 5C** completed the media
+> provider architecture investigation (external image/media provider planned for
+> portfolio images, provider not yet selected; private R2 for ordinary
+> documents, consent forms, client ID scans, and sensitive attachments;
+> server-controlled provider selection). **Phase 5C.1** completed the legacy
+> `DocumentService` security inspection. Production was not inspected or
+> modified, no implementation of the new document/ID-scan architecture has
+> started, and the ID-scan permission model remains unapproved (Model A is the
+> preferred proposed default; platform super-admin routine access denied;
+> break-glass access undecided). See §18.
+>
 > **Status (Phase 5A authorized provisioning A1–A4, 2026-12-24):**
 > **A1 and A4 are complete. A2 and A3 need manual Cloudflare dashboard actions.
 > A5–A12 were not performed.** The staging bucket
@@ -2597,3 +2610,53 @@ and `origin/main` unchanged; 70 changed/untracked paths (baseline 69 plus the
 new mirror file); no stashes; `git diff --check` exit 0; no `deno.lock`.
 A5–A12 were not performed. Production Supabase, R2 bucket `infernal-media`,
 production Vercel settings and production data were not changed.
+
+## 18. Phase 5B, 5C, and 5C.1: Staging Uploads, Provider Architecture, and Legacy Document Inspection
+
+### 18.1 Phase 5B — Staging upload verification (C1 / C2)
+
+- **C1 staging upload:** PASS.
+- **C2 staging upload:** PASS.
+- Existing successful staging C1/C2 uploads remain intact and must be preserved
+  during subsequent staging work.
+
+### 18.2 Phase 5C — Provider architecture investigation
+
+- **Portfolio images:** Targeted to use an external image/media provider. No
+  provider has been selected or approved yet (ImageKit, Cloudinary, and
+  Bunny.net are not approved).
+- **Private R2:** Targeted for ordinary documents, consent forms, client ID
+  scans, and sensitive attachments.
+- **Server-controlled routing:** Provider selection must be enforced
+  server-side, never controlled by the client.
+
+### 18.3 Phase 5C.1 — Legacy `DocumentService` security inspection
+
+Inspection of the existing `DocumentService` implementation confirmed it is
+legacy and insecure:
+
+- Uploads directly to the Supabase Storage `documents` bucket.
+- Uses `getPublicUrl()` and stores the public URL in `documents.file_path`.
+- Writes a hardcoded `uploaded_by_user_id` of `'default-admin-uuid'`.
+- Lacks adequate server-side ownership enforcement.
+- Bypasses the private R2 `media-storage` architecture and quota accounting.
+- Lacks robust file validation and malware scanning.
+- Soft deletion does not remove the underlying storage object.
+
+Production has no legacy documents. Production was not inspected or modified.
+
+### 18.4 Target ID-scan security controls & pending access decision
+
+- **Security requirements:** Treat client ID scans as highly sensitive — no
+  public URLs, no third-party image CDN or optimizer, short-lived signed
+  downloads or authenticated download proxy, server-side organization/client
+  ownership enforcement, access audit logging, explicit retention and deletion
+  policy, and evaluation of a dedicated R2 bucket and credentials.
+- **Access permission model (not yet approved or implemented):**
+  - Preferred proposed default: **Model A** (shop owners and administrators
+    only).
+  - Platform super-admin routine access: **denied**.
+  - Break-glass emergency access: **undecided**.
+- **Implementation status:** No implementation of the new document or ID-scan
+  architecture has started. Production Supabase, production R2, and Vercel
+  settings remain untouched.

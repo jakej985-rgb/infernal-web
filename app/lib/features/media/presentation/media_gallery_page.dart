@@ -38,6 +38,7 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
     } catch (_) {
       // Provider error state is shown inline with RETRY.
     }
+    if (!mounted) return;
     try {
       await ref.read(mediaStorageStatusProvider.future);
     } catch (_) {

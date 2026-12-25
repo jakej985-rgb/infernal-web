@@ -170,6 +170,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
           .toList();
       await _persist(remaining);
     });
+    if (_disposed) return false;
     final store = ref.read(uploadQueueStoreProvider);
     for (final task in foreign) {
       await _discardBytes(store, task.id);
@@ -482,7 +483,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
         _scheduleNextRetry(_current.tasks);
         if (_rerunRequested) {
           _rerunRequested = false;
-          Future<void>.microtask(processQueue);
+          unawaited(Future<void>.delayed(Duration.zero, processQueue));
         }
       }
     }
