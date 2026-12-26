@@ -13,6 +13,7 @@ import 'image_optimizer.dart';
 import 'media_providers.dart';
 import 'upload_queue_store.dart';
 import 'upload_transport.dart';
+import '../../../shared/core/storage/redacted_storage_errors.dart';
 
 /// Retry settings for the offline queue. A failed network upload is retried
 /// automatically with a growing delay, a limited number of times. After that
@@ -154,6 +155,32 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
       // The server reservation expires on its own if this best-effort abort
       // cannot reach the Edge Function.
     }
+  }
+
+  /// Drops all queued tasks and binary bytes on logout or account change (V-10).
+  Future<void> clearForAccountChange() async {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    if (_disposed) return;
+    final store = ref.read(uploadQueueStoreProvider);
+    final existing = state.value?.tasks ?? const <UploadTask>[];
+    await _serialized(() async {
+      if (_disposed) return;
+      try {
+        await store.saveTasks(const []);
+      } catch (_) {}
+      for (final task in existing) {
+        try {
+          await store.deleteTaskBytes(task.id);
+        } catch (_) {}
+      }
+      try {
+        await store.cleanupOrphanBytes(const <String>{});
+      } catch (_) {}
+      if (!_disposed) {
+        state = const AsyncData(UploadQueueState());
+      }
+    });
   }
 
   /// Drops tasks queued under a different organization or account (for
@@ -599,7 +626,7 @@ class UploadQueueController extends AsyncNotifier<UploadQueueState> {
           task.id,
           StorageException(
             code: 'upload_failed',
-            message: 'Upload failed: $error',
+            message: 'Upload failed: ${redactSensitiveUrls(error.toString())}',
           ),
         );
       }

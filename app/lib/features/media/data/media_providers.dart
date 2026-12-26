@@ -18,9 +18,10 @@ final mediaEdgeApiProvider = Provider<MediaEdgeApi>(
 /// Provider-agnostic media storage service. The concrete provider (Cloudflare
 /// R2 today, S3-compatible or future providers later) is resolved from the
 /// organization's server-side configuration.
-final mediaStorageServiceProvider = Provider<MediaStorageService>(
-  (ref) => MediaStorageService(api: ref.watch(mediaEdgeApiProvider)),
-);
+final mediaStorageServiceProvider = Provider<MediaStorageService>((ref) {
+  ref.watch(orgIdProvider);
+  return MediaStorageService(api: ref.watch(mediaEdgeApiProvider));
+});
 
 /// Offline cache for media metadata and small thumbnails.
 final mediaCacheProvider = Provider<MediaCache>(
@@ -28,9 +29,12 @@ final mediaCacheProvider = Provider<MediaCache>(
 );
 
 /// Current storage quota/usage for the signed-in user's organization.
-final mediaStorageStatusProvider = FutureProvider.autoDispose<StorageStatus>(
-  (ref) => ref.watch(mediaStorageServiceProvider).storageStatus(),
-);
+final mediaStorageStatusProvider = FutureProvider.autoDispose<StorageStatus>((
+  ref,
+) {
+  ref.watch(orgIdProvider);
+  return ref.watch(mediaStorageServiceProvider).storageStatus();
+});
 
 /// Number of media items fetched per gallery page.
 final mediaGalleryPageSizeProvider = Provider<int>((ref) => 50);
@@ -190,7 +194,8 @@ class MediaGalleryController extends AsyncNotifier<MediaGalleryState> {
       state = AsyncData(
         latest.copyWith(
           loadingMore: false,
-          loadMoreError: 'Could not load more media: $error',
+          loadMoreError:
+              'Could not load more media: ${error.toString().replaceAll(RegExp(r"\?[^\s]+"), "?[REDACTED]")}',
         ),
       );
     }

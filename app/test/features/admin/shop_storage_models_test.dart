@@ -160,17 +160,28 @@ void main() {
         'Artist images',
         'Client photos',
         'Appointment photos',
+        'Private documents',
+        'Client ID scans',
         'Other media',
         'Thumbnails',
       ]);
-      expect(rows.map((row) => row.bytes).toList(), [600, 200, 100, 50, 30, 80]);
+      expect(rows.map((row) => row.bytes).toList(), [
+        600,
+        200,
+        100,
+        50,
+        0,
+        0,
+        30,
+        80,
+      ]);
       // The rows add up to the existing total_size_bytes accounting without
       // counting thumbnails twice.
       expect(rows.fold<int>(0, (sum, row) => sum + row.bytes), 1060);
       expect(rows[0].countLabel, '1 item');
-      expect(rows[4].label, 'Other media');
-      expect(rows[5].countLabel, '3 thumbnails');
-      expect(rows[5].isThumbnail, isTrue);
+      expect(rows[6].label, 'Other media');
+      expect(rows[7].countLabel, '3 thumbnails');
+      expect(rows[7].isThumbnail, isTrue);
     });
 
     test(
@@ -239,7 +250,7 @@ void main() {
         expect(details.breakdownMatchesUsage, isTrue);
         expect(
           c.rows.map((row) => row.bytes).toList(),
-          [600, 200, 100, 50, 30, 80],
+          [600, 200, 100, 50, 0, 0, 30, 80],
         );
       },
     );
@@ -277,7 +288,7 @@ void main() {
         auditRows: const [],
       );
       expect(details.hasUsageRecord, isFalse);
-      expect(details.categories.rows, hasLength(6));
+      expect(details.categories.rows, hasLength(8));
       expect(details.categories.totalBytes, 0);
     });
   });
