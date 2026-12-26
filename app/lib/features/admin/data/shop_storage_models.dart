@@ -175,12 +175,16 @@ class ShopStorageCategoryBreakdown {
   final int artistPortfolioBytes;
   final int clientPhotoBytes;
   final int appointmentImageBytes;
+  final int privateDocumentBytes;
+  final int idScanBytes;
   final int otherBytes;
   final int thumbnailBytes;
   final int portfolioCount;
   final int artistPortfolioCount;
   final int clientPhotoCount;
   final int appointmentImageCount;
+  final int privateDocumentCount;
+  final int idScanCount;
   final int otherCount;
   final int thumbnailCount;
   final int mediaItemCount;
@@ -190,12 +194,16 @@ class ShopStorageCategoryBreakdown {
     this.artistPortfolioBytes = 0,
     this.clientPhotoBytes = 0,
     this.appointmentImageBytes = 0,
+    this.privateDocumentBytes = 0,
+    this.idScanBytes = 0,
     this.otherBytes = 0,
     this.thumbnailBytes = 0,
     this.portfolioCount = 0,
     this.artistPortfolioCount = 0,
     this.clientPhotoCount = 0,
     this.appointmentImageCount = 0,
+    this.privateDocumentCount = 0,
+    this.idScanCount = 0,
     this.otherCount = 0,
     this.thumbnailCount = 0,
     this.mediaItemCount = 0,
@@ -282,12 +290,16 @@ class ShopStorageCategoryBreakdown {
     var artistBytes = 0;
     var clientBytes = 0;
     var appointmentBytes = 0;
+    var privateDocBytes = 0;
+    var idScanBytes = 0;
     var otherBytes = 0;
     var thumbnailBytes = 0;
     var portfolioCount = 0;
     var artistCount = 0;
     var clientCount = 0;
     var appointmentCount = 0;
+    var privateDocCount = 0;
+    var idScanCount = 0;
     var otherCount = 0;
     var thumbnailCount = 0;
     var mediaItemCount = 0;
@@ -318,6 +330,14 @@ class ShopStorageCategoryBreakdown {
           appointmentBytes += original;
           appointmentCount += itemCount;
           break;
+        case 'private_document':
+          privateDocBytes += original;
+          privateDocCount += itemCount;
+          break;
+        case 'id_scan':
+          idScanBytes += original;
+          idScanCount += itemCount;
+          break;
         default:
           otherBytes += original;
           otherCount += itemCount;
@@ -330,12 +350,16 @@ class ShopStorageCategoryBreakdown {
       artistPortfolioBytes: artistBytes,
       clientPhotoBytes: clientBytes,
       appointmentImageBytes: appointmentBytes,
+      privateDocumentBytes: privateDocBytes,
+      idScanBytes: idScanBytes,
       otherBytes: otherBytes,
       thumbnailBytes: thumbnailBytes,
       portfolioCount: portfolioCount,
       artistPortfolioCount: artistCount,
       clientPhotoCount: clientCount,
       appointmentImageCount: appointmentCount,
+      privateDocumentCount: privateDocCount,
+      idScanCount: idScanCount,
       otherCount: otherCount,
       thumbnailCount: thumbnailCount,
       mediaItemCount: mediaItemCount,
@@ -347,6 +371,8 @@ class ShopStorageCategoryBreakdown {
       artistPortfolioBytes +
       clientPhotoBytes +
       appointmentImageBytes +
+      privateDocumentBytes +
+      idScanBytes +
       otherBytes;
 
   int get totalBytes => originalBytes + thumbnailBytes;
@@ -377,6 +403,18 @@ class ShopStorageCategoryBreakdown {
       label: 'Appointment photos',
       bytes: appointmentImageBytes,
       itemCount: appointmentImageCount,
+      isThumbnail: false,
+    ),
+    ShopStorageCategoryRow(
+      label: 'Private documents',
+      bytes: privateDocumentBytes,
+      itemCount: privateDocumentCount,
+      isThumbnail: false,
+    ),
+    ShopStorageCategoryRow(
+      label: 'Client ID scans',
+      bytes: idScanBytes,
+      itemCount: idScanCount,
       isThumbnail: false,
     ),
     ShopStorageCategoryRow(
@@ -502,7 +540,14 @@ class ShopStorageDetails {
     var pendingUploadCount = 0;
     for (final row in pendingSessionRows) {
       final status = row['status'];
-      if (status != 'pending' && status != 'uploaded') continue;
+      if (status != 'pending' && status != 'uploaded' && status != 'finalizing') {
+        continue;
+      }
+      final count = _intOrNull(row['session_count']);
+      if (count != null) {
+        pendingUploadCount += count;
+        continue;
+      }
       final expiresAt = _parseTime(row['expires_at']);
       if (expiresAt == null || expiresAt.toUtc().isAfter(clock)) {
         pendingUploadCount++;

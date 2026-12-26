@@ -7,7 +7,11 @@ import '../data/clients_provider.dart';
 import 'widgets/client_status_chip.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../app/router.dart';
-import '../../documents/data/documents_provider.dart';
+import '../../../shared/domain/role_permissions.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
+import '../../id_scans/presentation/id_scans_section.dart';
+import '../../private_documents/presentation/private_documents_section.dart';
 
 
 class ClientDetailsPage extends ConsumerWidget {
@@ -29,7 +33,7 @@ class ClientDetailsPage extends ConsumerWidget {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        title: Text(UiLabels.get('client_details', useInfernal, ref.read(orgLabelsProvider).value)),
+        title: Text(UiLabels.get('client_details', useInfernal, ref.watch(orgLabelsProvider).value)),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
         actions: [
@@ -131,92 +135,33 @@ class ClientDetailsPage extends ConsumerWidget {
                 const Divider(color: InfernalColors.divider, height: 1),
                 
                 const SizedBox(height: InfernalSpacing.lg),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        UiLabels.get('documents_client_section', useInfernal, ref.read(orgLabelsProvider).value),
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              color: InfernalColors.textSecondary,
-                              letterSpacing: 1.5,
-                            ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.upload_file, color: InfernalColors.arcane, size: 20),
-                        onPressed: () => context.push('/documents/new?clientId=${client.id}'),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.xs),
                 Consumer(
                   builder: (context, ref, _) {
-                    final docsAsync = ref.watch(clientDocumentsProvider(client.id));
-                    return docsAsync.when(
-                      data: (docs) {
-                        if (docs.isEmpty) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: InfernalSpacing.md),
-                            child: Text(
-                              UiLabels.get('documents_client_empty', useInfernal, ref.read(orgLabelsProvider).value),
-                              style: const TextStyle(
-                                color: InfernalColors.textMuted,
-                                fontSize: 13,
-                                fontStyle: FontStyle.italic,
-                              ),
-                            ),
-                          );
-                        }
-                        return ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          padding: const EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
-                          itemCount: docs.length,
-                          separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            final doc = docs[index];
-                            return Card(
-                              color: InfernalColors.surface,
-                              margin: EdgeInsets.zero,
-                              child: ListTile(
-                                leading: Icon(
-                                  doc.isImage ? Icons.image : Icons.description,
-                                  color: InfernalColors.arcane,
-                                ),
-                                title: Text(
-                                  doc.title,
-                                  style: const TextStyle(
-                                    color: InfernalColors.textPrimary,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  doc.filePath.length > 30 
-                                      ? '${doc.filePath.substring(0, 30)}...' 
-                                      : doc.filePath,
-                                  style: const TextStyle(color: InfernalColors.textSecondary, fontSize: 11),
-                                ),
-                                trailing: const Icon(
-                                  Icons.chevron_right,
-                                  color: InfernalColors.textMuted,
-                                ),
-                                onTap: () => context.push('/documents/${doc.id}'),
-                              ),
-                            );
-                          },
+                    final authUser = ref.watch(authServiceProvider).value?.maybeWhen(
+                          authenticated: (u) => u,
+                          orElse: () => null,
                         );
-                      },
-                      loading: () => const Center(child: CircularProgressIndicator()),
-                      error: (e, _) => Padding(
-                        padding: const EdgeInsets.all(InfernalSpacing.md),
+                    if (!RolePermissions.canAccessPrivateDocuments(authUser)) {
+                      return const SizedBox.shrink();
+                    }
+                    if (client.syncId.trim().isEmpty) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
                         child: Text(
-                          'Error loading documents: $e',
-                          style: const TextStyle(color: InfernalColors.error),
+                          'Client record must finish syncing before uploading private documents or ID scans.',
+                          style: TextStyle(color: InfernalColors.textMuted, fontSize: 12),
                         ),
-                      ),
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        PrivateDocumentsSection(clientId: client.syncId),
+                        const SizedBox(height: InfernalSpacing.lg),
+                        const Divider(color: InfernalColors.divider, height: 1),
+                        const SizedBox(height: InfernalSpacing.lg),
+                        IdScansSection(clientId: client.syncId),
+                      ],
                     );
                   },
                 ),

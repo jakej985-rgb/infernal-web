@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../data/org_provider.dart';
+import '../storage/redacted_storage_errors.dart';
 
 part 'integration_service.g.dart';
 
@@ -156,7 +157,7 @@ class IntegrationService {
         'password': password,
       });
     } catch (e) {
-      throw Exception(e.toString());
+      throw Exception(redactSensitiveUrls(e.toString()));
     }
   }
 
@@ -169,13 +170,14 @@ class IntegrationService {
     try {
       final client = sb.Supabase.instance.client;
       await client.functions.invoke('test-smtp-connection', body: {
+        'orgId': _orgId,
         'host': host,
         'port': port,
         'user': user,
         'password': password,
       });
     } catch (e) {
-      throw Exception(e.toString());
+      throw Exception(redactSensitiveUrls(e.toString()));
     }
   }
 
@@ -186,7 +188,7 @@ class IntegrationService {
         'orgId': _orgId,
       });
     } catch (e) {
-      throw Exception(e.toString());
+      throw Exception(redactSensitiveUrls(e.toString()));
     }
   }
 
@@ -202,7 +204,7 @@ class IntegrationService {
           .map((item) => GoogleContact.fromJson(Map<String, dynamic>.from(item)))
           .toList();
     } catch (e) {
-      throw Exception(e.toString());
+      throw Exception(redactSensitiveUrls(e.toString()));
     }
   }
 
@@ -218,7 +220,7 @@ class IntegrationService {
       }
       return {};
     } catch (e) {
-      throw Exception(e.toString());
+      throw Exception(redactSensitiveUrls(e.toString()));
     }
   }
 }

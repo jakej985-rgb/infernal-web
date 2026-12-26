@@ -11,6 +11,7 @@ import '../../app/theme/tokens.dart';
 import '../../features/auth/domain/auth_service.dart';
 import '../../features/auth/domain/auth_state.dart';
 import '../../shared/domain/enums.dart';
+import '../../shared/domain/role_permissions.dart';
 import '../data/infernal_labels_provider.dart';
 
 /// Navigation item configuration
@@ -151,12 +152,17 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authServiceProvider).value;
-    final isPlatformAdmin = authState?.maybeWhen(
-          authenticated: (user) => user.role == UserRole.su,
-          orElse: () => false,
-        ) ??
-        false;
-    final items = isPlatformAdmin ? platformNavItems : navItems;
+    final currentUser = authState?.maybeWhen(
+      authenticated: (user) => user,
+      orElse: () => null,
+    );
+    final isPlatformAdmin = currentUser?.role == UserRole.su;
+    final canViewDocs = RolePermissions.canAccessPrivateDocuments(currentUser);
+    final items = isPlatformAdmin
+        ? platformNavItems
+        : navItems
+            .where((item) => item.route != AppRoutes.documents || canViewDocs)
+            .toList();
     final isWide = MediaQuery.sizeOf(context).width >= 800;
     final currentPath = GoRouterState.of(context).matchedLocation;
 

@@ -410,22 +410,19 @@ class StorageAdminActions {
         );
     final providerRows = await client
         .from('storage_providers')
-        .select('id, organization_id, provider_type, is_active');
-    // PostgreSQL aggregates finalized media per shop/category so the
-    // platform overview does not download every media row.
+        .select('id, organization_id, provider_type, storage_class, bucket_key, is_active, allow_new_uploads');
+    // PostgreSQL aggregates finalized media, private documents, and ID scans
+    // per shop/category (counts & bytes only — zero filenames/keys/PII).
     final aggregateRows = _rows(
       await client.rpc('platform_storage_aggregates'),
     );
-    final sessionRows = await client
-        .from('media_upload_sessions')
-        .select(
-          'id, organization_id, user_id, media_category, object_key, '
-          'original_filename, status, failure_reason, expected_size_bytes, '
-          'actual_size_bytes, created_at',
-        )
-        .inFilter('status', ['failed', 'expired', 'cancelled'])
-        .order('created_at', ascending: false)
-        .limit(50);
+    // Redacted summary RPC (replaces direct SELECT on media_upload_sessions).
+    final sessionRows = _rows(
+      await client.rpc(
+        'platform_storage_failed_summary',
+        params: {'p_limit': 50},
+      ),
+    );
     final auditRows = await client
         .from('storage_audit_logs')
         .select(
@@ -452,29 +449,32 @@ class StorageAdminActions {
       }
     }
 
+    // Prefer private_media route when multiple storage_class rows exist per org.
     final providersByOrg = <String, Map<String, dynamic>>{};
     for (final row in _rows(providerRows)) {
       final orgId = row['organization_id'];
-      if (orgId is String && row['is_active'] == true) {
+      if (orgId is! String || row['is_active'] != true) continue;
+      if (!providersByOrg.containsKey(orgId) ||
+          row['storage_class'] == 'private_media') {
         providersByOrg[orgId] = row;
       }
     }
 
     final failedUploads = <FailedUploadSummary>[];
     final failedCountByOrg = <String, int>{};
-    for (final row in _rows(sessionRows)) {
+    for (final row in sessionRows) {
       final orgId = row['organization_id'] as String? ?? '';
       failedCountByOrg[orgId] = (failedCountByOrg[orgId] ?? 0) + 1;
       failedUploads.add(
         FailedUploadSummary(
           id: row['id'] as String? ?? '',
           orgId: orgId,
-          userId: row['user_id'] as String?,
+          userId: null,
           mediaCategory: row['media_category'] as String? ?? 'portfolio',
-          objectKey: row['object_key'] as String? ?? '',
-          originalFilename: row['original_filename'] as String? ?? 'image',
+          objectKey: '',
+          originalFilename: 'redacted',
           status: row['status'] as String? ?? 'failed',
-          failureReason: row['failure_reason'] as String?,
+          failureReason: null,
           expectedSizeBytes: _intOrNull(row['expected_size_bytes']) ?? 0,
           actualSizeBytes: _intOrNull(row['actual_size_bytes']),
           createdAt: _parseTime(row['created_at']),
@@ -583,11 +583,10 @@ class StorageAdminActions {
       'platform_storage_aggregates',
       params: {'p_organization_id': orgId},
     );
-    final sessionsFuture = client
-        .from('media_upload_sessions')
-        .select('status, expires_at')
-        .eq('organization_id', orgId)
-        .inFilter('status', ['pending', 'uploaded']);
+    final sessionsFuture = client.rpc(
+      'platform_storage_session_summary',
+      params: {'p_organization_id': orgId},
+    );
     final auditFuture = client
         .from('storage_audit_logs')
         .select('action, details, created_at')

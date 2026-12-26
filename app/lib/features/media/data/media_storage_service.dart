@@ -286,8 +286,14 @@ class MediaStorageService {
   final MediaEdgeApi _api;
   final MediaStorageProviderRegistry _registry;
   StorageProviderType? _resolvedType;
+  String? _resolvedOrgId;
 
   bool supports(StorageProviderType type) => _registry.supports(type);
+
+  void clearCache() {
+    _resolvedType = null;
+    _resolvedOrgId = null;
+  }
 
   Future<StorageStatus> storageStatus() async {
     final json = await _api.invoke('storage-status', const {});
@@ -302,6 +308,10 @@ class MediaStorageService {
         message: 'The storage service returned an unexpected response: $error',
       );
     }
+    if (_resolvedOrgId != null && _resolvedOrgId != status.organizationId) {
+      clearCache();
+    }
+    _resolvedOrgId = status.organizationId;
     _resolvedType = status.providerType;
     return status;
   }

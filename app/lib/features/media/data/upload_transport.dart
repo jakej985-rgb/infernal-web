@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
 import '../domain/media_models.dart';
+import '../../../shared/core/storage/redacted_storage_errors.dart';
 
 /// Performs the direct, signed HTTP PUT to the storage provider.
 abstract class UploadTransport {
@@ -29,15 +30,35 @@ class HttpUploadTransport implements UploadTransport {
     Uint8List bytes, {
     Duration timeout = const Duration(seconds: 120),
   }) async {
+    // Strip any Content-Length header so web XHR/Fetch never rejects a
+    // forbidden header name while sending the exact byte length from body.
+    final safeHeaders = <String, String>{};
+    headers.forEach((key, value) {
+      if (key.toLowerCase() != 'content-length') {
+        safeHeaders[key] = value;
+      }
+    });
     try {
       final response = await _client
-          .put(url, headers: headers, body: bytes)
+          .put(url, headers: safeHeaders, body: bytes)
           .timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
+        final code = switch (response.statusCode) {
+          401 || 403 => 'upload_expired',
+          409 => 'upload_replayed',
+          _ => 'upload_failed',
+        };
+        final message = switch (response.statusCode) {
+          401 || 403 =>
+            'Upload authorization expired. Retry to request a fresh upload link.',
+          409 =>
+            'This upload authorization was already used. Retry to request a fresh upload link.',
+          _ =>
+            'Storage rejected the upload (HTTP ${response.statusCode}). Try again.',
+        };
         throw StorageException(
-          code: 'upload_failed',
-          message:
-              'Storage rejected the upload (HTTP ${response.statusCode}). Try again.',
+          code: code,
+          message: message,
           statusCode: response.statusCode,
         );
       }
@@ -59,7 +80,7 @@ class HttpUploadTransport implements UploadTransport {
       }
       throw StorageException(
         code: 'upload_failed',
-        message: 'Could not send the upload: $error',
+        message: 'Could not send the upload: ${redactSensitiveUrls(error.toString())}',
       );
     }
   }

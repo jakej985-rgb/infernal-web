@@ -150,4 +150,32 @@ class MediaCache {
     }
     return null;
   }
+
+  /// Removes all cached media lists and thumbnails for one organization.
+  Future<void> clearForOrg(String orgId) async {
+    final listKey = _listKey(orgId);
+    final thumbPrefix = 'media_thumb_cache_v1_${orgId}_';
+    final keysToRemove = _prefs
+        .getKeys()
+        .where((k) => k == listKey || k.startsWith(thumbPrefix))
+        .toList();
+    for (final key in keysToRemove) {
+      await _prefs.remove(key);
+    }
+  }
+
+  /// Removes every cached media list and thumbnail across all accounts (V-10).
+  Future<void> clearAll() async {
+    final keysToRemove = _prefs
+        .getKeys()
+        .where(
+          (k) =>
+              k.startsWith('media_list_cache_v1_') ||
+              k.startsWith('media_thumb_cache_v1_'),
+        )
+        .toList();
+    for (final key in keysToRemove) {
+      await _prefs.remove(key);
+    }
+  }
 }

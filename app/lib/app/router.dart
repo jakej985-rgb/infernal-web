@@ -18,6 +18,7 @@ import '../features/admin/presentation/crash_reports_page.dart';
 import '../features/admin/presentation/storage_management_page.dart';
 import '../features/media/presentation/media_gallery_page.dart';
 import '../features/auth/domain/auth_state.dart';
+import '../shared/domain/role_permissions.dart';
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/appointments/presentation/appointments_list_page.dart';
 import '../features/appointments/presentation/appointment_form_page.dart';
@@ -426,6 +427,18 @@ final routerProvider = Provider<GoRouter>((ref) {
               isRegisterClaimRoute ||
               isResetPasswordRoute)) {
         debugPrint('ROUTER REDIRECT: Redirecting to dashboard because logged in');
+        return AppRoutes.dashboard;
+      }
+      final currentUser = authState.maybeWhen(
+        authenticated: (user) => user,
+        orElse: () => null,
+      );
+      final isDocumentsRoute =
+          state.matchedLocation == AppRoutes.documents ||
+          state.matchedLocation.startsWith('${AppRoutes.documents}/');
+      if (isLoggedIn &&
+          isDocumentsRoute &&
+          !RolePermissions.canAccessPrivateDocuments(currentUser)) {
         return AppRoutes.dashboard;
       }
       return null;
