@@ -1429,6 +1429,8 @@ export function createR2CapabilityBroker(deps: R2CapabilityBrokerDeps) {
     if (!reqOrigin) return { allowed: true, headers };
     if (deps.allowedOrigins.includes(reqOrigin)) {
       headers["Access-Control-Allow-Origin"] = reqOrigin;
+      headers["Access-Control-Expose-Headers"] =
+        "Content-Disposition, X-Content-Type-Options, Cache-Control, Content-Length";
       return { allowed: true, headers };
     }
     return { allowed: false, headers };
