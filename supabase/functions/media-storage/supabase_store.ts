@@ -1,8 +1,9 @@
 // Supabase implementation of MediaStore. Uses the service role on the server;
 // the caller's organization and role checks run in the request handler and the
-// database functions enforce quota and ownership again.
+// database functions enforce quota, lock order, immutability, and ownership.
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import type { StorageClass } from "../shared/storage/routing.ts";
 import type {
   AuditEntry,
   CallerProfile,
@@ -27,6 +28,18 @@ function str(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
 }
 
+function optStorageClass(value: unknown): StorageClass | undefined {
+  if (
+    value === "portfolio" ||
+    value === "private_media" ||
+    value === "private_document" ||
+    value === "id_scan"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
 function mapUsage(row: Record<string, unknown>): UsageRow {
   return {
     organizationId: str(row.organization_id),
@@ -47,6 +60,9 @@ function mapMedia(row: Record<string, unknown>): MediaRow {
     organizationId: str(row.organization_id),
     uploadedBy: typeof row.uploaded_by === "string" ? row.uploaded_by : null,
     providerId: typeof row.provider_id === "string" ? row.provider_id : null,
+    providerType: typeof row.provider_type === "string" ? row.provider_type : undefined,
+    storageClass: optStorageClass(row.storage_class),
+    bucketKey: typeof row.bucket_key === "string" ? row.bucket_key : undefined,
     objectKey: str(row.object_key),
     originalFilename: str(row.original_filename),
     contentType: str(row.content_type),
@@ -69,6 +85,9 @@ function mapSession(row: Record<string, unknown>): SessionRow {
     organizationId: str(row.organization_id),
     userId: str(row.user_id),
     providerId: typeof row.provider_id === "string" ? row.provider_id : null,
+    providerType: typeof row.provider_type === "string" ? row.provider_type : undefined,
+    storageClass: optStorageClass(row.storage_class),
+    bucketKey: typeof row.bucket_key === "string" ? row.bucket_key : undefined,
     mediaId: str(row.media_id),
     replacesMediaId: typeof row.replaces_media_id === "string" ? row.replaces_media_id : null,
     objectKey: str(row.object_key),
@@ -85,8 +104,10 @@ function mapSession(row: Record<string, unknown>): SessionRow {
       ? null
       : num(row.actual_thumbnail_size_bytes),
     status: str(row.status),
+    finalizingToken: typeof row.finalizing_token === "string" ? row.finalizing_token : null,
     failureReason: typeof row.failure_reason === "string" ? row.failure_reason : null,
     idempotencyKey: typeof row.idempotency_key === "string" ? row.idempotency_key : null,
+    requestFingerprint: typeof row.request_fingerprint === "string" ? row.request_fingerprint : null,
     expiresAt: str(row.expires_at),
     createdAt: str(row.created_at),
     updatedAt: str(row.updated_at),
@@ -99,12 +120,18 @@ function mapProvider(row: Record<string, unknown>): StorageProviderRow {
     id: str(row.id),
     organizationId: str(row.organization_id),
     providerType: str(row.provider_type),
+    storageClass: optStorageClass(row.storage_class),
+    bucketKey: typeof row.bucket_key === "string" ? row.bucket_key : undefined,
     isActive: row.is_active === true,
+    allowNewUploads: row.allow_new_uploads === true,
+    decommissionedAt: typeof row.decommissioned_at === "string" ? row.decommissioned_at : null,
     configuration: row.configuration && typeof row.configuration === "object"
       ? row.configuration as Record<string, unknown>
       : {},
   };
 }
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
   async function rpc(name: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -125,7 +152,8 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return {
         id: str(data.id),
         orgId: typeof data.org_id === "string" && data.org_id.trim() ? data.org_id : null,
-        role: str(data.role, "artist"),
+        // Fail closed: missing/unexpected role never elevates to artist or admin.
+        role: str(data.role, ""),
         isDeleted: data.is_deleted === true,
         email: str(data.email),
       };
@@ -141,15 +169,82 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return data ? { id: str(data.id), name: str(data.name) } : null;
     },
 
-    async getActiveProvider(orgId: string): Promise<StorageProviderRow | null> {
+    async getActiveProvider(
+      orgId: string,
+      storageClass: StorageClass = "private_media",
+    ): Promise<StorageProviderRow | null> {
       const { data, error } = await client
         .from("storage_providers")
-        .select("id, organization_id, provider_type, is_active, configuration")
+        .select(
+          "id, organization_id, provider_type, storage_class, bucket_key, is_active, allow_new_uploads, decommissioned_at, configuration",
+        )
         .eq("organization_id", orgId)
+        .eq("storage_class", storageClass)
         .eq("is_active", true)
         .maybeSingle();
       if (error) throw new Error(`Failed to load storage provider: ${error.message}`);
       return data ? mapProvider(data as Record<string, unknown>) : null;
+    },
+
+    async getProviderById(orgId: string, providerId: string): Promise<StorageProviderRow | null> {
+      const { data, error } = await client
+        .from("storage_providers")
+        .select(
+          "id, organization_id, provider_type, storage_class, bucket_key, is_active, allow_new_uploads, decommissioned_at, configuration",
+        )
+        .eq("organization_id", orgId)
+        .eq("id", providerId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to load storage provider by id: ${error.message}`);
+      return data ? mapProvider(data as Record<string, unknown>) : null;
+    },
+
+    async listOrgProviders(orgId: string): Promise<StorageProviderRow[]> {
+      const { data, error } = await client
+        .from("storage_providers")
+        .select(
+          "id, organization_id, provider_type, storage_class, bucket_key, is_active, allow_new_uploads, decommissioned_at, configuration",
+        )
+        .eq("organization_id", orgId)
+        .in("storage_class", ["portfolio", "private_media"]);
+      if (error) throw new Error(`Failed to list org storage providers: ${error.message}`);
+      return (data ?? []).map((row) => mapProvider(row as Record<string, unknown>));
+    },
+
+    async verifyEntityOwnership(
+      orgId: string,
+      category: "client_photo" | "appointment_image" | "artist_portfolio",
+      entityId: string,
+    ): Promise<boolean> {
+      if (!UUID_REGEX.test(entityId)) return false;
+      if (category === "client_photo") {
+        const { data, error } = await client
+          .from("clients")
+          .select("id, org_id, is_deleted")
+          .eq("id", entityId)
+          .eq("org_id", orgId)
+          .maybeSingle();
+        if (error) throw new Error(`Failed to verify client ownership: ${error.message}`);
+        return Boolean(data && data.is_deleted !== true);
+      }
+      if (category === "appointment_image") {
+        const { data, error } = await client
+          .from("appointments")
+          .select("id, org_id, is_deleted")
+          .eq("id", entityId)
+          .eq("org_id", orgId)
+          .maybeSingle();
+        if (error) throw new Error(`Failed to verify appointment ownership: ${error.message}`);
+        return Boolean(data && data.is_deleted !== true);
+      }
+      const { data, error } = await client
+        .from("users")
+        .select("id, org_id, is_deleted, role")
+        .eq("id", entityId)
+        .eq("org_id", orgId)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to verify artist ownership: ${error.message}`);
+      return Boolean(data && data.is_deleted !== true && data.role !== "su");
     },
 
     async getUsage(orgId: string): Promise<UsageRow | null> {
@@ -193,6 +288,7 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
         p_idempotency_key: input.idempotencyKey,
         p_expires_at: input.expiresAt,
         p_replaces_media_id: input.replacesMediaId,
+        p_request_fingerprint: input.requestFingerprint ?? null,
       });
     },
 
@@ -206,15 +302,35 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return data ? mapSession(data as Record<string, unknown>) : null;
     },
 
+    async beginFinalize(sessionId: string, actorId: string): Promise<Record<string, unknown>> {
+      return await rpc("media_begin_finalize", {
+        p_session_id: sessionId,
+        p_actor_id: actorId,
+      });
+    },
+
+    async releaseFinalizeLock(sessionId: string, finalizingToken: string): Promise<Record<string, unknown>> {
+      return await rpc("media_release_finalize_lock", {
+        p_session_id: sessionId,
+        p_finalizing_token: finalizingToken,
+      });
+    },
+
     async finalizeUpload(
       sessionId: string,
       actualSizeBytes: number,
       actualThumbnailSizeBytes: number,
+      finalizingToken?: string | null,
+      actorId?: string | null,
+      actorRole?: string | null,
     ): Promise<Record<string, unknown>> {
       return await rpc("media_finalize_upload", {
         p_session_id: sessionId,
         p_actual_size_bytes: actualSizeBytes,
         p_actual_thumbnail_size_bytes: actualThumbnailSizeBytes,
+        p_finalizing_token: finalizingToken ?? null,
+        p_actor_id: actorId ?? null,
+        p_actor_role: actorRole ?? null,
       });
     },
 
@@ -222,11 +338,17 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       sessionId: string,
       reason: string,
       status: "failed" | "cancelled",
+      finalizingToken?: string | null,
+      actorId?: string | null,
+      actorRole?: string | null,
     ): Promise<Record<string, unknown>> {
       return await rpc("media_fail_upload", {
         p_session_id: sessionId,
         p_reason: reason,
         p_status: status,
+        p_finalizing_token: finalizingToken ?? null,
+        p_actor_id: actorId ?? null,
+        p_actor_role: actorRole ?? null,
       });
     },
 
@@ -280,28 +402,12 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return num(data);
     },
 
-    async listActiveObjectKeys(orgId: string): Promise<string[]> {
-      // Page through every row explicitly. PostgREST caps the number of rows
-      // it returns per request (default 1000), so a single unpaginated query
-      // would silently truncate the key list and reconciliation would treat
-      // active media as orphans. The loop continues until an empty page is
-      // returned, which also works when the server cap is below pageSize.
+    async listActiveObjectKeys(orgId: string, bucketKey?: string): Promise<string[]> {
       const pageSize = 1000;
       const maxRows = 5_000_000;
       const keys: string[] = [];
 
-      // Query active sessions BEFORE finalized media. A finalize commits by
-      // removing the session from pending/uploaded and inserting the media
-      // row. With this order, a finalize that lands during reconciliation is
-      // still covered by either the session snapshot or the media snapshot.
-      // Objects that belong to a pending or uploaded upload session (final
-      // keys reserved by the session plus the staging keys the presigned URLs
-      // target) are not orphans. Reconcile calls expireSessions() first, so
-      // expired sessions have already left these statuses and no clock
-      // comparison is needed here.
-      // Keyset pagination by id (id > lastSeenId) instead of offset ranges so
-      // concurrent inserts/deletes cannot shift pages and hide active keys
-      // from orphan protection.
+      // Query active sessions (including 'finalizing') BEFORE finalized media.
       let lastSessionId: string | null = null;
       let sessionRowCount = 0;
       for (;;) {
@@ -309,7 +415,8 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
           .from("media_upload_sessions")
           .select("id, object_key, thumbnail_object_key")
           .eq("organization_id", orgId)
-          .in("status", ["pending", "uploaded"]);
+          .in("status", ["pending", "uploaded", "finalizing"]);
+        if (bucketKey) query = query.eq("bucket_key", bucketKey);
         if (lastSessionId !== null) query = query.gt("id", lastSessionId);
         const { data, error } = await query
           .order("id", { ascending: true })
@@ -338,6 +445,7 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
           .from("media_objects")
           .select("id, object_key, thumbnail_object_key")
           .eq("organization_id", orgId);
+        if (bucketKey) query = query.eq("bucket_key", bucketKey);
         if (lastMediaId !== null) query = query.gt("id", lastMediaId);
         const { data, error } = await query
           .order("id", { ascending: true })
@@ -360,7 +468,7 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return keys;
     },
 
-    async listMediaObjectSizes(orgId: string): Promise<MediaSizeEntry[]> {
+    async listMediaObjectSizes(orgId: string, bucketKey?: string): Promise<MediaSizeEntry[]> {
       const pageSize = 1000;
       const maxRows = 5_000_000;
       const entries: MediaSizeEntry[] = [];
@@ -369,8 +477,9 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       for (;;) {
         let query = client
           .from("media_objects")
-          .select("id, object_key, file_size_bytes, thumbnail_object_key, thumbnail_size_bytes")
+          .select("id, object_key, file_size_bytes, thumbnail_object_key, thumbnail_size_bytes, bucket_key, provider_type")
           .eq("organization_id", orgId);
+        if (bucketKey) query = query.eq("bucket_key", bucketKey);
         if (lastMediaId !== null) query = query.gt("id", lastMediaId);
         const { data, error } = await query
           .order("id", { ascending: true })
@@ -388,6 +497,8 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
             fileSizeBytes: num(row.file_size_bytes),
             thumbnailObjectKey: typeof row.thumbnail_object_key === "string" ? row.thumbnail_object_key : null,
             thumbnailSizeBytes: num(row.thumbnail_size_bytes),
+            bucketKey: typeof row.bucket_key === "string" ? row.bucket_key : undefined,
+            providerType: typeof row.provider_type === "string" ? row.provider_type : undefined,
           });
         }
         lastMediaId = rows[rows.length - 1].id as string;
@@ -408,6 +519,19 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
         details: entry.details ?? {},
       });
       if (error) console.warn("media-storage audit log failed:", error.message);
+    },
+
+    async logAuditOrThrow(entry: AuditEntry): Promise<void> {
+      const { error } = await client.from("storage_audit_logs").insert({
+        organization_id: entry.organizationId,
+        actor_id: entry.actorId,
+        actor_role: entry.actorRole,
+        action: entry.action,
+        media_id: entry.mediaId ?? null,
+        object_key: entry.objectKey ?? null,
+        details: entry.details ?? {},
+      });
+      if (error) throw new Error(`Audit write failed: ${error.message}`);
     },
   };
 }

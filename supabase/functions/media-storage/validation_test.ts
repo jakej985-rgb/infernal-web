@@ -2,9 +2,11 @@ import { assertEquals, assertThrows } from "jsr:@std/assert@1";
 import {
   ApiError,
   buildObjectKeys,
+  canAccessMediaContent,
   canAccessOrganization,
   canDeleteMedia,
   canManageUploadSession,
+  isShopMemberOf,
   isWebpBytes,
   isValidWebpObject,
   MAX_FILE_SIZE_BYTES,
@@ -122,13 +124,16 @@ Deno.test("request payload validation rejects missing, malformed and unsupported
     assertEquals(error.status, 400);
     assertEquals(error.code, "invalid_category");
   }
-  for (const payload of [missing, legacyFieldOnly]) {
-    assertThrows(
-      () => parseRequestUploadPayload(payload),
-      ApiError,
-      "Media type is not supported.",
-    );
-  }
+  assertThrows(
+    () => parseRequestUploadPayload(missing),
+    ApiError,
+    "Media type is not supported.",
+  );
+  assertThrows(
+    () => parseRequestUploadPayload(legacyFieldOnly),
+    ApiError,
+    "not accepted for this action",
+  );
 });
 
 Deno.test("filenames are sanitized for display only", () => {
@@ -250,12 +255,38 @@ Deno.test("organization and ownership checks block cross-organization access", (
   assertEquals(canManageUploadSession(artistA, session), true);
   assertEquals(canManageUploadSession(adminA, session), true);
   assertEquals(canManageUploadSession(artistB, session), false);
-  assertEquals(canManageUploadSession(platformAdmin, session), true);
+  assertEquals(canManageUploadSession(platformAdmin, session), false);
 
   const media = { organizationId: "org-a", uploadedBy: "artist-a" };
   assertEquals(canDeleteMedia(artistA, media), true);
   assertEquals(canDeleteMedia(adminA, media), true);
   assertEquals(canDeleteMedia(artistB, media), false);
   assertEquals(canDeleteMedia({ ...artistA, id: "artist-other" }, media), false);
-  assertEquals(canDeleteMedia(platformAdmin, media), true);
+  assertEquals(canDeleteMedia(platformAdmin, media), false);
+});
+
+Deno.test("A-02: isShopMemberOf and canAccessMediaContent allow only active admin/artist in target org", () => {
+  assertEquals(isShopMemberOf({ id: "1", orgId: "org-a", role: "admin", isDeleted: false }, "org-a"), true);
+  assertEquals(isShopMemberOf({ id: "2", orgId: "org-a", role: "artist", isDeleted: false }, "org-a"), true);
+  assertEquals(isShopMemberOf({ id: "3", orgId: "org-a", role: " ADMIN ", isDeleted: false }, "org-a"), true);
+  assertEquals(canAccessMediaContent({ id: "2", orgId: "org-a", role: "Artist", isDeleted: false }, "org-a"), true);
+
+  for (const deniedRole of ["su", "owner", "viewer", "pending", "", "   ", "manager", "guest"]) {
+    assertEquals(
+      isShopMemberOf({ id: "x", orgId: "org-a", role: deniedRole, isDeleted: false }, "org-a"),
+      false,
+      `role=${JSON.stringify(deniedRole)}`,
+    );
+    assertEquals(
+      canAccessMediaContent({ id: "x", orgId: "org-a", role: deniedRole, isDeleted: false }, "org-a"),
+      false,
+      `canAccess role=${JSON.stringify(deniedRole)}`,
+    );
+  }
+
+  assertEquals(isShopMemberOf({ id: "4", orgId: "org-a", role: "admin", isDeleted: true }, "org-a"), false);
+  assertEquals(isShopMemberOf({ id: "5", orgId: "org-a", role: "artist", isDeleted: true }, "org-a"), false);
+  assertEquals(isShopMemberOf({ id: "6", orgId: "org-b", role: "admin", isDeleted: false }, "org-a"), false);
+  assertEquals(isShopMemberOf({ id: "7", orgId: "org-b", role: "artist", isDeleted: false }, "org-a"), false);
+  assertEquals(isShopMemberOf({ id: "8", orgId: null, role: "admin", isDeleted: false }, "org-a"), false);
 });

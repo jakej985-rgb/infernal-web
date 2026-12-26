@@ -1,21 +1,48 @@
 // Request handler for the media-storage Edge Function.
 //
-// Flow: authenticated caller -> organization membership check -> quota
-// reservation (database row lock) -> short-lived signed upload URLs -> direct
-// upload to storage -> server-side verification (HEAD + content signature) ->
-// finalize (real size accounting) -> signed downloads / deletion / reconcile.
-//
-// All dependency access goes through MediaStore and StorageProvider, so the
-// complete workflow is testable without network access.
+// Security invariants enforced here:
+//   * Server-controlled storage-class routing (portfolio vs private_media;
+//     artist_portfolio follows portfolio per D1). NEVER instantiates
+//     private_document or id_scan buckets.
+//   * Immutable provider resolution for existing objects & sessions.
+//   * Atomic finalize-vs-abort lock (beginFinalize / finalizingToken) +
+//     If-None-Match: * on final copy; abort/expiry only delete staging keys (V-03).
+//   * Replacement ownership & category/entity validation (V-04).
+//   * Signed Content-Length on presigned PUT URLs (V-05).
+//   * Platform 'su' denied on content endpoints; allowed only on storage-status
+//     and admin-reconcile (V-06).
+//   * Request fingerprint idempotency & pending upload limits (V-07).
+//   * Fail-closed audit logging BEFORE issuing signed download URLs (V-11).
+//   * Entity ownership checks against clients/appointments/users (V-13).
+//   * Cross-provider cleanup on replacement & per-bucket reconcile (V-14).
 
+import {
+  resolveProviderForExistingObject,
+  resolveProviderForNewUpload,
+} from "../shared/storage/routing.ts";
+import type {
+  BucketRegistry,
+  StorageClass,
+  StorageProviderRowLike,
+} from "../shared/storage/routing.ts";
+import type { VerifiedStorageCallerContext } from "../shared/storage/broker_routing.ts";
+import { sha256Hex } from "../shared/storage/sigv4.ts";
 import { StorageProviderError } from "./provider.ts";
 import type { ProviderRegistry, StorageProvider } from "./provider.ts";
-import type { MediaRow, MediaStore, SessionRow, StorageProviderRow } from "./store.ts";
+import type {
+  AuditEntry,
+  MediaRow,
+  MediaStore,
+  SessionRow,
+  StorageProviderRow,
+} from "./store.ts";
 import {
   ALLOWED_CONTENT_TYPE,
   ApiError,
+  assertAllowedMediaKeys,
   assertSafeOrganizationId,
   buildObjectKeys,
+  canAccessMediaContent,
   canAccessOrganization,
   canDeleteMedia,
   canManageUploadSession,
@@ -31,11 +58,12 @@ import {
   parseRequestUploadPayload,
   percentageUsed,
   stagingObjectKey,
+  storageClassForCategory,
   UPLOAD_SESSION_TTL_SECONDS,
   UPLOAD_URL_TTL_SECONDS,
   warningLevel,
 } from "./validation.ts";
-import type { CallerLike } from "./validation.ts";
+import type { CallerLike, MediaCategory } from "./validation.ts";
 
 export type HandlerResult = {
   status: number;
@@ -45,9 +73,39 @@ export type HandlerResult = {
 export type MediaHandlerDeps = {
   store: MediaStore;
   providers: ProviderRegistry;
+  providersForContext?: (
+    context: VerifiedStorageCallerContext,
+    options: { isExistingObject: boolean },
+  ) => BucketRegistry;
+  isProviderConfigured?: (input: {
+    providerType: string;
+    bucketKey: string;
+    organizationId: string;
+    storageClass: StorageClass;
+  }) => boolean;
+  isBrokerBucketForOrg?: (
+    organizationId: string,
+    bucketKey: string,
+    storageClass: StorageClass,
+  ) => boolean;
+  reconcileProviderForOrg?: (input: {
+    actorId: string;
+    role: string;
+    organizationId: string;
+    bucketKey: string;
+    storageClass: "portfolio" | "private_media";
+  }) => StorageProvider | null;
   now?: () => Date;
   randomId?: () => string;
 };
+
+const FINALIZE_ALLOWED_KEYS = new Set(["action", "sessionId"]);
+const ABORT_ALLOWED_KEYS = new Set(["action", "sessionId", "reason"]);
+const DOWNLOAD_ALLOWED_KEYS = new Set(["action", "mediaId", "variant"]);
+const LIST_ALLOWED_KEYS = new Set(["action", "category", "entityId", "limit", "offset"]);
+const STATUS_ALLOWED_KEYS = new Set(["action", "orgId"]);
+const DELETE_ALLOWED_KEYS = new Set(["action", "mediaId"]);
+const RECONCILE_ALLOWED_KEYS = new Set(["action", "orgId", "cleanupOrphans", "graceHours"]);
 
 function toNum(value: unknown, fallback = 0): number {
   const n = typeof value === "number" ? value : Number(value);
@@ -67,12 +125,27 @@ function fail(
   return { status, body: { error: message, code, ...extra } };
 }
 
+function toRouteRow(row: StorageProviderRow | null, fallbackClass: StorageClass): StorageProviderRowLike | null {
+  if (!row) return null;
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    providerType: row.providerType,
+    storageClass: row.storageClass ?? fallbackClass,
+    bucketKey: row.bucketKey ?? "private_media",
+    isActive: row.isActive,
+    allowNewUploads: row.allowNewUploads ?? row.isActive,
+    decommissionedAt: row.decommissionedAt ?? null,
+  };
+}
+
 function mediaJson(row: MediaRow) {
   return {
     id: row.id,
     organizationId: row.organizationId,
     uploadedBy: row.uploadedBy,
     providerId: row.providerId,
+    storageClass: row.storageClass ?? storageClassForCategory(row.mediaCategory as MediaCategory),
     objectKey: row.objectKey,
     originalFilename: row.originalFilename,
     contentType: row.contentType,
@@ -94,24 +167,93 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   const now = deps.now ?? (() => new Date());
   const randomId = deps.randomId ?? (() => crypto.randomUUID());
 
-  async function resolveProvider(orgId: string): Promise<{
-    row: StorageProviderRow | null;
-    provider: StorageProvider | null;
-    providerType: string;
-  }> {
-    const row = await store.getActiveProvider(orgId);
-    const providerType = row?.providerType ?? "cloudflare_r2";
-    return { row, provider: deps.providers.get(providerType), providerType };
+  function registryFor(
+    caller: CallerLike | undefined,
+    orgId: string,
+    storageClass: StorageClass,
+    isExistingObject: boolean,
+  ): BucketRegistry {
+    if (!deps.providersForContext || !caller || !caller.orgId || caller.orgId !== orgId) {
+      return deps.providers;
+    }
+    return deps.providersForContext(
+      {
+        authVerified: true,
+        userId: caller.id,
+        organizationId: orgId,
+        membershipVerified: true,
+        role: caller.role,
+        storageClass,
+      },
+      { isExistingObject },
+    );
   }
 
-  function providerUnavailable(providerRow: StorageProviderRow | null, providerType: string): HandlerResult {
-    if (!providerRow) {
-      return fail(409, "provider_not_configured", "No storage provider is configured for this shop.");
+  async function resolveNewUploadProvider(
+    orgId: string,
+    storageClass: StorageClass,
+    caller?: CallerLike,
+  ) {
+    const rawRow = await store.getActiveProvider(orgId, storageClass);
+    const routeRow = toRouteRow(rawRow, storageClass);
+    return resolveProviderForNewUpload(
+      registryFor(caller, orgId, storageClass, false),
+      routeRow,
+      storageClass,
+    );
+  }
+
+  async function resolveExistingProvider(record: {
+    organizationId: string;
+    providerId: string | null;
+    providerType?: string;
+    storageClass?: StorageClass;
+    bucketKey?: string;
+    mediaCategory: string;
+    objectKey: string;
+  }, caller?: CallerLike) {
+    const storageClass = record.storageClass ??
+      storageClassForCategory(record.mediaCategory as MediaCategory);
+    const providerRow = record.providerId && store.getProviderById
+      ? await store.getProviderById(record.organizationId, record.providerId)
+      : null;
+
+    if (!record.providerId) {
+      return {
+        ok: false as const,
+        status: 409,
+        code: "provider_not_configured" as const,
+        message: "This media record is missing its storage provider binding.",
+      };
     }
-    if (providerType === "cloudflare_r2" || providerType === "s3_compatible") {
-      return fail(503, "provider_unavailable", "Media storage is not configured on the server yet.");
+
+    const providerType = record.providerType ?? providerRow?.providerType ?? "cloudflare_r2";
+    const bucketKey = record.bucketKey ?? providerRow?.bucketKey ?? "private_media";
+    return resolveProviderForExistingObject(
+      registryFor(caller, record.organizationId, storageClass, true),
+      {
+        organizationId: record.organizationId,
+        storageClass,
+        providerId: record.providerId,
+        providerType,
+        bucketKey,
+        objectKey: record.objectKey,
+      },
+      toRouteRow(providerRow, storageClass),
+    );
+  }
+
+  async function requireAudit(entry: AuditEntry): Promise<boolean> {
+    try {
+      if (store.logAuditOrThrow) {
+        await store.logAuditOrThrow(entry);
+      } else {
+        await store.logAudit(entry);
+      }
+      return true;
+    } catch {
+      return false;
     }
-    return fail(501, "provider_unsupported", "This storage provider is not available yet.");
   }
 
   async function deleteStorageObjects(
@@ -130,7 +272,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       }
       try {
         await provider.deleteObject(key);
-      } catch (_error) {
+      } catch {
         allDeleted = false;
         await store.logAudit({
           organizationId: extra.organizationId,
@@ -148,16 +290,57 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
 
   async function handleRequestUpload(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
     const input = parseRequestUploadPayload(body);
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot upload shop media.");
+    }
     if (!caller.orgId) {
       return fail(403, "organization_missing", "Your account is not linked to a shop.");
     }
     const org = await store.getOrganization(caller.orgId);
     if (!org) return fail(404, "organization_missing", "Shop not found.");
 
-    const { row: providerRow, provider, providerType } = await resolveProvider(org.id);
-    if (!providerRow || !provider) return providerUnavailable(providerRow, providerType);
+    // V-13: verify entity ownership inside caller's org before reserving quota.
+    const resolvedEntityId = input.category === "artist_portfolio"
+      ? (input.entityId ?? caller.id)
+      : input.entityId;
+    if (
+      resolvedEntityId &&
+      store.verifyEntityOwnership &&
+      (input.category === "client_photo" ||
+        input.category === "appointment_image" ||
+        input.category === "artist_portfolio")
+    ) {
+      const owned = await store.verifyEntityOwnership(org.id, input.category, resolvedEntityId);
+      if (!owned) {
+        return fail(404, "entity_not_found", "Referenced record was not found in this shop.");
+      }
+    }
 
-    const mediaId = randomId();
+    // V-04: preflight replacement ownership and category/entity match.
+    if (input.replacesMediaId) {
+      const existing = await store.getMedia(input.replacesMediaId);
+      if (!existing || existing.organizationId !== org.id) {
+        return fail(404, "replacement_not_found", "The media file to replace was not found.");
+      }
+      if (!canDeleteMedia(caller, existing)) {
+        return fail(403, "replacement_not_allowed", "You do not have permission to replace this media file.");
+      }
+      if (existing.mediaCategory !== input.category || existing.entityId !== resolvedEntityId) {
+        return fail(409, "replacement_mismatch", "Replacement media must match category and target record.");
+      }
+    }
+
+    const storageClass = storageClassForCategory(input.category);
+    const newRoute = await resolveNewUploadProvider(org.id, storageClass, caller);
+    if (!newRoute.ok || !newRoute.row) {
+      return fail(
+        newRoute.ok ? 409 : newRoute.status,
+        newRoute.ok ? "provider_not_configured" : newRoute.code,
+        newRoute.ok ? "No storage provider is configured for this shop." : newRoute.message,
+      );
+    }
+
+    const mediaId = randomId().toLowerCase();
     const keys = buildObjectKeys({
       category: input.category,
       organizationId: org.id,
@@ -167,11 +350,21 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     });
     const current = now();
     const sessionExpiresAt = new Date(current.getTime() + UPLOAD_SESSION_TTL_SECONDS * 1000).toISOString();
+    const requestFingerprint = await sha256Hex(
+      [
+        input.category,
+        keys.entityId ?? "",
+        input.contentType,
+        String(input.fileSizeBytes),
+        String(input.thumbnailSizeBytes),
+        input.replacesMediaId ?? "",
+      ].join("|"),
+    );
 
     const reserved = await store.reserveUpload({
       organizationId: org.id,
       userId: caller.id,
-      providerId: providerRow.id,
+      providerId: newRoute.row.id,
       mediaId,
       objectKey: keys.objectKey,
       thumbnailObjectKey: keys.thumbnailObjectKey,
@@ -185,6 +378,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       width: input.width,
       height: input.height,
       idempotencyKey: input.idempotencyKey,
+      requestFingerprint,
       expiresAt: sessionExpiresAt,
       replacesMediaId: input.replacesMediaId,
     });
@@ -212,6 +406,15 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         reservedBytes: toNum(reserved.reserved_bytes),
       });
     }
+    if (status === "idempotency_conflict") {
+      return fail(409, "idempotency_conflict", "Upload request key was already used with different parameters.");
+    }
+    if (status === "too_many_pending_uploads") {
+      return fail(429, "too_many_pending_uploads", "Too many pending uploads. Finish or cancel existing uploads first.");
+    }
+    if (status === "finalizing") {
+      return fail(409, "upload_finalizing", "This upload is currently being finalized.");
+    }
     if (status === "completed") {
       return {
         status: 200,
@@ -225,11 +428,20 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     if (status === "replacement_not_found") {
       return fail(404, "replacement_not_found", "The media file to replace was not found.");
     }
+    if (status === "replacement_not_allowed") {
+      return fail(403, "replacement_not_allowed", "You do not have permission to replace this media file.");
+    }
+    if (status === "replacement_mismatch") {
+      return fail(409, "replacement_mismatch", "Replacement media must match category and target record.");
+    }
     if (status === "replacement_in_progress") {
       return fail(409, "replacement_in_progress", "Another replacement of this media file is already in progress.");
     }
     if (status === "organization_missing") {
       return fail(404, "organization_missing", "Shop not found.");
+    }
+    if (status === "provider_not_configured") {
+      return fail(409, "provider_not_configured", "No storage provider is configured for this storage class.");
     }
     if (status !== "ok" && status !== "idempotent") {
       throw new Error(`Unexpected reservation result: ${status}`);
@@ -240,24 +452,56 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     const thumbnailKey = toStr(reserved.thumbnail_object_key, keys.thumbnailObjectKey);
     const resolvedMediaId = toStr(reserved.media_id, mediaId);
 
-    // Presigned PUT URLs target staging keys only. Final keys are written by
-    // the server after verification, so a still-valid upload URL cannot be
-    // reused to overwrite or grow a finalized object.
+    // On idempotent replay, honor the session's immutable provider binding.
+    let targetProvider = newRoute.provider;
+    if (status === "idempotent" && typeof reserved.provider_id === "string" && reserved.provider_id) {
+      const existingResolved = await resolveExistingProvider({
+        organizationId: org.id,
+        providerId: reserved.provider_id,
+        providerType: typeof reserved.provider_type === "string" ? reserved.provider_type : undefined,
+        storageClass: typeof reserved.storage_class === "string"
+          ? reserved.storage_class as StorageClass
+          : storageClass,
+        bucketKey: typeof reserved.bucket_key === "string" ? reserved.bucket_key : undefined,
+        mediaCategory: toStr(reserved.media_category, input.category),
+        objectKey,
+      }, caller);
+      if (!existingResolved.ok) {
+        return fail(existingResolved.status, existingResolved.code, existingResolved.message);
+      }
+      targetProvider = existingResolved.provider;
+    }
+
     const stagingOriginalKey = stagingObjectKey(org.id, sessionId, "original");
     const stagingThumbnailKey = stagingObjectKey(org.id, sessionId, "thumbnail");
 
+    // V-05: bind Content-Length into SigV4 signed headers.
     let upload: Awaited<ReturnType<StorageProvider["createUploadUrl"]>>;
     let thumbnailUpload: Awaited<ReturnType<StorageProvider["createUploadUrl"]>>;
     try {
-      upload = await provider.createUploadUrl(stagingOriginalKey, ALLOWED_CONTENT_TYPE, UPLOAD_URL_TTL_SECONDS, current);
-      thumbnailUpload = await provider.createUploadUrl(
+      upload = await targetProvider.createUploadUrl(
+        stagingOriginalKey,
+        ALLOWED_CONTENT_TYPE,
+        UPLOAD_URL_TTL_SECONDS,
+        current,
+        { contentLengthBytes: input.fileSizeBytes },
+      );
+      thumbnailUpload = await targetProvider.createUploadUrl(
         stagingThumbnailKey,
         ALLOWED_CONTENT_TYPE,
         UPLOAD_URL_TTL_SECONDS,
         current,
+        { contentLengthBytes: input.thumbnailSizeBytes },
       );
     } catch (error) {
-      await store.failUpload(sessionId, "Could not create the upload authorization.", "failed");
+      await store.failUpload(
+        sessionId,
+        "Could not create the upload authorization.",
+        "failed",
+        null,
+        caller.id,
+        caller.role,
+      );
       if (error instanceof ApiError) throw error;
       return fail(503, "provider_unavailable", "Could not create the upload authorization.");
     }
@@ -270,9 +514,11 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         mediaId: resolvedMediaId,
         uploadUrl: upload.url,
         uploadHeaders: { "Content-Type": ALLOWED_CONTENT_TYPE },
+        signedContentLengthBytes: input.fileSizeBytes,
         uploadUrlExpiresAt: upload.expiresAt,
         thumbnailUploadUrl: thumbnailUpload.url,
         thumbnailUploadHeaders: { "Content-Type": ALLOWED_CONTENT_TYPE },
+        signedThumbnailContentLengthBytes: input.thumbnailSizeBytes,
         thumbnailUploadUrlExpiresAt: thumbnailUpload.expiresAt,
         sessionExpiresAt: toStr(reserved.expires_at, sessionExpiresAt),
         objectKey,
@@ -285,13 +531,18 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleFinalizeUpload(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, FINALIZE_ALLOWED_KEYS);
     if (!isUuid(body.sessionId)) {
       return fail(400, "invalid_session_id", "Upload session ID is not valid.");
     }
     const sessionId = String(body.sessionId).trim().toLowerCase();
+    // A-07: Deny platform su before querying session state (prevents existence oracle).
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot finalize shop media uploads.");
+    }
     let session = await store.getUploadSession(sessionId);
     if (!session) return fail(404, "session_not_found", "Upload session not found.");
-    if (!canAccessOrganization(caller, session.organizationId)) {
+    if (!canAccessMediaContent(caller, session.organizationId)) {
       return fail(404, "session_not_found", "Upload session not found.");
     }
     if (!canManageUploadSession(caller, session)) {
@@ -308,74 +559,134 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
 
     const stagingOriginalKey = stagingObjectKey(session.organizationId, session.id, "original");
     const stagingThumbnailKey = stagingObjectKey(session.organizationId, session.id, "thumbnail");
-    const cleanupObjectKeys = [
-      session.objectKey,
-      session.thumbnailObjectKey,
-      stagingOriginalKey,
-      stagingThumbnailKey,
-    ];
+    const stagingKeys = [stagingOriginalKey, stagingThumbnailKey];
 
-    if (session.status === "completed") {
-      const actualOriginal = session.actualSizeBytes ?? session.expectedSizeBytes;
-      const actualThumbnail = session.actualThumbnailSizeBytes ?? session.expectedThumbnailSizeBytes;
-      return {
-        status: 200,
-        body: {
-          status: "uploaded",
-          alreadyFinalized: true,
-          mediaId: session.mediaId,
-          fileSizeBytes: actualOriginal,
-          thumbnailSizeBytes: actualThumbnail,
-          totalSizeBytes: actualOriginal + actualThumbnail,
-        },
-      };
-    }
-    if (session.status !== "pending" && session.status !== "uploaded") {
-      // Best-effort removal of objects left behind by an expired or cancelled
-      // session so that they do not linger as orphans until reconciliation.
-      try {
-        const { row: staleProviderRow, provider: staleProvider } = await resolveProvider(session.organizationId);
-        if (staleProviderRow && staleProvider) {
-          await deleteStorageObjects(
-            staleProvider,
-            cleanupObjectKeys,
-            caller,
-            isPlatformAdminCaller(caller),
-            {
-              organizationId: session.organizationId,
-              mediaId: session.mediaId,
-              reason: `session_${session.status}`,
-            },
-          );
-        }
-      } catch (_error) {
-        // Cleanup is best effort; reconciliation removes leftover objects.
+    // V-03: Atomically claim pending -> finalizing so concurrent abort/finalize cannot collide.
+    let finalizingToken: string | null = null;
+    if (store.beginFinalize) {
+      const claim = await store.beginFinalize(session.id, caller.id);
+      const claimStatus = toStr(claim.status);
+      if (claimStatus === "completed") {
+        const actualOriginal = toNum(claim.actual_size_bytes, session.actualSizeBytes ?? session.expectedSizeBytes);
+        const actualThumbnail = toNum(
+          claim.actual_thumbnail_size_bytes,
+          session.actualThumbnailSizeBytes ?? session.expectedThumbnailSizeBytes,
+        );
+        return {
+          status: 200,
+          body: {
+            status: "uploaded",
+            alreadyFinalized: true,
+            mediaId: toStr(claim.media_id, session.mediaId),
+            fileSizeBytes: actualOriginal,
+            thumbnailSizeBytes: actualThumbnail,
+            totalSizeBytes: actualOriginal + actualThumbnail,
+          },
+        };
       }
-      return fail(409, "invalid_session_state", "This upload session is no longer active.", {
-        sessionStatus: session.status,
-      });
+      if (claimStatus === "finalizing") {
+        return fail(409, "upload_finalizing", "This upload is currently being finalized.");
+      }
+      if (claimStatus === "uploads_disabled") {
+        return fail(403, "uploads_disabled", "Uploads are disabled for this shop by a platform admin.");
+      }
+      if (claimStatus === "expired") {
+        const staleResolved = await resolveExistingProvider(session, caller);
+        if (staleResolved.ok) {
+          await deleteStorageObjects(staleResolved.provider, stagingKeys, caller, false, {
+            organizationId: session.organizationId,
+            mediaId: session.mediaId,
+            reason: "session_expired",
+          });
+        }
+        return fail(409, "invalid_session_state", "This upload session is no longer active.", {
+          sessionStatus: "expired",
+        });
+      }
+      if (claimStatus === "session_not_found") {
+        return fail(404, "session_not_found", "Upload session not found.");
+      }
+      if (claimStatus !== "claimed") {
+        // V-03: NEVER touch final keys for inactive/cancelled/failed sessions.
+        const staleResolved = await resolveExistingProvider(session, caller);
+        if (staleResolved.ok) {
+          await deleteStorageObjects(staleResolved.provider, stagingKeys, caller, false, {
+            organizationId: session.organizationId,
+            mediaId: session.mediaId,
+            reason: `session_${toStr(claim.session_status, session.status)}`,
+          });
+        }
+        return fail(409, "invalid_session_state", "This upload session is no longer active.", {
+          sessionStatus: toStr(claim.session_status, session.status),
+        });
+      }
+      finalizingToken = toStr(claim.finalizing_token) || null;
+      if (!finalizingToken) {
+        return fail(500, "internal_error", "Could not acquire upload finalization lock.");
+      }
+    } else {
+      if (session.status === "completed") {
+        const actualOriginal = session.actualSizeBytes ?? session.expectedSizeBytes;
+        const actualThumbnail = session.actualThumbnailSizeBytes ?? session.expectedThumbnailSizeBytes;
+        return {
+          status: 200,
+          body: {
+            status: "uploaded",
+            alreadyFinalized: true,
+            mediaId: session.mediaId,
+            fileSizeBytes: actualOriginal,
+            thumbnailSizeBytes: actualThumbnail,
+            totalSizeBytes: actualOriginal + actualThumbnail,
+          },
+        };
+      }
+      if (session.status !== "pending" && session.status !== "uploaded") {
+        const staleResolved = await resolveExistingProvider(session, caller);
+        if (staleResolved.ok) {
+          await deleteStorageObjects(staleResolved.provider, stagingKeys, caller, false, {
+            organizationId: session.organizationId,
+            mediaId: session.mediaId,
+            reason: `session_${session.status}`,
+          });
+        }
+        return fail(409, "invalid_session_state", "This upload session is no longer active.", {
+          sessionStatus: session.status,
+        });
+      }
     }
 
-    const { row: providerRow, provider, providerType } = await resolveProvider(session.organizationId);
-    if (!providerRow || !provider) return providerUnavailable(providerRow, providerType);
+    const releaseLock = async () => {
+      if (finalizingToken && store.releaseFinalizeLock) {
+        await store.releaseFinalizeLock(session!.id, finalizingToken);
+      }
+    };
 
-    const current = now();
-    const isPlatformAdmin = isPlatformAdminCaller(caller);
+    const resolved = await resolveExistingProvider(session, caller);
+    if (!resolved.ok) {
+      await releaseLock();
+      return fail(resolved.status, resolved.code, resolved.message);
+    }
+    const provider = resolved.provider;
+
     const rejectUpload = async (
       status: number,
       code: string,
       message: string,
       reason: string,
       extra: Record<string, unknown> = {},
+      deleteUncommittedFinalKeys = false,
     ): Promise<HandlerResult> => {
+      const keysToDelete = deleteUncommittedFinalKeys && session!.thumbnailObjectKey
+        ? [...stagingKeys, session!.objectKey, session!.thumbnailObjectKey]
+        : stagingKeys;
       await deleteStorageObjects(
         provider,
-        cleanupObjectKeys,
+        keysToDelete,
         caller,
-        isPlatformAdmin,
-        { organizationId: session.organizationId, mediaId: session.mediaId, reason: code },
+        false,
+        { organizationId: session!.organizationId, mediaId: session!.mediaId, reason: code },
       );
-      await store.failUpload(session.id, reason, "failed");
+      await store.failUpload(session!.id, reason, "failed", finalizingToken, caller.id, caller.role);
       return fail(status, code, message, extra);
     };
 
@@ -389,9 +700,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     try {
       originalHead = await provider.headObject(stagingOriginalKey);
       thumbnailHead = await provider.headObject(stagingThumbnailKey);
-    } catch (_error) {
-      // Do not fail the reservation on a temporary storage read error. The
-      // queue can retry finalize, and expired sessions are released later.
+    } catch {
+      await releaseLock();
       return fail(503, "storage_unavailable", "Could not verify the uploaded file. Try again.");
     }
 
@@ -412,13 +722,29 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     if (originalSize > MAX_FILE_SIZE_BYTES || thumbnailSize > MAX_THUMBNAIL_SIZE_BYTES) {
       return await rejectUpload(413, "file_too_large", "The uploaded image is larger than the allowed limit.", "Stored object is larger than the allowed maximum.");
     }
+    if (originalSize !== session.expectedSizeBytes || thumbnailSize !== session.expectedThumbnailSizeBytes) {
+      return await rejectUpload(422, "content_length_mismatch", "The uploaded file size does not match the reservation.", "Stored object size does not match reserved size.");
+    }
+
+    if (!originalHead.etag || !thumbnailHead.etag) {
+      return await rejectUpload(
+        422,
+        "invalid_upload",
+        "The stored file could not be verified. Upload it again.",
+        "Stored object did not include an ETag for the copy precondition.",
+      );
+    }
 
     let originalPrefix: Uint8Array | null;
     let thumbnailPrefix: Uint8Array | null;
     try {
-      originalPrefix = await provider.readPrefix(stagingOriginalKey, 16);
-      thumbnailPrefix = await provider.readPrefix(stagingThumbnailKey, 16);
-    } catch (_error) {
+      originalPrefix = await provider.readPrefix(stagingOriginalKey, 16, { ifMatchEtag: originalHead.etag });
+      thumbnailPrefix = await provider.readPrefix(stagingThumbnailKey, 16, { ifMatchEtag: thumbnailHead.etag });
+    } catch (error) {
+      if (error instanceof StorageProviderError && error.code === "read_precondition_failed") {
+        return await rejectUpload(409, "upload_changed", "The uploaded file changed while it was being verified. Upload it again.", "Staged object changed during signature read.");
+      }
+      await releaseLock();
       return fail(503, "storage_unavailable", "Could not verify the uploaded file. Try again.");
     }
     if (!originalPrefix || !thumbnailPrefix) {
@@ -431,31 +757,18 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       return await rejectUpload(415, "invalid_image_content", "The uploaded file is not a valid WebP image.", "Uploaded content is not a structurally valid WebP file.");
     }
 
-    // The staging copy is conditioned on the ETag seen during verification so
-    // a client cannot swap or grow the staged bytes between HEAD/prefix checks
-    // and the copy. Fail closed when the provider returns no ETag instead of
-    // silently dropping that protection.
-    if (!originalHead.etag || !thumbnailHead.etag) {
-      return await rejectUpload(
-        422,
-        "invalid_upload",
-        "The stored file could not be verified. Upload it again.",
-        "Stored object did not include an ETag for the copy precondition.",
-      );
-    }
-
-    // Copy the verified staging objects to the final (never presigned) keys.
-    // If the copy fails transiently the session stays pending so finalize can
-    // be retried; staging and any partial final object are cleaned when the
-    // session expires or is aborted.
     try {
       await provider.copyObject(stagingOriginalKey, session.objectKey, {
         ifMatchEtag: originalHead.etag,
+        ifNoneMatchStar: true,
         contentType: ALLOWED_CONTENT_TYPE,
+        cacheControl: "no-store, private, max-age=0",
       });
       await provider.copyObject(stagingThumbnailKey, thumbnailKey, {
         ifMatchEtag: thumbnailHead.etag,
+        ifNoneMatchStar: true,
         contentType: ALLOWED_CONTENT_TYPE,
+        cacheControl: "no-store, private, max-age=0",
       });
     } catch (error) {
       if (error instanceof StorageProviderError && error.code === "copy_precondition_failed") {
@@ -474,6 +787,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
           "Generated object key is invalid.",
         );
       }
+      await releaseLock();
       return fail(503, "storage_unavailable", "Could not store the uploaded file. Try again.");
     }
 
@@ -482,7 +796,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     try {
       finalOriginalHead = await provider.headObject(session.objectKey);
       finalThumbnailHead = await provider.headObject(thumbnailKey);
-    } catch (_error) {
+    } catch {
+      await releaseLock();
       return fail(503, "storage_unavailable", "Could not verify the stored file. Try again.");
     }
     const finalOriginalOk = Boolean(finalOriginalHead) &&
@@ -497,46 +812,89 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         "invalid_upload",
         "The stored file could not be verified. Upload it again.",
         "Final object verification failed after copying the staged upload.",
+        {},
+        true,
       );
     }
 
-    const finalized = await store.finalizeUpload(session.id, originalSize, thumbnailSize);
+    const finalized = await store.finalizeUpload(
+      session.id,
+      originalSize,
+      thumbnailSize,
+      finalizingToken,
+      caller.id,
+      caller.role,
+    );
     const finalStatus = toStr(finalized.status);
 
     if (finalStatus === "ok" || finalStatus === "completed") {
-      // Staging objects are no longer needed once the final copies exist and
-      // the database has committed the media row. Clean them best effort; a
-      // re-PUT to a still-valid staging URL only creates an orphan that
-      // reconciliation removes and never touches a finalized media key.
       await deleteStorageObjects(
         provider,
-        [stagingOriginalKey, stagingThumbnailKey],
+        stagingKeys,
         caller,
-        isPlatformAdmin,
+        false,
         { organizationId: session.organizationId, mediaId: session.mediaId, reason: "staging_cleanup" },
       );
+
+      // V-14: delete replaced object from ITS original immutable provider/bucket.
       const replaced = Array.isArray(finalized.replaced_object_keys)
         ? (finalized.replaced_object_keys as unknown[]).filter(
           (key): key is string =>
             typeof key === "string" && key.length > 0 &&
-            key !== session.objectKey && key !== thumbnailKey,
+            key !== session!.objectKey && key !== thumbnailKey,
         )
         : [];
-      for (const key of replaced) {
-        try {
-          await provider.deleteObject(key);
-        } catch (_error) {
-          await store.logAudit({
+      if (replaced.length > 0) {
+        const replacedProviderId = typeof finalized.replaced_provider_id === "string"
+          ? finalized.replaced_provider_id
+          : session.providerId;
+        const replacedProviderType = typeof finalized.replaced_provider_type === "string"
+          ? finalized.replaced_provider_type
+          : session.providerType;
+        const replacedBucketKey = typeof finalized.replaced_bucket_key === "string"
+          ? finalized.replaced_bucket_key
+          : session.bucketKey;
+        const oldResolved = replacedProviderId
+          ? await resolveExistingProvider({
             organizationId: session.organizationId,
-            actorId: caller.id,
-            actorRole: isPlatformAdmin ? "platform_admin" : caller.role,
-            action: "replacement_cleanup_failed",
-            mediaId: session.mediaId,
-            objectKey: key,
-            details: { session_id: session.id },
-          });
+            providerId: replacedProviderId,
+            providerType: replacedProviderType,
+            storageClass: session.storageClass,
+            bucketKey: replacedBucketKey,
+            mediaCategory: session.mediaCategory,
+            objectKey: replaced[0],
+          }, caller)
+          : { ok: false as const };
+        const cleanupProvider = oldResolved.ok ? oldResolved.provider : null;
+        for (const key of replaced) {
+          if (!cleanupProvider) {
+            await store.logAudit({
+              organizationId: session.organizationId,
+              actorId: caller.id,
+              actorRole: caller.role,
+              action: "replacement_cleanup_failed",
+              mediaId: session.mediaId,
+              objectKey: key,
+              details: { session_id: session.id, reason: "old_provider_unavailable" },
+            });
+            continue;
+          }
+          try {
+            await cleanupProvider.deleteObject(key);
+          } catch {
+            await store.logAudit({
+              organizationId: session.organizationId,
+              actorId: caller.id,
+              actorRole: caller.role,
+              action: "replacement_cleanup_failed",
+              mediaId: session.mediaId,
+              objectKey: key,
+              details: { session_id: session.id },
+            });
+          }
         }
       }
+
       return {
         status: 200,
         body: {
@@ -551,14 +909,24 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       };
     }
 
-    if (finalStatus === "quota_exceeded") {
-      // The database already marked the session failed and released the
-      // reservation. Remove the newly uploaded objects so they do not orphan.
+    if (finalStatus === "uploads_disabled") {
       await deleteStorageObjects(
         provider,
-        cleanupObjectKeys,
+        [session.objectKey, thumbnailKey],
         caller,
-        isPlatformAdmin,
+        false,
+        { organizationId: session.organizationId, mediaId: session.mediaId, reason: "uploads_disabled" },
+      );
+      await releaseLock();
+      return fail(403, "uploads_disabled", "Uploads are disabled for this shop by a platform admin.");
+    }
+
+    if (finalStatus === "quota_exceeded") {
+      await deleteStorageObjects(
+        provider,
+        [...stagingKeys, session.objectKey, thumbnailKey],
+        caller,
+        false,
         { organizationId: session.organizationId, mediaId: session.mediaId, reason: "quota_exceeded" },
       );
       return fail(
@@ -574,13 +942,14 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         },
       );
     }
-    if (finalStatus === "invalid_state") {
+    if (finalStatus === "invalid_state" || finalStatus === "finalizing_token_mismatch") {
+      // V-03: Only delete staging keys when we do not hold commit ownership.
       await deleteStorageObjects(
         provider,
-        cleanupObjectKeys,
+        stagingKeys,
         caller,
-        isPlatformAdmin,
-        { organizationId: session.organizationId, mediaId: session.mediaId, reason: "invalid_state" },
+        false,
+        { organizationId: session.organizationId, mediaId: session.mediaId, reason: finalStatus },
       );
       return fail(409, "invalid_session_state", "This upload session is no longer active.", {
         sessionStatus: toStr(finalized.session_status),
@@ -593,13 +962,17 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleAbortUpload(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, ABORT_ALLOWED_KEYS);
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot cancel shop media uploads.");
+    }
     if (!isUuid(body.sessionId)) {
       return fail(400, "invalid_session_id", "Upload session ID is not valid.");
     }
     const sessionId = String(body.sessionId).trim().toLowerCase();
     const session = await store.getUploadSession(sessionId);
-    if (!session) return { status: 200, body: { status: "cancelled", alreadyReleased: true, releasedBytes: 0 } };
-    if (!canAccessOrganization(caller, session.organizationId)) {
+    // M1: Return indistinguishable 404 for nonexistent and cross-org sessions.
+    if (!session || !canAccessMediaContent(caller, session.organizationId)) {
       return fail(404, "session_not_found", "Upload session not found.");
     }
     if (!canManageUploadSession(caller, session)) {
@@ -608,32 +981,43 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     if (session.status === "completed") {
       return fail(409, "already_completed", "This upload already finished and cannot be cancelled.");
     }
-
-    const { provider } = await resolveProvider(session.organizationId);
-    let storageCleanupFailed = false;
-    if (session.status === "pending" || session.status === "uploaded") {
-      const cleaned = await deleteStorageObjects(
-        provider,
-        [
-          session.objectKey,
-          session.thumbnailObjectKey,
-          stagingObjectKey(session.organizationId, session.id, "original"),
-          stagingObjectKey(session.organizationId, session.id, "thumbnail"),
-        ],
-        caller,
-        isPlatformAdminCaller(caller),
-        { organizationId: session.organizationId, mediaId: session.mediaId, reason: "upload_cancelled" },
-      );
-      storageCleanupFailed = !cleaned;
+    if (session.status === "finalizing") {
+      return fail(409, "upload_finalizing", "This upload is currently being finalized and cannot be cancelled.");
     }
 
     const reason = typeof body.reason === "string" && body.reason.trim()
       ? body.reason.trim().slice(0, 300)
       : "Upload cancelled by user.";
-    const result = await store.failUpload(session.id, reason, "cancelled");
-    if (toStr(result.status) === "completed") {
+    // V-03: Flip DB state FIRST so abort can never delete a finalized object.
+    const result = await store.failUpload(session.id, reason, "cancelled", null, caller.id, caller.role);
+    const resultStatus = toStr(result.status);
+    if (resultStatus === "completed") {
       return fail(409, "already_completed", "This upload already finished and cannot be cancelled.");
     }
+    if (resultStatus === "finalizing") {
+      return fail(409, "upload_finalizing", "This upload is currently being finalized and cannot be cancelled.");
+    }
+
+    let storageCleanupFailed = false;
+    if (session.status === "pending" || session.status === "uploaded") {
+      const resolved = await resolveExistingProvider(session, caller);
+      if (resolved.ok) {
+        const cleaned = await deleteStorageObjects(
+          resolved.provider,
+          [
+            stagingObjectKey(session.organizationId, session.id, "original"),
+            stagingObjectKey(session.organizationId, session.id, "thumbnail"),
+          ],
+          caller,
+          false,
+          { organizationId: session.organizationId, mediaId: session.mediaId, reason: "upload_cancelled" },
+        );
+        storageCleanupFailed = !cleaned;
+      } else {
+        storageCleanupFailed = true;
+      }
+    }
+
     return {
       status: 200,
       body: {
@@ -646,14 +1030,17 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleGetDownloadUrl(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, DOWNLOAD_ALLOWED_KEYS);
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot access shop media content.");
+    }
     if (!isUuid(body.mediaId)) {
       return fail(400, "invalid_media_id", "Media ID is not valid.");
     }
     const mediaId = String(body.mediaId).trim().toLowerCase();
     const media = await store.getMedia(mediaId);
     if (!media) return fail(404, "media_not_found", "Media not found.");
-    // Cross-organization access looks exactly like a missing media object.
-    if (!canAccessOrganization(caller, media.organizationId)) {
+    if (!canAccessMediaContent(caller, media.organizationId)) {
       return fail(404, "media_not_found", "Media not found.");
     }
 
@@ -661,10 +1048,32 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     const objectKey = variant === "original" ? media.objectKey : media.thumbnailObjectKey;
     if (!objectKey) return fail(404, "variant_not_found", "This media does not have that version.");
 
-    const { row: providerRow, provider, providerType } = await resolveProvider(media.organizationId);
-    if (!providerRow || !provider) return providerUnavailable(providerRow, providerType);
+    const resolved = await resolveExistingProvider(media, caller);
+    if (!resolved.ok) return fail(resolved.status, resolved.code, resolved.message);
 
-    const signed = await provider.createDownloadUrl(objectKey, DOWNLOAD_URL_TTL_SECONDS, now());
+    // V-11: fail-closed audit BEFORE signing the download URL.
+    const audited = await requireAudit({
+      organizationId: media.organizationId,
+      actorId: caller.id,
+      actorRole: caller.role,
+      action: "download_url_issued",
+      mediaId: media.id,
+      objectKey,
+      details: { variant, media_category: media.mediaCategory },
+    });
+    if (!audited) {
+      return fail(503, "audit_unavailable", "Unable to record download audit log.");
+    }
+
+    const signed = await resolved.provider.createDownloadUrl(
+      objectKey,
+      DOWNLOAD_URL_TTL_SECONDS,
+      now(),
+      {
+        responseContentType: variant === "original" ? media.contentType : ALLOWED_CONTENT_TYPE,
+        responseCacheControl: "private, no-store",
+      },
+    );
     return {
       status: 200,
       body: {
@@ -681,15 +1090,16 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleListMedia(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
-    const isPlatformAdmin = isPlatformAdminCaller(caller);
-    let targetOrg = caller.orgId;
-    if (isPlatformAdmin && typeof body.orgId === "string" && body.orgId.trim()) {
-      targetOrg = assertSafeOrganizationId(body.orgId.trim());
+    assertAllowedMediaKeys(body, LIST_ALLOWED_KEYS);
+    // V-06: platform 'su' cannot browse shop media content or receive signed thumbnail URLs.
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot list shop media content.");
     }
+    const targetOrg = caller.orgId;
     if (!targetOrg) {
       return fail(403, "organization_missing", "Your account is not linked to a shop.");
     }
-    if (!canAccessOrganization(caller, targetOrg)) {
+    if (!canAccessMediaContent(caller, targetOrg)) {
       return fail(404, "organization_missing", "Shop not found.");
     }
 
@@ -714,23 +1124,41 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     const offset = Math.max(0, Math.floor(rawOffset));
 
     const rows = await store.listMedia(targetOrg, { category, entityId, limit, offset });
-    const { provider } = await resolveProvider(targetOrg);
+
+    const audited = await requireAudit({
+      organizationId: targetOrg,
+      actorId: caller.id,
+      actorRole: caller.role,
+      action: "media_list_viewed",
+      details: { category, count: rows.length, limit, offset },
+    });
+    if (!audited) {
+      return fail(503, "audit_unavailable", "Unable to record media access audit log.");
+    }
+
     const current = now();
     const media: Array<Record<string, unknown>> = [];
     for (const row of rows) {
       let thumbnailUrl: string | null = null;
       let thumbnailUrlExpiresAt: string | null = null;
-      if (provider && row.thumbnailObjectKey) {
-        try {
-          const signed = await provider.createDownloadUrl(
-            row.thumbnailObjectKey,
-            DOWNLOAD_URL_TTL_SECONDS,
-            current,
-          );
-          thumbnailUrl = signed.url;
-          thumbnailUrlExpiresAt = signed.expiresAt;
-        } catch (_error) {
-          thumbnailUrl = null;
+      if (row.thumbnailObjectKey) {
+        const resolved = await resolveExistingProvider(row, caller);
+        if (resolved.ok) {
+          try {
+            const signed = await resolved.provider.createDownloadUrl(
+              row.thumbnailObjectKey,
+              DOWNLOAD_URL_TTL_SECONDS,
+              current,
+              {
+                responseContentType: ALLOWED_CONTENT_TYPE,
+                responseCacheControl: "private, no-store",
+              },
+            );
+            thumbnailUrl = signed.url;
+            thumbnailUrlExpiresAt = signed.expiresAt;
+          } catch {
+            thumbnailUrl = null;
+          }
         }
       }
       media.push({ ...mediaJson(row), thumbnailUrl, thumbnailUrlExpiresAt });
@@ -742,6 +1170,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleStorageStatus(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, STATUS_ALLOWED_KEYS);
     const isPlatformAdmin = isPlatformAdminCaller(caller);
     let targetOrg = caller.orgId;
     if (isPlatformAdmin && typeof body.orgId === "string" && body.orgId.trim()) {
@@ -757,8 +1186,20 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     const usage = await store.getUsage(targetOrg);
     if (!usage) return fail(404, "organization_missing", "Shop not found.");
     const objectCount = await store.countMedia(targetOrg);
-    const { row: providerRow } = await resolveProvider(targetOrg);
+    const providerRow = await store.getActiveProvider(targetOrg, "private_media");
+    const portfolioRow = await store.getActiveProvider(targetOrg, "portfolio");
     const remaining = Math.max(0, usage.quotaBytes - usage.usedBytes - usage.reservedBytes);
+    const primaryType = providerRow?.providerType ?? portfolioRow?.providerType ?? "cloudflare_r2";
+    const primaryBucketKey = providerRow?.bucketKey ?? portfolioRow?.bucketKey ?? "private_media";
+    const primaryClass: StorageClass = providerRow ? "private_media" : "portfolio";
+    const providerConfigured = deps.isProviderConfigured
+      ? deps.isProviderConfigured({
+        providerType: primaryType,
+        bucketKey: primaryBucketKey,
+        organizationId: targetOrg,
+        storageClass: primaryClass,
+      })
+      : Boolean(deps.providers.get(primaryType, primaryBucketKey));
     return {
       status: 200,
       body: {
@@ -773,43 +1214,45 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         uploadsDisabled: usage.uploadsDisabled,
         lastReconciledAt: usage.lastReconciledAt,
         objectCount,
-        providerType: providerRow?.providerType ?? "cloudflare_r2",
-        providerConfigured: Boolean(deps.providers.get(providerRow?.providerType ?? "cloudflare_r2")),
+        providerType: primaryType,
+        providerConfigured,
       },
     };
   }
 
   async function handleDeleteMedia(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, DELETE_ALLOWED_KEYS);
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot delete shop media content.");
+    }
     if (!isUuid(body.mediaId)) {
       return fail(400, "invalid_media_id", "Media ID is not valid.");
     }
     const mediaId = String(body.mediaId).trim().toLowerCase();
     const media = await store.getMedia(mediaId);
-    if (!media) {
-      return { status: 200, body: { status: "deleted", deleted: true, alreadyDeleted: true, releasedBytes: 0 } };
-    }
-    if (!canAccessOrganization(caller, media.organizationId)) {
+    // M1: Return indistinguishable 404 for nonexistent and cross-org media.
+    if (!media || !canAccessMediaContent(caller, media.organizationId)) {
       return fail(404, "media_not_found", "Media not found.");
     }
     if (!canDeleteMedia(caller, media)) {
       return fail(403, "not_allowed", "Only the uploader or a shop admin can delete this media.");
     }
 
-    const { row: providerRow, provider, providerType } = await resolveProvider(media.organizationId);
-    if (!providerRow || !provider) return providerUnavailable(providerRow, providerType);
+    const resolved = await resolveExistingProvider(media, caller);
+    if (!resolved.ok) return fail(resolved.status, resolved.code, resolved.message);
 
     try {
-      await provider.deleteObject(media.objectKey);
-      if (media.thumbnailObjectKey) await provider.deleteObject(media.thumbnailObjectKey);
-    } catch (_error) {
+      await resolved.provider.deleteObject(media.objectKey);
+      if (media.thumbnailObjectKey) await resolved.provider.deleteObject(media.thumbnailObjectKey);
+    } catch {
       await store.logAudit({
         organizationId: media.organizationId,
         actorId: caller.id,
-        actorRole: isPlatformAdminCaller(caller) ? "platform_admin" : caller.role,
+        actorRole: caller.role,
         action: "delete_storage_failed",
         mediaId: media.id,
         objectKey: media.objectKey,
-        details: {},
+        details: { bucket_key: resolved.bucketKey },
       });
       return fail(502, "storage_delete_failed", "Could not delete the stored file. Try again.");
     }
@@ -818,7 +1261,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       media.id,
       media.organizationId,
       caller.id,
-      isPlatformAdminCaller(caller) ? "platform_admin" : caller.role,
+      caller.role,
     );
     const removedStatus = toStr(removed.status);
     if (removedStatus !== "ok" && removedStatus !== "not_found") {
@@ -837,6 +1280,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
   }
 
   async function handleAdminReconcile(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, RECONCILE_ALLOWED_KEYS);
     if (!isPlatformAdminCaller(caller)) {
       return fail(403, "platform_admin_only", "Only platform admins can reconcile storage.");
     }
@@ -855,11 +1299,83 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     }
 
     const current = now();
-    const { row: providerRow, provider, providerType } = await resolveProvider(orgId);
     const reconciledAt = toStr(dbReconcile.reconciled_at, current.toISOString());
 
-    if (!providerRow || !provider) {
-      const result = providerUnavailable(providerRow, providerType);
+    // V-14: reconcile per distinct media/portfolio bucket configured for this org.
+    // private_document and id_scan buckets are never touched by media-storage.
+    const mediaProviders = store.listOrgProviders
+      ? (await store.listOrgProviders(orgId)).filter(
+        (p) => (p.storageClass === "portfolio" || p.storageClass === "private_media") && !p.decommissionedAt,
+      )
+      : (() => Promise.resolve([]))();
+    const providerList = await mediaProviders;
+    const distinctBuckets = new Map<string, {
+      providerType: string;
+      bucketKey: string;
+      provider: StorageProvider;
+      isBroker: boolean;
+    }>();
+    let skippedBrokerBucket = false;
+    let hasBrokerBucket = false;
+    const attachBrokerReconciler = (bucketKey: string, rowClass: StorageClass, providerType: string) => {
+      if (rowClass !== "portfolio" && rowClass !== "private_media") {
+        skippedBrokerBucket = true;
+        return;
+      }
+      const reconciler = deps.reconcileProviderForOrg?.({
+        actorId: caller.id,
+        role: caller.role,
+        organizationId: orgId,
+        bucketKey,
+        storageClass: rowClass,
+      }) ?? null;
+      if (!reconciler) {
+        // Platform 'su' is excluded from content broker access (FORBIDDEN_CONTENT_ROLES).
+        // Never silently fall back to legacy R2_* credentials for a broker-routed bucket.
+        skippedBrokerBucket = true;
+        return;
+      }
+      hasBrokerBucket = true;
+      if (!distinctBuckets.has(bucketKey)) {
+        distinctBuckets.set(bucketKey, { providerType, bucketKey, provider: reconciler, isBroker: true });
+      }
+    };
+    for (const row of providerList) {
+      const bucketKey = row.bucketKey ?? "private_media";
+      const rowClass = row.storageClass ?? "private_media";
+      if (deps.isBrokerBucketForOrg?.(orgId, bucketKey, rowClass)) {
+        attachBrokerReconciler(bucketKey, rowClass, row.providerType);
+        continue;
+      }
+      const provider = deps.providers.get(row.providerType, bucketKey);
+      if (provider && !distinctBuckets.has(bucketKey)) {
+        distinctBuckets.set(bucketKey, { providerType: row.providerType, bucketKey, provider, isBroker: false });
+      }
+    }
+    if (distinctBuckets.size === 0 && !skippedBrokerBucket) {
+      const fallbackRow = await store.getActiveProvider(orgId, "private_media");
+      const fallbackType = fallbackRow?.providerType ?? "cloudflare_r2";
+      const fallbackBucket = fallbackRow?.bucketKey ?? "private_media";
+      if (deps.isBrokerBucketForOrg?.(orgId, fallbackBucket, "private_media")) {
+        attachBrokerReconciler(fallbackBucket, "private_media", fallbackType);
+      } else {
+        const fallbackProvider = deps.providers.get(fallbackType, fallbackBucket);
+        if (fallbackRow && fallbackProvider) {
+          distinctBuckets.set(fallbackBucket, {
+            providerType: fallbackType,
+            bucketKey: fallbackBucket,
+            provider: fallbackProvider,
+            isBroker: false,
+          });
+        }
+      }
+    }
+
+    if (distinctBuckets.size === 0) {
+      const skipReason = skippedBrokerBucket ? "broker_service_identity_required" : "provider_unavailable";
+      const skipWarning = skippedBrokerBucket
+        ? "Broker-backed reconciliation requires a dedicated non-content service identity. Database usage was reconciled only."
+        : "Storage credentials are not configured on the server. Database usage was reconciled only.";
       await store.logAudit({
         organizationId: orgId,
         actorId: caller.id,
@@ -867,7 +1383,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         action: "reconcile_completed",
         details: {
           storage_check: "skipped",
-          reason: toStr(result.body.code),
+          reason: skipReason,
           expired_sessions: expiredCount,
           total_actual_bytes: null,
           used_after_bytes: toNum(dbReconcile.used_after_bytes),
@@ -881,9 +1397,7 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
           status: "ok",
           organizationId: orgId,
           storageCheck: "skipped",
-          warning: providerType === "cloudflare_r2" || providerType === "s3_compatible"
-            ? "Storage credentials are not configured on the server. Database usage was reconciled only."
-            : "This storage provider is not available yet. Database usage was reconciled only.",
+          warning: skipWarning,
           expiredSessions: expiredCount,
           usage: {
             quotaBytes: toNum(dbReconcile.storage_quota_bytes),
@@ -906,91 +1420,115 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     }
 
     const prefix = `shops/${orgId}/`;
-    let listed: Awaited<ReturnType<StorageProvider["listObjects"]>> = [];
-    let listError: string | null = null;
-    let totalActualBytes: number | null = null;
-    try {
-      listed = await provider.listObjects(prefix);
-      totalActualBytes = listed.reduce((sum, item) => sum + item.size, 0);
-    } catch (_error) {
-      listError = "Could not list stored objects for the orphan check.";
-    }
-
-    const storedKeys = new Set(listed.map((item) => item.key));
-    const byKey = new Map(listed.map((item) => [item.key, item]));
-    const dbKeys = new Set(await store.listActiveObjectKeys(orgId));
-
-    // Compare stored sizes with media_objects accounting. This catches
-    // out-of-band overwrites that cannot happen through the API (final keys
-    // are never presigned) and is reported without deleting anything.
-    let sizeEntries: Awaited<ReturnType<MediaStore["listMediaObjectSizes"]>> = [];
-    if (!listError) {
-      try {
-        sizeEntries = await store.listMediaObjectSizes(orgId);
-      } catch (_error) {
-        listError = "Could not verify stored object sizes during reconciliation.";
-      }
-    }
+    const orphanKeys: string[] = [];
+    const missingKeys: string[] = [];
     const sizeMismatchKeys: string[] = [];
     const sizeMismatchDetails: Array<{ key: string; storedBytes: number; recordedBytes: number }> = [];
-    if (!listError) {
-      for (const entry of sizeEntries) {
-        const storedOriginal = byKey.get(entry.objectKey);
-        if (storedOriginal && storedOriginal.size !== entry.fileSizeBytes) {
-          sizeMismatchKeys.push(entry.objectKey);
+    const cleanedKeys: string[] = [];
+    const failedCleanupKeys: string[] = [];
+    let checkedObjectCount = 0;
+    let totalActualBytes = 0;
+    let listError: string | null = null;
+    let cleanupSkippedReason: string | null = null;
+    const cutoffMs = current.getTime() - graceHours * 60 * 60 * 1000;
+
+    if (hasBrokerBucket) {
+      const preAudited = await requireAudit({
+        organizationId: orgId,
+        actorId: caller.id,
+        actorRole: "platform_admin",
+        action: "reconcile_started",
+        details: {
+          mode: "broker_read_only",
+          cleanup_requested: cleanupOrphans,
+          bucket_keys: [...distinctBuckets.values()].filter((b) => b.isBroker).map((b) => b.bucketKey),
+        },
+      });
+      if (!preAudited) {
+        return fail(503, "audit_unavailable", "Unable to record reconciliation audit log.");
+      }
+    }
+
+    for (const entry of distinctBuckets.values()) {
+      let listed: Awaited<ReturnType<StorageProvider["listObjects"]>> = [];
+      try {
+        listed = await entry.provider.listObjects(prefix);
+        checkedObjectCount += listed.length;
+        totalActualBytes += listed.reduce((sum, item) => sum + item.size, 0);
+      } catch {
+        listError = "Could not list stored objects for the orphan check.";
+        continue;
+      }
+
+      const storedKeys = new Set(listed.map((item) => item.key));
+      const byKey = new Map(listed.map((item) => [item.key, item]));
+      // Only filter by bucketKey when multiple distinct buckets are present.
+      const bucketFilter = distinctBuckets.size > 1 ? entry.bucketKey : undefined;
+      const dbKeys = new Set(await store.listActiveObjectKeys(orgId, bucketFilter));
+      let sizeEntries: Awaited<ReturnType<MediaStore["listMediaObjectSizes"]>> = [];
+      try {
+        sizeEntries = await store.listMediaObjectSizes(orgId, bucketFilter);
+      } catch {
+        listError = "Could not verify stored object sizes during reconciliation.";
+        continue;
+      }
+
+      for (const sizeEntry of sizeEntries) {
+        const storedOriginal = byKey.get(sizeEntry.objectKey);
+        if (storedOriginal && storedOriginal.size !== sizeEntry.fileSizeBytes) {
+          sizeMismatchKeys.push(sizeEntry.objectKey);
           sizeMismatchDetails.push({
-            key: entry.objectKey,
+            key: sizeEntry.objectKey,
             storedBytes: storedOriginal.size,
-            recordedBytes: entry.fileSizeBytes,
+            recordedBytes: sizeEntry.fileSizeBytes,
           });
         }
-        if (entry.thumbnailObjectKey) {
-          const storedThumb = byKey.get(entry.thumbnailObjectKey);
-          if (storedThumb && storedThumb.size !== entry.thumbnailSizeBytes) {
-            sizeMismatchKeys.push(entry.thumbnailObjectKey);
+        if (sizeEntry.thumbnailObjectKey) {
+          const storedThumb = byKey.get(sizeEntry.thumbnailObjectKey);
+          if (storedThumb && storedThumb.size !== sizeEntry.thumbnailSizeBytes) {
+            sizeMismatchKeys.push(sizeEntry.thumbnailObjectKey);
             sizeMismatchDetails.push({
-              key: entry.thumbnailObjectKey,
+              key: sizeEntry.thumbnailObjectKey,
               storedBytes: storedThumb.size,
-              recordedBytes: entry.thumbnailSizeBytes,
+              recordedBytes: sizeEntry.thumbnailSizeBytes,
             });
+          }
+        }
+      }
+
+      const bucketOrphans = [...storedKeys].filter((key) => !dbKeys.has(key)).sort();
+      orphanKeys.push(...bucketOrphans);
+
+      const expectedMediaKeys = new Set<string>();
+      for (const sizeEntry of sizeEntries) {
+        expectedMediaKeys.add(sizeEntry.objectKey);
+        if (sizeEntry.thumbnailObjectKey) expectedMediaKeys.add(sizeEntry.thumbnailObjectKey);
+      }
+      missingKeys.push(...[...expectedMediaKeys].filter((key) => !storedKeys.has(key)).sort());
+
+      if (cleanupOrphans && bucketOrphans.length > 0) {
+        if (entry.isBroker) {
+          // B2.20M: media-reconciler is strictly list_prefix-only (no delete/read/write).
+          cleanupSkippedReason = "read_only_reconcile_identity";
+        } else {
+          for (const key of bucketOrphans) {
+            const info = byKey.get(key);
+            const modifiedMs = info?.lastModified ? Date.parse(info.lastModified) : NaN;
+            // A-11: Never delete objects with missing/unparseable timestamps automatically.
+            const oldEnough = Number.isFinite(modifiedMs) ? modifiedMs <= cutoffMs : false;
+            if (!oldEnough) continue;
+            try {
+              await entry.provider.deleteObject(key);
+              cleanedKeys.push(key);
+            } catch {
+              failedCleanupKeys.push(key);
+            }
           }
         }
       }
     }
 
-    const orphanKeys = listError ? [] : [...storedKeys].filter((key) => !dbKeys.has(key)).sort();
-    // "Missing" only applies to keys a finalized media row expects to exist.
-    // Reserved final keys of a pending session are not expected in storage
-    // until the server copies the staged objects, so they are protected from
-    // orphan cleanup via dbKeys but are not reported as missing.
-    const expectedMediaKeys = new Set<string>();
-    for (const entry of sizeEntries) {
-      expectedMediaKeys.add(entry.objectKey);
-      if (entry.thumbnailObjectKey) expectedMediaKeys.add(entry.thumbnailObjectKey);
-    }
-    const missingKeys = listError ? [] : [...expectedMediaKeys].filter((key) => !storedKeys.has(key)).sort();
-
-    const cleanedKeys: string[] = [];
-    const failedCleanupKeys: string[] = [];
-    if (cleanupOrphans && orphanKeys.length > 0) {
-      const cutoffMs = current.getTime() - graceHours * 60 * 60 * 1000;
-      for (const key of orphanKeys) {
-        const info = byKey.get(key);
-        const modifiedMs = info?.lastModified ? Date.parse(info.lastModified) : NaN;
-        const oldEnough = Number.isFinite(modifiedMs)
-          ? modifiedMs <= cutoffMs
-          : graceHours === 0;
-        if (!oldEnough) continue;
-        try {
-          await provider.deleteObject(key);
-          cleanedKeys.push(key);
-        } catch (_error) {
-          failedCleanupKeys.push(key);
-        }
-      }
-    }
-
-    await store.logAudit({
+    const auditEntry: AuditEntry = {
       organizationId: orgId,
       actorId: caller.id,
       actorRole: "platform_admin",
@@ -998,25 +1536,34 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
       details: {
         storage_check: listError ? "list_failed" : "ok",
         expired_sessions: expiredCount,
-        checked_objects: listed.length,
-        total_actual_bytes: totalActualBytes,
+        checked_objects: checkedObjectCount,
+        total_actual_bytes: listError ? null : totalActualBytes,
         orphan_count: orphanKeys.length,
         missing_count: missingKeys.length,
         size_mismatch_count: sizeMismatchKeys.length,
-        size_mismatch_keys: sizeMismatchKeys.slice(0, 100),
-        size_mismatch_details: sizeMismatchDetails.slice(0, 100),
-        orphan_keys: orphanKeys.slice(0, 100),
-        missing_keys: missingKeys.slice(0, 100),
         cleaned_count: cleanedKeys.length,
-        cleaned_keys: cleanedKeys.slice(0, 100),
         failed_cleanup_count: failedCleanupKeys.length,
-        failed_cleanup_keys: failedCleanupKeys.slice(0, 100),
+        ...(hasBrokerBucket ? { broker_reconciled: true } : {}),
+        ...(cleanupSkippedReason ? { cleanup_skipped_reason: cleanupSkippedReason } : {}),
         used_before_bytes: toNum(dbReconcile.used_before_bytes),
         used_after_bytes: toNum(dbReconcile.used_after_bytes),
         reserved_after_bytes: toNum(dbReconcile.reserved_after_bytes),
         reconciled_at: reconciledAt,
       },
-    });
+    };
+    if (hasBrokerBucket) {
+      const postAudited = await requireAudit(auditEntry);
+      if (!postAudited) {
+        return fail(503, "audit_unavailable", "Unable to record reconciliation completion audit log.");
+      }
+    } else {
+      await store.logAudit(auditEntry);
+    }
+
+    const warning = listError ??
+      (cleanupSkippedReason
+        ? "Broker orphan cleanup skipped because the reconciliation identity is strictly read-only (list_prefix)."
+        : null);
 
     return {
       status: 200,
@@ -1024,7 +1571,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         status: "ok",
         organizationId: orgId,
         storageCheck: listError ? "list_failed" : "ok",
-        ...(listError ? { warning: listError } : {}),
+        ...(warning ? { warning } : {}),
+        ...(cleanupSkippedReason ? { cleanupSkippedReason } : {}),
         expiredSessions: expiredCount,
         usage: {
           quotaBytes: toNum(dbReconcile.storage_quota_bytes),
@@ -1040,8 +1588,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         sizeMismatches: sizeMismatchDetails,
         cleanedObjectKeys: cleanedKeys,
         failedCleanupObjectKeys: failedCleanupKeys,
-        checkedObjectCount: listed.length,
-        totalActualBytes,
+        checkedObjectCount,
+        totalActualBytes: listError ? null : totalActualBytes,
       },
     };
   }
@@ -1088,6 +1636,9 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     } catch (error) {
       if (error instanceof ApiError) {
         return fail(error.status, error.code, error.message, error.extra);
+      }
+      if (error instanceof StorageProviderError) {
+        return fail(error.status, error.code, error.message);
       }
       throw error;
     }

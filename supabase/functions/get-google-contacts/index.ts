@@ -1,85 +1,115 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getActiveGoogleToken } from "../shared/google-client.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  buildIntegrationCorsHeaders,
+  isAuthorizedShopCaller,
+  isOriginAllowed,
+  isSafeOrgId,
+  parseAllowedOrigins,
+  safeJsonResponse,
+  SECURITY_RESPONSE_HEADERS,
+} from "../shared/integration_security.ts";
 
 serve(async (req: Request) => {
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
+  const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "POST, OPTIONS");
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (!isOriginAllowed(req, allowedOrigins)) {
+      return safeJsonResponse(403, { error: "Origin not allowed." });
+    }
+    return new Response("ok", { headers: { ...corsHeaders, ...SECURITY_RESPONSE_HEADERS } });
+  }
+  if (req.method !== "POST") {
+    return safeJsonResponse(405, { error: "Method not allowed." }, corsHeaders);
+  }
+  if (!isOriginAllowed(req, allowedOrigins)) {
+    return safeJsonResponse(403, { error: "Origin not allowed." });
   }
 
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Missing Authorization header." }, corsHeaders);
     }
 
-    // Authenticate user
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      { global: { headers: { Authorization: authHeader } } }
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return safeJsonResponse(503, { error: "Service configuration is incomplete." }, corsHeaders);
+    }
+
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Unauthorized." }, corsHeaders);
     }
 
-    const { orgId } = await req.json();
-    if (!orgId) {
-      return new Response(JSON.stringify({ error: "Missing orgId" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return safeJsonResponse(400, { error: "Invalid request body." }, corsHeaders);
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return safeJsonResponse(400, { error: "Invalid JSON body." }, corsHeaders);
     }
 
-    // Retrieve active Google Access Token
+    const orgId = body.orgId;
+    if (!isSafeOrgId(orgId)) {
+      return safeJsonResponse(400, { error: "Missing or invalid orgId." }, corsHeaders);
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const { data: callerProfile, error: profileError } = await supabaseAdmin
+      .from("users")
+      .select("org_id, role, is_deleted")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+      return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
+    }
+
     const credentials = await getActiveGoogleToken(orgId);
-
-    // Call Google People API
     const contactsRes = await fetch(
       "https://people.googleapis.com/v1/people/me/connections?pageSize=100&personFields=names,emailAddresses,phoneNumbers",
       {
-        headers: {
-          Authorization: `Bearer ${credentials.accessToken}`,
-        },
-      }
+        headers: { Authorization: `Bearer ${credentials.accessToken}` },
+      },
     );
 
     if (!contactsRes.ok) {
-      const errorText = await contactsRes.text();
-      throw new Error(`Google People API response error: ${errorText}`);
+      throw new Error(`people_api_${contactsRes.status}`);
     }
 
     const responseData = await contactsRes.json();
-    const connections = responseData.connections || [];
-
-    const contacts = connections.map((person: any) => {
-      const name = person.names?.[0]?.displayName || "Unknown Name";
-      const email = person.emailAddresses?.[0]?.value || "";
-      const phone = person.phoneNumbers?.[0]?.value || "";
-      return { name, email, phone };
+    const connections = Array.isArray(responseData?.connections) ? responseData.connections : [];
+    const contacts = connections.map((person: Record<string, unknown>) => {
+      const names = Array.isArray(person?.names) ? person.names : [];
+      const emails = Array.isArray(person?.emailAddresses) ? person.emailAddresses : [];
+      const phones = Array.isArray(person?.phoneNumbers) ? person.phoneNumbers : [];
+      return {
+        name: typeof (names[0] as Record<string, unknown> | undefined)?.displayName === "string"
+          ? (names[0] as Record<string, unknown>).displayName
+          : "Unknown Name",
+        email: typeof (emails[0] as Record<string, unknown> | undefined)?.value === "string"
+          ? (emails[0] as Record<string, unknown>).value
+          : "",
+        phone: typeof (phones[0] as Record<string, unknown> | undefined)?.value === "string"
+          ? (phones[0] as Record<string, unknown>).value
+          : "",
+      };
     });
 
-    return new Response(JSON.stringify({ contacts }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (error: any) {
-    console.error("get-google-contacts error:", error);
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return safeJsonResponse(200, { contacts }, corsHeaders);
+  } catch (error) {
+    console.error("get-google-contacts failed:", error instanceof Error ? error.name : "unknown_error");
+    return safeJsonResponse(500, { error: "Failed to load Google contacts." }, corsHeaders);
   }
 });

@@ -42,6 +42,7 @@ type FakeObject = { bytes: Uint8Array; contentType: string; lastModified: string
 
 class FakeStorageProvider implements StorageProvider {
   readonly providerType = "cloudflare_r2";
+  readonly bucketKey = "private_media";
   readonly objects = new Map<string, FakeObject>();
   readonly lastUploadContentTypes: string[] = [];
   omitEtag = false;
@@ -95,6 +96,12 @@ class FakeStorageProvider implements StorageProvider {
     const object = this.objects.get(objectKey);
     if (!object) return null;
     return object.bytes.slice(0, byteCount);
+  }
+
+  async readRange(objectKey: string, startByte: number, endByte: number) {
+    const object = this.objects.get(objectKey);
+    if (!object) return null;
+    return object.bytes.slice(startByte, endByte + 1);
   }
 
   async copyObject(
@@ -161,8 +168,59 @@ class MemoryMediaStore implements MediaStore {
   async getOrganization(orgId: string) {
     return this.organizations.get(orgId) ?? null;
   }
-  async getActiveProvider(orgId: string) {
-    return (this.providers.get(orgId) ?? []).find((p) => p.isActive) ?? null;
+  async getActiveProvider(orgId: string, storageClass?: string) {
+    const list = this.providers.get(orgId) ?? [];
+    if (storageClass) {
+      return list.find((p) => p.isActive && (p.storageClass ?? storageClass) === storageClass) ?? null;
+    }
+    return list.find((p) => p.isActive) ?? null;
+  }
+  async getProviderById(orgId: string, providerId: string) {
+    const p = (this.providers.get(orgId) ?? []).find((row) => row.id === providerId);
+    return p ? { ...p, storageClass: p.storageClass ?? "private_media", bucketKey: p.bucketKey ?? "private_media", allowNewUploads: p.allowNewUploads ?? p.isActive } : null;
+  }
+  async listOrgProviders(orgId: string) {
+    return this.providers.get(orgId) ?? [];
+  }
+  async verifyEntityOwnership() {
+    return true;
+  }
+  async beginFinalize(sessionId: string) {
+    const s = this.sessions.get(sessionId);
+    if (!s) return { status: "session_not_found" };
+    if (s.status === "completed") {
+      return {
+        status: "completed",
+        media_id: s.mediaId,
+        actual_size_bytes: s.actualSizeBytes,
+        actual_thumbnail_size_bytes: s.actualThumbnailSizeBytes,
+      };
+    }
+    const usage = this.usages.get(s.organizationId);
+    if (usage?.uploadsDisabled) return { status: "uploads_disabled" };
+    if (s.status === "finalizing") return { status: "finalizing" };
+    if (Date.parse(s.expiresAt) <= this.clock().getTime() && (s.status === "pending" || s.status === "uploaded")) {
+      await this.expireSessions(s.organizationId);
+      return { status: "expired" };
+    }
+    if (s.status !== "pending" && s.status !== "uploaded") {
+      return { status: "invalid_state", session_status: s.status };
+    }
+    const token = crypto.randomUUID();
+    s.status = "finalizing";
+    s.finalizingToken = token;
+    return { status: "claimed", finalizing_token: token };
+  }
+  async releaseFinalizeLock(sessionId: string, token: string) {
+    const s = this.sessions.get(sessionId);
+    if (s && s.status === "finalizing" && s.finalizingToken === token) {
+      s.status = "pending";
+      s.finalizingToken = null;
+    }
+    return { status: "released" };
+  }
+  async logAuditOrThrow(entry: AuditEntry) {
+    await this.logAudit(entry);
   }
   async getUsage(orgId: string) {
     const usage = this.usages.get(orgId);
@@ -313,11 +371,15 @@ class MemoryMediaStore implements MediaStore {
         actualThumbnailSizeBytes: null,
       });
     } else {
+      const provRow = (this.providers.get(input.organizationId) ?? []).find((p) => p.id === input.providerId);
       session = {
         id: crypto.randomUUID(),
         organizationId: input.organizationId,
         userId: input.userId,
         providerId: input.providerId,
+        providerType: provRow?.providerType ?? "cloudflare_r2",
+        storageClass: provRow?.storageClass ?? "private_media",
+        bucketKey: provRow?.bucketKey ?? "private_media",
         mediaId: input.mediaId,
         replacesMediaId: input.replacesMediaId,
         objectKey: input.objectKey,
@@ -330,6 +392,7 @@ class MemoryMediaStore implements MediaStore {
         expectedSizeBytes: input.expectedSizeBytes,
         expectedThumbnailSizeBytes: input.expectedThumbnailSizeBytes,
         status: "pending",
+        finalizingToken: null,
         failureReason: null,
         actualSizeBytes: null,
         actualThumbnailSizeBytes: null,
@@ -384,7 +447,12 @@ class MemoryMediaStore implements MediaStore {
     return session ? { ...session } : null;
   }
 
-  async finalizeUpload(sessionId: string, actualSizeBytes: number, actualThumbnailSizeBytes: number) {
+  async finalizeUpload(
+    sessionId: string,
+    actualSizeBytes: number,
+    actualThumbnailSizeBytes: number,
+    finalizingToken?: string | null,
+  ) {
     const session = this.sessions.get(sessionId);
     if (!session) return { status: "session_not_found" };
     const usage = this.usages.get(session.organizationId);
@@ -392,8 +460,11 @@ class MemoryMediaStore implements MediaStore {
     if (session.status === "completed") {
       return { status: "completed", media_id: session.mediaId, already_finalized: true, replaced_object_keys: [] };
     }
-    if (!["pending", "uploaded"].includes(session.status)) {
+    if (session.status !== "finalizing") {
       return { status: "invalid_state", session_status: session.status };
+    }
+    if (!finalizingToken || session.finalizingToken !== finalizingToken) {
+      return { status: "finalizing_token_mismatch" };
     }
 
     const old = session.replacesMediaId ? this.media.get(session.replacesMediaId) : undefined;
@@ -454,6 +525,9 @@ class MemoryMediaStore implements MediaStore {
       organizationId: session.organizationId,
       uploadedBy: session.userId,
       providerId: session.providerId,
+      providerType: session.providerType,
+      storageClass: session.storageClass,
+      bucketKey: session.bucketKey,
       objectKey: session.objectKey,
       originalFilename: session.originalFilename,
       contentType: session.contentType,
@@ -475,6 +549,7 @@ class MemoryMediaStore implements MediaStore {
     usage.reservedBytes = newReserved;
     usage.updatedAt = nowIso;
     session.status = "completed";
+    session.finalizingToken = null;
     session.finalizedAt = nowIso;
     session.updatedAt = nowIso;
     session.actualSizeBytes = actualSizeBytes;
@@ -500,7 +575,12 @@ class MemoryMediaStore implements MediaStore {
     };
   }
 
-  async failUpload(sessionId: string, reason: string, status: "failed" | "cancelled") {
+  async failUpload(
+    sessionId: string,
+    reason: string,
+    status: "failed" | "cancelled",
+    finalizingToken?: string | null,
+  ) {
     const session = this.sessions.get(sessionId);
     if (!session) return { status: "session_not_found" };
     const usage = this.usages.get(session.organizationId);
@@ -508,9 +588,14 @@ class MemoryMediaStore implements MediaStore {
     if (session.status === "completed") {
       return { status: "completed", session_status: session.status };
     }
-    if (!["pending", "uploaded"].includes(session.status)) {
+    if (session.status === "finalizing") {
+      if (!finalizingToken || session.finalizingToken !== finalizingToken) {
+        return { status: "finalizing", session_status: session.status };
+      }
+    } else if (!["pending", "uploaded"].includes(session.status)) {
       return { status: "noop", session_status: session.status };
     }
+    session.finalizingToken = null;
     usage.reservedBytes = Math.max(
       0,
       usage.reservedBytes - (session.expectedSizeBytes + session.expectedThumbnailSizeBytes),
@@ -670,20 +755,51 @@ function createHarness(options: HarnessOptions = {}) {
   const orgTwo = "shop-two";
   store.organizations.set(orgOne, { id: orgOne, name: "Shop One" });
   store.organizations.set(orgTwo, { id: orgTwo, name: "Shop Two" });
-  store.providers.set(orgOne, [{
-    id: "provider-one",
-    organizationId: orgOne,
-    providerType: options.providerType ?? "cloudflare_r2",
-    isActive: true,
-    configuration: {},
-  }]);
-  store.providers.set(orgTwo, [{
-    id: "provider-two",
-    organizationId: orgTwo,
-    providerType: "cloudflare_r2",
-    isActive: true,
-    configuration: {},
-  }]);
+  const pType = options.providerType ?? "cloudflare_r2";
+  store.providers.set(orgOne, [
+    {
+      id: "provider-one-portfolio",
+      organizationId: orgOne,
+      providerType: pType,
+      storageClass: "portfolio",
+      bucketKey: "private_media",
+      isActive: true,
+      allowNewUploads: true,
+      configuration: {},
+    },
+    {
+      id: "provider-one",
+      organizationId: orgOne,
+      providerType: pType,
+      storageClass: "private_media",
+      bucketKey: "private_media",
+      isActive: true,
+      allowNewUploads: true,
+      configuration: {},
+    },
+  ]);
+  store.providers.set(orgTwo, [
+    {
+      id: "provider-two-portfolio",
+      organizationId: orgTwo,
+      providerType: "cloudflare_r2",
+      storageClass: "portfolio",
+      bucketKey: "private_media",
+      isActive: true,
+      allowNewUploads: true,
+      configuration: {},
+    },
+    {
+      id: "provider-two",
+      organizationId: orgTwo,
+      providerType: "cloudflare_r2",
+      storageClass: "private_media",
+      bucketKey: "private_media",
+      isActive: true,
+      allowNewUploads: true,
+      configuration: {},
+    },
+  ]);
   store.usages.set(orgOne, {
     organizationId: orgOne,
     quotaBytes: options.quotaBytes ?? 1000,
@@ -806,7 +922,7 @@ Deno.test("upload authorization rejects inactive users and accounts without a sh
 
   const noOrg = await h.requestUpload("platform-admin");
   assertEquals(noOrg.status, 403);
-  assertEquals(noOrg.body.code, "organization_missing");
+  assertEquals(noOrg.body.code, "platform_admin_denied");
 
   const unknown = await h.requestUpload("does-not-exist");
   assertEquals(unknown.status, 403);
@@ -942,16 +1058,18 @@ Deno.test("one organization cannot read another organization's media or download
   assertEquals(crossStatus.body.organizationId, "shop-two");
   assertEquals(crossStatus.body.storageUsedBytes, 0);
 
-  // Platform admins can read any organization's media.
-  const adminList = await h.call("platform-admin", { action: "list-media", orgId: "shop-one" });
-  assertEquals(adminList.status, 200);
-  assertEquals(adminList.body.count, 1);
+  // V-06: Platform admins cannot list shop media content (aggregate status only).
+  const adminList = await h.call("platform-admin", { action: "list-media" });
+  assertEquals(adminList.status, 403);
+  assertEquals(adminList.body.code, "platform_admin_denied");
+  const adminStatus = await h.call("platform-admin", { action: "storage-status", orgId: "shop-one" });
+  assertEquals(adminStatus.status, 200);
   const adminDownload = await h.call("platform-admin", {
     action: "get-download-url",
     mediaId,
   });
-  assertEquals(adminDownload.status, 200);
-  assertEquals(String(adminDownload.body.url).includes("download/"), true);
+  assertEquals(adminDownload.status, 403);
+  assertEquals(adminDownload.body.code, "platform_admin_denied");
 
   // Another member of the same organization can read it.
   const sameOrg = await h.call("artist-a2", { action: "get-download-url", mediaId });
@@ -1029,7 +1147,7 @@ Deno.test("uploads disabled by a platform admin block new reservations", async (
   assertEquals(allowed.status, 200);
 });
 
-Deno.test("client-declared size is not trusted: real object size is accounted", async () => {
+Deno.test("V-05: finalize rejects staged object whose byte size mismatches reservation", async () => {
   const h = createHarness({ quotaBytes: 1000 });
   const request = await h.requestUpload("artist-a", { fileSizeBytes: 50, thumbnailSizeBytes: 10 });
   assertEquals(request.status, 200);
@@ -1041,9 +1159,10 @@ Deno.test("client-declared size is not trusted: real object size is accounted", 
     action: "finalize-upload",
     sessionId: request.body.sessionId,
   });
-  assertEquals(finalize.status, 200);
-  assertEquals(finalize.body.totalSizeBytes, 760);
-  assertEquals((await h.store.getUsage(h.orgOne))?.usedBytes, 760);
+  assertEquals(finalize.status, 422);
+  assertEquals(finalize.body.code, "content_length_mismatch");
+  assertEquals((await h.store.getUsage(h.orgOne))?.usedBytes, 0);
+  assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 0);
 });
 
 Deno.test("finalize fails closed when HEAD returns no ETag", async () => {
@@ -1068,9 +1187,11 @@ Deno.test("finalize fails closed when HEAD returns no ETag", async () => {
 });
 
 Deno.test("upload larger than the remaining quota is rejected at finalize and released", async () => {
-  const h = createHarness({ quotaBytes: 1000 });
-  const request = await h.requestUpload("artist-a", { fileSizeBytes: 50, thumbnailSizeBytes: 10 });
+  const h = createHarness({ quotaBytes: 2000 });
+  const request = await h.requestUpload("artist-a", { fileSizeBytes: 1200, thumbnailSizeBytes: 50 });
   assertEquals(request.status, 200);
+  // Quota shrinks after reservation to test finalize-time enforcement.
+  h.store.usages.get(h.orgOne)!.quotaBytes = 1000;
   h.storage.put(h.stagedOriginal(request.body), webpBytes(1200));
   h.storage.put(h.stagedThumbnail(request.body), webpBytes(50));
   const finalize = await h.call("artist-a", {
@@ -1113,8 +1234,8 @@ Deno.test("duplicate upload requests with the same idempotency key do not double
   assertEquals(second.body.objectKey, first.body.objectKey);
   assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 600);
 
-  h.storage.put(h.stagedOriginal(first.body), webpBytes(480));
-  h.storage.put(h.stagedThumbnail(first.body), webpBytes(90));
+  h.storage.put(h.stagedOriginal(first.body), webpBytes(500));
+  h.storage.put(h.stagedThumbnail(first.body), webpBytes(100));
   const finalize = await h.call("artist-a", {
     action: "finalize-upload",
     sessionId: first.body.sessionId,
@@ -1231,7 +1352,7 @@ Deno.test("stored files with a non-WebP type or content are rejected and deleted
   assertEquals(h.storage.objects.size, 0);
   assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 0);
 
-  const badMagic = await h.requestUpload("artist-a", { fileSizeBytes: 20, thumbnailSizeBytes: 20 });
+  const badMagic = await h.requestUpload("artist-a", { fileSizeBytes: PNG_BYTES.length, thumbnailSizeBytes: 20 });
   h.storage.put(h.stagedOriginal(badMagic.body), PNG_BYTES);
   h.storage.put(h.stagedThumbnail(badMagic.body), webpBytes(20));
   const magicResult = await h.call("artist-a", {
@@ -1259,7 +1380,7 @@ Deno.test("stored files with a non-WebP type or content are rejected and deleted
   assertEquals(h.storage.objects.size, 0);
   assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 0);
 
-  const badChunk = await h.requestUpload("artist-a", { fileSizeBytes: 64, thumbnailSizeBytes: 20 });
+  const badChunk = await h.requestUpload("artist-a", { fileSizeBytes: 64, thumbnailSizeBytes: 64 });
   const unknownChunk = webpBytes(64);
   unknownChunk.set([0x45, 0x58, 0x49, 0x46], 12); // "EXIF" instead of a VP8 chunk
   h.storage.put(h.stagedOriginal(badChunk.body), webpBytes(64));
@@ -1404,10 +1525,39 @@ Deno.test("delete validates ownership, removes stored objects and releases quota
   assertEquals((await h.store.getUsage(h.orgOne))?.usedBytes, 0);
   assertEquals(await h.store.getMedia(mediaId), null);
 
+  // M1: Hard-deleted media returns 404 (indistinguishable from nonexistent / cross-org IDs).
   const again = await h.call("admin-a", { action: "delete-media", mediaId });
-  assertEquals(again.status, 200);
-  assertEquals(again.body.alreadyDeleted, true);
+  assertEquals(again.status, 404);
+  assertEquals(again.body.code, "media_not_found");
   assertEquals((await h.call("artist-a", { action: "get-download-url", mediaId })).status, 404);
+});
+
+Deno.test("M1: media-storage abort and delete return indistinguishable 404 for nonexistent and cross-org IDs", async () => {
+  const h = createHarness();
+  const pending = await h.requestUpload("artist-a", { idempotencyKey: "m1-abort-a" });
+  const sessionA = String(pending.body.sessionId);
+  const { finalize } = await h.uploadAndFinalize("artist-a");
+  const mediaA = String(finalize?.body.mediaId);
+  const missingId = "99999999-9999-4999-8999-999999999999";
+
+  const abortMissing = await h.call("artist-b", { action: "abort-upload", sessionId: missingId });
+  const abortCrossOrg = await h.call("artist-b", { action: "abort-upload", sessionId: sessionA });
+  assertEquals(abortMissing.status, 404);
+  assertEquals(abortCrossOrg.status, abortMissing.status);
+  assertEquals(abortCrossOrg.body, abortMissing.body);
+
+  const deleteMissing = await h.call("artist-b", { action: "delete-media", mediaId: missingId });
+  const deleteCrossOrg = await h.call("artist-b", { action: "delete-media", mediaId: mediaA });
+  assertEquals(deleteMissing.status, 404);
+  assertEquals(deleteCrossOrg.status, deleteMissing.status);
+  assertEquals(deleteCrossOrg.body, deleteMissing.body);
+
+  // Platform admin cannot probe session existence via abort-upload.
+  const suAbortMissing = await h.call("platform-admin", { action: "abort-upload", sessionId: missingId });
+  const suAbortReal = await h.call("platform-admin", { action: "abort-upload", sessionId: sessionA });
+  assertEquals(suAbortMissing.status, 403);
+  assertEquals(suAbortReal.status, 403);
+  assertEquals(suAbortReal.body, suAbortMissing.body);
 });
 
 Deno.test("uploader can delete own media; storage failure keeps the record and quota", async () => {
@@ -1503,17 +1653,16 @@ Deno.test("completed finalize replay returns the stored actual sizes", async () 
   const h = createHarness();
   const request = await h.requestUpload("artist-a");
   assertEquals(request.status, 200);
-  // The client declared 120/40, but smaller files actually landed in storage.
-  h.storage.put(h.stagedOriginal(request.body), webpBytes(100));
-  h.storage.put(h.stagedThumbnail(request.body), webpBytes(30));
+  h.storage.put(h.stagedOriginal(request.body), webpBytes(120));
+  h.storage.put(h.stagedThumbnail(request.body), webpBytes(40));
   const first = await h.call("artist-a", {
     action: "finalize-upload",
     sessionId: request.body.sessionId,
   });
   assertEquals(first.status, 200);
-  assertEquals(first.body.fileSizeBytes, 100);
-  assertEquals(first.body.thumbnailSizeBytes, 30);
-  assertEquals(first.body.totalSizeBytes, 130);
+  assertEquals(first.body.fileSizeBytes, 120);
+  assertEquals(first.body.thumbnailSizeBytes, 40);
+  assertEquals(first.body.totalSizeBytes, 160);
 
   const again = await h.call("artist-a", {
     action: "finalize-upload",
@@ -1521,9 +1670,9 @@ Deno.test("completed finalize replay returns the stored actual sizes", async () 
   });
   assertEquals(again.status, 200);
   assertEquals(again.body.alreadyFinalized, true);
-  assertEquals(again.body.fileSizeBytes, 100);
-  assertEquals(again.body.thumbnailSizeBytes, 30);
-  assertEquals(again.body.totalSizeBytes, 130);
+  assertEquals(again.body.fileSizeBytes, 120);
+  assertEquals(again.body.thumbnailSizeBytes, 40);
+  assertEquals(again.body.totalSizeBytes, 160);
 });
 
 Deno.test("reconcile does not flag or clean objects belonging to an active upload session", async () => {
@@ -1728,10 +1877,31 @@ Deno.test("upload request rejects missing and unsupported categories without res
     filename: "x.webp",
   });
   assertEquals(legacyField.status, 400);
-  assertEquals(legacyField.body.code, "invalid_category");
+  assertEquals(legacyField.body.code, "unexpected_field");
 
   const unsupported = await h.requestUpload("artist-a", { category: "avatar" });
   assertEquals(unsupported.status, 400);
   assertEquals(unsupported.body.code, "invalid_category");
   assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 0);
+});
+
+Deno.test("A-07: finalize-upload denies platform su identically for nonexistent and existing sessions", async () => {
+  const h = createHarness();
+  const up = await h.requestUpload("artist-a");
+  assertEquals(up.status, 200);
+  const existingSessionId = up.body.sessionId as string;
+  const missingSessionId = "99999999-9999-4999-8999-999999999999";
+
+  const suMissing = await h.call("platform-admin", {
+    action: "finalize-upload",
+    sessionId: missingSessionId,
+  });
+  const suExisting = await h.call("platform-admin", {
+    action: "finalize-upload",
+    sessionId: existingSessionId,
+  });
+
+  assertEquals(suMissing.status, 403);
+  assertEquals(suExisting.status, suMissing.status);
+  assertEquals(suExisting.body, suMissing.body);
 });

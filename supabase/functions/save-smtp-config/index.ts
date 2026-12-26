@@ -1,109 +1,127 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import crypto from "node:crypto";
-import { Buffer } from "node:buffer";
-
-const ALGORITHM = "aes-256-cbc";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
-
-function getSecretKey(): Buffer {
-  const keyBase = Deno.env.get("SMTP_ENCRYPTION_KEY") || "infernal-ink-steel-suite-salt-key";
-  return crypto.createHash("sha256").update(keyBase).digest();
-}
-
-function encrypt(text: string): string {
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv(ALGORITHM, getSecretKey(), iv);
-  let encrypted = cipher.update(text, "utf8", "hex");
-  encrypted += cipher.final("hex");
-  return `${iv.toString("hex")}:${encrypted}`;
-}
+import {
+  buildIntegrationCorsHeaders,
+  encryptSecretGcm,
+  isAuthorizedShopCaller,
+  isOriginAllowed,
+  isSafeOrgId,
+  parseAllowedOrigins,
+  parseAndValidateSmtpPort,
+  safeJsonResponse,
+  SECURITY_RESPONSE_HEADERS,
+  validateSmtpHostAndResolve,
+} from "../shared/integration_security.ts";
 
 serve(async (req: Request) => {
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
+  const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "POST, OPTIONS");
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (!isOriginAllowed(req, allowedOrigins)) {
+      return safeJsonResponse(403, { error: "Origin not allowed." });
+    }
+    return new Response("ok", { headers: { ...corsHeaders, ...SECURITY_RESPONSE_HEADERS } });
+  }
+  if (req.method !== "POST") {
+    return safeJsonResponse(405, { error: "Method not allowed." }, corsHeaders);
+  }
+  if (!isOriginAllowed(req, allowedOrigins)) {
+    return safeJsonResponse(403, { error: "Origin not allowed." });
   }
 
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Missing Authorization header." }, corsHeaders);
     }
 
-    // Authenticate user
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      { global: { headers: { Authorization: authHeader } } }
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return safeJsonResponse(503, { error: "Service configuration is incomplete." }, corsHeaders);
+    }
+
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Unauthorized." }, corsHeaders);
     }
 
-    const { orgId, host, port, user: smtpUser, password } = await req.json();
-    if (!orgId || !host || !port || !smtpUser || !password) {
-      return new Response(JSON.stringify({ error: "Missing required arguments" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return safeJsonResponse(400, { error: "Invalid request body." }, corsHeaders);
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return safeJsonResponse(400, { error: "Invalid JSON body." }, corsHeaders);
     }
 
-    const encryptedPass = encrypt(password);
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
+    const { orgId, host, port, user: smtpUser, password } = body;
+    if (!isSafeOrgId(orgId)) {
+      return safeJsonResponse(400, { error: "Missing or invalid orgId." }, corsHeaders);
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const { data: callerProfile, error: profileError } = await supabaseAdmin
+      .from("users")
+      .select("org_id, role, is_deleted")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+      return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
+    }
+
+    const validatedPort = parseAndValidateSmtpPort(port);
+    if (validatedPort === null) {
+      return safeJsonResponse(400, { error: "Invalid SMTP port." }, corsHeaders);
+    }
+    if (
+      typeof smtpUser !== "string" ||
+      smtpUser.trim().length === 0 ||
+      smtpUser.length > 254 ||
+      /[\r\n\0]/.test(smtpUser) ||
+      typeof password !== "string" ||
+      password.length === 0 ||
+      password.length > 1024
+    ) {
+      return safeJsonResponse(400, { error: "Invalid SMTP credentials." }, corsHeaders);
+    }
+
+    const hostCheck = await validateSmtpHostAndResolve(host);
+    if (!hostCheck.ok) {
+      return safeJsonResponse(400, { error: hostCheck.message }, corsHeaders);
+    }
+
+    const encryptionKey = Deno.env.get("SMTP_ENCRYPTION_KEY");
+    if (!encryptionKey || encryptionKey.trim().length < 16) {
+      return safeJsonResponse(503, { error: "SMTP encryption is not configured." }, corsHeaders);
+    }
+    const encryptedPass = await encryptSecretGcm(password, encryptionKey);
+
+    const { data: saveRes, error: saveError } = await supabaseAdmin.rpc(
+      "set_shop_smtp_integration",
+      {
+        p_org_id: orgId,
+        p_smtp_host: hostCheck.host,
+        p_smtp_port: validatedPort,
+        p_smtp_user: smtpUser.trim(),
+        p_encrypted_password: encryptedPass,
+      },
     );
-
-    // Save secret encrypted password
-    const { error: secretError } = await supabaseAdmin
-      .from("integration_secrets")
-      .upsert({
-        org_id: orgId,
-        smtp_password: encryptedPass,
-        updated_at: new Date().toISOString(),
-      });
-
-    if (secretError) {
-      throw new Error(`Failed to save secrets: ${secretError.message}`);
+    if (saveError || !saveRes || (saveRes as { status?: string }).status !== "ok") {
+      throw new Error("atomic_smtp_save_failed");
     }
 
-    // Save public configuration
-    const { error: settingsError } = await supabaseAdmin
-      .from("integration_settings")
-      .upsert({
-        org_id: orgId,
-        type: "smtp",
-        smtp_connected: true,
-        smtp_host: host,
-        smtp_port: parseInt(port, 10),
-        smtp_user: smtpUser,
-        google_connected: false,
-        updated_at: new Date().toISOString(),
-      });
-
-    if (settingsError) {
-      throw new Error(`Failed to save settings: ${settingsError.message}`);
-    }
-
-    return new Response(JSON.stringify({ success: true }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return safeJsonResponse(200, { success: true }, corsHeaders);
+  } catch (error) {
+    console.error("save-smtp-config failed:", error instanceof Error ? error.name : "unknown_error");
+    return safeJsonResponse(500, { error: "Failed to save SMTP configuration." }, corsHeaders);
   }
 });

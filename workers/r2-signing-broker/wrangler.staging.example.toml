@@ -1,0 +1,76 @@
+# V-12 Cloudflare Worker R2 Capability Broker — STAGING Example Configuration
+#
+# STATUS: TEMPLATE ONLY — DO NOT RENAME TO wrangler.toml OR DEPLOY WITHOUT
+#         SEPARATE EXPLICIT OPERATOR AUTHORIZATION.
+#
+# Verified gaps before deployment:
+#   - B2.11 (stage-b2-36..39) and B2.12 (stage-b2-40..44) reports do not exist.
+#   - Real Cloudflare R2 bucket names are NOT yet provisioned or confirmed.
+#   - workers/r2-signing-broker/src/index.ts intentionally fails closed with
+#     HTTP 503 (prototype_not_deployable) until bindings and durable audit sink
+#     are wired and verified.
+#   - Zero credentials, account IDs, or production identifiers may live in Git.
+
+name = "infernal-r2-signing-broker-staging"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Explicit staging account placeholder (set out-of-band; never commit real IDs):
+# account_id = "REPLACE_ME_CLOUDFLARE_STAGING_ACCOUNT_ID"
+
+[vars]
+ENVIRONMENT = "staging"
+CORP_POLICY = "same-site"
+ALLOW_PRIVATE_DOC_PDF = "false"
+
+# Three isolated private R2 buckets (zero r2.dev, zero custom public domain, zero CDN).
+# Placeholders carried verbatim from wrangler.example.toml — NOT verified real buckets.
+[[r2_buckets]]
+binding = "BUCKET_MEDIA"
+bucket_name = "REPLACE_ME_INFERNAL_MEDIA_STAGING"
+
+[[r2_buckets]]
+binding = "BUCKET_DOCS"
+bucket_name = "REPLACE_ME_INFERNAL_DOCS_STAGING"
+
+[[r2_buckets]]
+binding = "BUCKET_ID_SCANS"
+bucket_name = "REPLACE_ME_INFERNAL_ID_SCANS_STAGING"
+
+# Linearizable SQLite-backed Durable Object for single-use nonce/jti replay
+# rejection and per-(service, org, storageClass) rate limits (NEVER Workers KV).
+[[durable_objects.bindings]]
+name = "NONCE_GUARD"
+class_name = "NonceGuardDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["NonceGuardDurableObject"]
+
+# Durable fail-closed audit sink (REQUIRED before live id_scan handling).
+# Authoritative backend: HTTPS broker-audit-writer Edge Function backed by
+# append-only public.broker_audit_logs (Migration 45, B2.56 contract).
+# Configure out-of-band (never commit real URLs/tokens):
+#   AUDIT_WRITER_URL          # https://<staging-ref>.supabase.co/functions/v1/broker-audit-writer
+#   AUDIT_WRITER_AUTH_TOKEN   # Wrangler secret (>= 32 CSPRNG bytes; independent of HMAC/cap/R2 keys)
+#
+# NOTE: Cloudflare Queue alone (QueueAuditSink) returns durable:false and is
+# NOT sufficient for fail-closed id_scan persistence.
+# [[queues.producers]]
+# binding = "AUDIT_QUEUE"
+# queue = "REPLACE_ME_INFERNAL_BROKER_AUDIT_STAGING"
+
+# Observability (never log query strings, capability tokens, headers, or objectKey):
+# [observability]
+# enabled = true
+
+# Required encrypted Wrangler secrets (provision out-of-band; NEVER in Supabase Deno.env):
+#   BROKER_HMAC_KEYS_JSON       # JSON array of per-service { service, keyId, secret>=32, allowedStorageClasses, allowedOperations }
+#   CAPABILITY_SIGNING_SECRET   # CSPRNG >= 32 bytes for /v1/cap/{put,get} HMAC-SHA256 tokens
+#   ALLOWED_ORIGINS             # Explicit staging HTTPS origins (never '*')
+#   AUDIT_WRITER_AUTH_TOKEN     # Dedicated CSPRNG >= 32 bytes matching Supabase BROKER_AUDIT_WRITER_TOKEN
+#
+# Non-production note:
+#   Do NOT set static R2 S3 API keys (R2_*_SIGNING_*) when using native R2Bucket bindings.
+#   Route on a same-site staging hostname only after explicit DNS/route authorization.
