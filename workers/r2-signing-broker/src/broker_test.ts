@@ -526,6 +526,10 @@ Deno.test("Worker capability URLs enforce CORS, MIME, exact byte bounds, single-
   }));
   assertEquals(okPut.status, 200);
   assertEquals(okPut.headers.get("Access-Control-Allow-Origin"), ALLOWED_ORIGINS[0]);
+  assertEquals(
+    okPut.headers.get("Access-Control-Expose-Headers"),
+    "Content-Disposition, X-Content-Type-Options, Cache-Control, Content-Length",
+  );
 
   const copyReq = await signedRequest(KEYS[2], {
     operation: "copy",
@@ -553,10 +557,24 @@ Deno.test("Worker capability URLs enforce CORS, MIME, exact byte bounds, single-
     headers: { Origin: ALLOWED_ORIGINS[0] },
   }));
   assertEquals(okGet.status, 200);
+  assertEquals(okGet.headers.get("Access-Control-Allow-Origin"), ALLOWED_ORIGINS[0]);
+  assertEquals(
+    okGet.headers.get("Access-Control-Expose-Headers"),
+    "Content-Disposition, X-Content-Type-Options, Cache-Control, Content-Length",
+  );
   assertEquals(okGet.headers.get("Cache-Control"), "no-store, private, max-age=0");
   assertEquals(okGet.headers.get("X-Content-Type-Options"), "nosniff");
   assertEquals(okGet.headers.get("Content-Disposition"), "attachment");
   assertEquals(new Uint8Array(await okGet.arrayBuffer()), payloadBytes);
+
+  // Unapproved Origin on GET rejected with zero ACAO / Expose-Headers.
+  const evilGet = await broker.handle(new Request(getGrant.url, {
+    method: "GET",
+    headers: { Origin: "https://evil.example.invalid" },
+  }));
+  assertEquals(evilGet.status, 403);
+  assertEquals(evilGet.headers.get("Access-Control-Allow-Origin"), null);
+  assertEquals(evilGet.headers.get("Access-Control-Expose-Headers"), null);
 
   // Expired GET token rejected.
   clock = new Date(NOW.getTime() + 61_000);

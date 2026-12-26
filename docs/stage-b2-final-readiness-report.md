@@ -113,6 +113,8 @@
 102. **B2.112 V-15 Hosted Staging Storage Cutover, E2E, Rollback & Cleanup (B2.20L-R — Partial, Hosted HTTP E2E Passed / Interactive Flutter Web Not Tested):** [stage-b2-112-v15-hosted-storage-cutover-e2e.md](file:///home/m3tal/apps/infernal-web-private-docs/docs/stage-b2-112-v15-hosted-storage-cutover-e2e.md)
 103. **B2.113 V-16 Storage Release Readiness, `media-reconciler`, Hosted Rollback, Real-Browser CORS & Prod Prep (B2.20M — Partial, Not Production-Ready):** [stage-b2-113-v16-storage-release-readiness.md](file:///home/m3tal/apps/infernal-web-private-docs/docs/stage-b2-113-v16-storage-release-readiness.md)
 104. **B2.114 V-17 Nightly Integration Readiness & Release Gate (B2.20N — Partial, CI Bug Fixed / Ready for Authorized PR Scope Decision):** [stage-b2-114-v17-nightly-integration-readiness.md](file:///home/m3tal/apps/infernal-web-private-docs/docs/stage-b2-114-v17-nightly-integration-readiness.md)
+105. **B2.115 V-18 Nightly Interactive Verification & Stabilization (B2.20O — Partial, Real-Chromium E2E + Local Regressions Passed / Manual Client-Dialog Click-Through & `vercel.json` Headers Open):** [stage-b2-115-v18-nightly-interactive-verification.md](file:///home/m3tal/apps/infernal-web-private-docs/docs/stage-b2-115-v18-nightly-interactive-verification.md)
+106. **B2.116 V-19 Nightly UI Completion & Web Security Hardening (B2.20P — Partial, Admin Sync Root Cause Fixed, Full File-Picker/Viewer/Delete UI + Zero-Violation CSP + Worker Expose-Headers Verified Locally / Pending PR & Deploy Authorization):** [stage-b2-116-v19-nightly-ui-security-hardening.md](file:///home/m3tal/apps/infernal-web-private-docs/docs/stage-b2-116-v19-nightly-ui-security-hardening.md)
 
 ---
 
