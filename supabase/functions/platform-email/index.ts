@@ -1,76 +1,41 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import crypto from "node:crypto";
-import { Buffer } from "node:buffer";
+import {
+  buildIntegrationCorsHeaders,
+  buildPinnedSmtpTransportOptions,
+  decryptSecretGcm,
+  encryptSecretGcm,
+  isOriginAllowed,
+  isValidEmailAddress,
+  parseAllowedOrigins,
+  parseAndValidateSmtpPort,
+  safeJsonResponse,
+  sanitizeHeaderValue,
+  SECURITY_RESPONSE_HEADERS,
+  type ValidatedSmtpHost,
+  validateSmtpHostAndResolve,
+} from "../shared/integration_security.ts";
 
 // Signed-in endpoint for platform admin email sending.
 //
 // The caller must be an active platform admin (role su). Actions:
-//   save-smtp    Save an SMTP server and its encrypted password.
+//   save-smtp    Save an SMTP server and its AES-256-GCM encrypted password.
 //   test-smtp    Check the SMTP settings and send a test email to the caller.
 //   disconnect   Remove the SMTP connection and its password.
 //   send         Send one email. If no SMTP or Google connection exists, or
 //                the SMTP send fails, return sent=false and fallback=system
 //                so the app opens the system email app.
 //
-// Google is not set up yet and has no connection path here.
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+// Hardened (A-06): explicit ALLOWED_ORIGINS CORS, AES-256-GCM encryption via
+// shared helper (no CBC, no hardcoded fallback), SSRF host/IP and strict port
+// validation, and sanitized errors/logs.
 
 const ACTIONS = ["save-smtp", "test-smtp", "disconnect", "send"] as const;
-const ALGORITHM = "aes-256-cbc";
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
-function getSecretKey(): Buffer {
-  const keyBase = (Deno.env.get("PLATFORM_SMTP_ENCRYPTION_KEY") ?? "").trim();
-  if (!keyBase) {
-    throw new Error("Platform SMTP encryption key is not configured on the server.");
-  }
-  return crypto.createHash("sha256").update(keyBase).digest();
-}
-
-function encrypt(text: string): string {
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv(ALGORITHM, getSecretKey(), iv);
-  let encrypted = cipher.update(text, "utf8", "hex");
-  encrypted += cipher.final("hex");
-  return `${iv.toString("hex")}:${encrypted}`;
-}
-
-function decrypt(encryptedText: string): string {
-  const parts = encryptedText.split(":");
-  if (parts.length !== 2) throw new Error("Invalid encrypted text format");
-  const iv = Buffer.from(parts[0], "hex");
-  const cipherText = parts[1];
-  const decipher = crypto.createDecipheriv(ALGORITHM, getSecretKey(), iv);
-  let decrypted = decipher.update(cipherText, "hex", "utf8");
-  decrypted += decipher.final("utf8");
-  return decrypted;
-}
+const PLATFORM_KEY_LABEL = "PLATFORM_SMTP_ENCRYPTION_KEY";
 
 function cleanText(value: unknown, maxLength: number): string {
   if (typeof value !== "string") return "";
   return value.trim().slice(0, maxLength);
-}
-
-function parsePort(value: unknown): number | null {
-  const port = typeof value === "string" && value.trim() !== ""
-    ? Number(value.trim())
-    : typeof value === "number"
-    ? value
-    : NaN;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return port;
 }
 
 type SmtpSettings = {
@@ -82,18 +47,23 @@ type SmtpSettings = {
 
 function readSmtpPayload(payload: Record<string, unknown>): SmtpSettings | string {
   const host = cleanText(payload.host, 253);
-  const port = parsePort(payload.port);
-  const user = cleanText(payload.user, 320);
+  const port = parseAndValidateSmtpPort(payload.port);
+  const user = sanitizeHeaderValue(payload.user, 254);
   const password = typeof payload.password === "string" ? payload.password : "";
 
-  if (!host || /\s/.test(host)) return "Enter a valid SMTP host.";
-  if (port === null) return "Enter a valid SMTP port between 1 and 65535.";
+  if (!host || /[\s\r\n\0]/.test(host)) return "Enter a valid SMTP host.";
+  if (port === null) return "Enter a permitted SMTP port (25, 465, 587, or 2525).";
   if (!user) return "Enter the SMTP user.";
-  if (!password) return "Enter the SMTP password.";
+  if (!password || password.length > 1024) return "Enter a valid SMTP password.";
   return { host, port, user, password };
 }
 
-async function createTransport(settings: SmtpSettings) {
+async function createTransport(
+  hostCheck: ValidatedSmtpHost,
+  port: number,
+  user: string,
+  password: string,
+) {
   const nodemailerModule = await import("npm:nodemailer@^6.9.0");
   const nodemailer = (nodemailerModule as { default?: unknown }).default ?? nodemailerModule;
   const createTransportFn = (nodemailer as {
@@ -103,41 +73,53 @@ async function createTransport(settings: SmtpSettings) {
     };
   }).createTransport;
 
-  return createTransportFn({
-    host: settings.host,
-    port: settings.port,
-    secure: settings.port === 465,
-    auth: { user: settings.user, pass: settings.password },
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 10000,
-  });
+  return createTransportFn(
+    buildPinnedSmtpTransportOptions(
+      hostCheck,
+      port,
+      { user, pass: password },
+      { connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000 },
+    ),
+  );
 }
 
 serve(async (req: Request) => {
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
+  const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "POST, OPTIONS");
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (!isOriginAllowed(req, allowedOrigins)) {
+      return safeJsonResponse(403, { error: "Origin not allowed." });
+    }
+    return new Response("ok", { headers: { ...corsHeaders, ...SECURITY_RESPONSE_HEADERS } });
   }
   if (req.method !== "POST") {
-    return json({ error: "Method not allowed" }, 405);
+    return safeJsonResponse(405, { error: "Method not allowed." }, corsHeaders);
+  }
+  if (!isOriginAllowed(req, allowedOrigins)) {
+    return safeJsonResponse(403, { error: "Origin not allowed." });
   }
 
   try {
     const authHeader = req.headers.get("Authorization") ?? "";
     const token = authHeader.replace(/^Bearer\s+/i, "").trim();
     if (!token) {
-      return json({ error: "Sign in required." }, 401);
+      return safeJsonResponse(401, { error: "Sign in required." }, corsHeaders);
     }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
-      { auth: { persistSession: false, autoRefreshToken: false, flowType: "implicit" } },
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseServiceKey) {
+      return safeJsonResponse(503, { error: "Service configuration is incomplete." }, corsHeaders);
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey, {
+      auth: { persistSession: false, autoRefreshToken: false, flowType: "implicit" },
+    });
 
     const { data: callerData, error: callerError } = await supabaseAdmin.auth.getUser(token);
     if (callerError || !callerData.user) {
-      return json({ error: "Sign in required." }, 401);
+      return safeJsonResponse(401, { error: "Sign in required." }, corsHeaders);
     }
 
     const { data: callerProfile, error: profileError } = await supabaseAdmin
@@ -147,41 +129,70 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (profileError) {
-      throw new Error(`Failed to check caller: ${profileError.message}`);
+      throw new Error("profile_lookup_failed");
     }
     if (
       !callerProfile ||
-      callerProfile.is_deleted ||
-      String(callerProfile.role ?? "").toLowerCase() !== "su"
+      callerProfile.is_deleted === true ||
+      String(callerProfile.role ?? "").trim().toLowerCase() !== "su"
     ) {
-      return json({ error: "Only platform admins can manage platform email." }, 403);
+      return safeJsonResponse(
+        403,
+        { error: "Only platform admins can manage platform email." },
+        corsHeaders,
+      );
     }
 
-    const callerEmail = cleanText(
+    const callerEmail = sanitizeHeaderValue(
       callerProfile.email ?? callerData.user.email ?? "",
-      320,
+      254,
     );
 
-    const payload = await req.json().catch(() => ({}));
+    const parsed = await req.json().catch(() => null);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return safeJsonResponse(400, { error: "Invalid request body." }, corsHeaders);
+    }
+    const payload = parsed as Record<string, unknown>;
     const action = typeof payload.action === "string" ? payload.action.trim() : "";
     if (!ACTIONS.includes(action as typeof ACTIONS[number])) {
-      return json({ error: "Unknown email action." }, 400);
+      return safeJsonResponse(400, { error: "Unknown email action." }, corsHeaders);
     }
 
     if (action === "save-smtp") {
       const smtp = readSmtpPayload(payload);
-      if (typeof smtp === "string") return json({ error: smtp }, 400);
+      if (typeof smtp === "string") {
+        return safeJsonResponse(400, { error: smtp }, corsHeaders);
+      }
+
+      const hostCheck = await validateSmtpHostAndResolve(smtp.host);
+      if (!hostCheck.ok) {
+        return safeJsonResponse(400, { error: hostCheck.message }, corsHeaders);
+      }
+
+      const encryptionKey = Deno.env.get(PLATFORM_KEY_LABEL);
+      if (!encryptionKey || encryptionKey.trim().length < 16) {
+        return safeJsonResponse(
+          503,
+          { error: "Platform SMTP encryption is not configured." },
+          corsHeaders,
+        );
+      }
+      const encryptedPassword = await encryptSecretGcm(
+        smtp.password,
+        encryptionKey,
+        PLATFORM_KEY_LABEL,
+      );
 
       const nowIso = new Date().toISOString();
       const { error: secretsError } = await supabaseAdmin
         .from("platform_email_secrets")
         .upsert({
           id: 1,
-          smtp_password: encrypt(smtp.password),
+          smtp_password: encryptedPassword,
           updated_at: nowIso,
         }, { onConflict: "id" });
       if (secretsError) {
-        throw new Error(`Failed to save SMTP secret: ${secretsError.message}`);
+        throw new Error("secret_save_failed");
       }
 
       const { error: settingsError } = await supabaseAdmin
@@ -190,32 +201,46 @@ serve(async (req: Request) => {
           id: 1,
           type: "smtp",
           smtp_connected: true,
-          smtp_host: smtp.host,
+          smtp_host: hostCheck.host,
           smtp_port: smtp.port,
           smtp_user: smtp.user,
           google_connected: false,
           updated_at: nowIso,
         }, { onConflict: "id" });
       if (settingsError) {
-        throw new Error(`Failed to save SMTP settings: ${settingsError.message}`);
+        throw new Error("settings_save_failed");
       }
 
-      return json({ success: true });
+      return safeJsonResponse(200, { success: true }, corsHeaders);
     }
 
     if (action === "test-smtp") {
       const smtp = readSmtpPayload(payload);
-      if (typeof smtp === "string") return json({ error: smtp }, 400);
+      if (typeof smtp === "string") {
+        return safeJsonResponse(400, { error: smtp }, corsHeaders);
+      }
 
-      const transporter = await createTransport(smtp);
+      const hostCheck = await validateSmtpHostAndResolve(smtp.host);
+      if (!hostCheck.ok) {
+        return safeJsonResponse(400, { error: hostCheck.message }, corsHeaders);
+      }
+
+      const transporter = await createTransport(hostCheck, smtp.port, smtp.user, smtp.password);
       await transporter.verify();
-      await transporter.sendMail({
-        from: smtp.user,
-        to: callerEmail || smtp.user,
-        subject: "Ink & Steel Platform Email Test",
-        text: "Your platform admin SMTP connection works. This is a test email.",
-      });
-      return json({ success: true });
+      const testRecipient = isValidEmailAddress(callerEmail)
+        ? callerEmail
+        : isValidEmailAddress(smtp.user)
+        ? smtp.user
+        : "";
+      if (testRecipient) {
+        await transporter.sendMail({
+          from: smtp.user,
+          to: testRecipient,
+          subject: "Ink & Steel Platform Email Test",
+          text: "Your platform admin SMTP connection works. This is a test email.",
+        });
+      }
+      return safeJsonResponse(200, { success: true }, corsHeaders);
     }
 
     if (action === "disconnect") {
@@ -225,7 +250,7 @@ serve(async (req: Request) => {
         .delete()
         .eq("id", 1);
       if (secretsError) {
-        throw new Error(`Failed to clear SMTP secret: ${secretsError.message}`);
+        throw new Error("secret_delete_failed");
       }
 
       const { error: settingsError } = await supabaseAdmin
@@ -241,21 +266,25 @@ serve(async (req: Request) => {
           updated_at: nowIso,
         }, { onConflict: "id" });
       if (settingsError) {
-        throw new Error(`Failed to clear SMTP settings: ${settingsError.message}`);
+        throw new Error("settings_reset_failed");
       }
 
-      return json({ success: true });
+      return safeJsonResponse(200, { success: true }, corsHeaders);
     }
 
     // send
-    const to = cleanText(payload.to, 320);
-    const subject = cleanText(payload.subject, 300);
+    const to = sanitizeHeaderValue(payload.to, 254);
+    const subject = sanitizeHeaderValue(payload.subject, 300);
     const text = cleanText(payload.text, 20000);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
-      return json({ error: "Enter a valid recipient email address." }, 400);
+    if (!isValidEmailAddress(to)) {
+      return safeJsonResponse(400, { error: "Enter a valid recipient email address." }, corsHeaders);
     }
-    if (!subject) return json({ error: "Email subject is required." }, 400);
-    if (!text) return json({ error: "Email body is required." }, 400);
+    if (!subject) {
+      return safeJsonResponse(400, { error: "Email subject is required." }, corsHeaders);
+    }
+    if (!text) {
+      return safeJsonResponse(400, { error: "Email body is required." }, corsHeaders);
+    }
 
     const { data: settings, error: settingsError } = await supabaseAdmin
       .from("platform_email_settings")
@@ -263,7 +292,7 @@ serve(async (req: Request) => {
       .eq("id", 1)
       .maybeSingle();
     if (settingsError) {
-      throw new Error(`Failed to read email settings: ${settingsError.message}`);
+      throw new Error("settings_load_failed");
     }
 
     if (
@@ -273,45 +302,76 @@ serve(async (req: Request) => {
       !settings.smtp_host ||
       !settings.smtp_user
     ) {
-      return json({ sent: false, fallback: "system" });
+      return safeJsonResponse(200, { sent: false, fallback: "system" }, corsHeaders);
     }
 
     try {
+      const hostCheck = await validateSmtpHostAndResolve(settings.smtp_host);
+      const port = parseAndValidateSmtpPort(settings.smtp_port);
+      const smtpUser = sanitizeHeaderValue(settings.smtp_user, 254);
+      if (!hostCheck.ok || port === null || !smtpUser) {
+        return safeJsonResponse(
+          200,
+          {
+            sent: false,
+            fallback: "system",
+            error: "Saved SMTP configuration is invalid or blocked.",
+          },
+          corsHeaders,
+        );
+      }
+
       const { data: secrets, error: secretsError } = await supabaseAdmin
         .from("platform_email_secrets")
         .select("smtp_password")
         .eq("id", 1)
         .maybeSingle();
-      if (secretsError) throw new Error(secretsError.message);
+      if (secretsError) throw new Error("secret_load_failed");
       if (!secrets?.smtp_password) {
-        throw new Error("SMTP password is missing. Save the SMTP settings again.");
+        return safeJsonResponse(
+          200,
+          {
+            sent: false,
+            fallback: "system",
+            error: "SMTP credentials are unavailable. Save SMTP settings again.",
+          },
+          corsHeaders,
+        );
       }
 
-      const password = decrypt(String(secrets.smtp_password));
-      const transporter = await createTransport({
-        host: String(settings.smtp_host),
-        port: Number(settings.smtp_port),
-        user: String(settings.smtp_user),
-        password,
-      });
+      const password = await decryptSecretGcm(
+        String(secrets.smtp_password),
+        Deno.env.get(PLATFORM_KEY_LABEL),
+        PLATFORM_KEY_LABEL,
+      );
+      const transporter = await createTransport(hostCheck, port, smtpUser, password);
       await transporter.sendMail({
-        from: String(settings.smtp_user),
+        from: smtpUser,
         to,
         subject,
         text,
       });
-      return json({ sent: true, provider: "smtp" });
+      return safeJsonResponse(200, { sent: true, provider: "smtp" }, corsHeaders);
     } catch (sendError) {
-      const message = sendError instanceof Error ? sendError.message : "SMTP send failed.";
-      console.error("platform-email SMTP send failed:", message);
-      return json({
-        sent: false,
-        fallback: "system",
-        error: message.slice(0, 300),
-      });
+      console.error(
+        "platform-email SMTP send failed:",
+        sendError instanceof Error ? sendError.name : "unknown_error",
+      );
+      return safeJsonResponse(
+        200,
+        {
+          sent: false,
+          fallback: "system",
+          error: "SMTP send failed.",
+        },
+        corsHeaders,
+      );
     }
   } catch (error) {
-    console.error("platform-email error:", error);
-    return json({ error: error instanceof Error ? error.message : "Request failed." }, 500);
+    console.error(
+      "platform-email error:",
+      error instanceof Error ? error.name : "unknown_error",
+    );
+    return safeJsonResponse(500, { error: "Request failed." }, corsHeaders);
   }
 });

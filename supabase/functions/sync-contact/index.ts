@@ -1,23 +1,128 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getActiveGoogleToken } from "../shared/google-client.ts";
+import {
+  encodeGoogleContactPath,
+  isJsonContentType,
+  isSafeOrgId,
+  isUuid,
+  isValidGoogleContactResourceName,
+  safeTextResponse,
+  verifyWebhookRequest,
+} from "../shared/integration_security.ts";
 
 serve(async (req: Request) => {
-  try {
-    const payload = await req.json();
-    const { type, record, old_record } = payload;
+  if (req.method !== "POST") {
+    return safeTextResponse(405, "Method not allowed.");
+  }
 
-    if (!record) {
-      return new Response("Missing record in payload", { status: 400 });
+  const webhookAuth = await verifyWebhookRequest(req, Deno.env.get("INTERNAL_WEBHOOK_SECRET"));
+  if (!webhookAuth.ok) {
+    return safeTextResponse(webhookAuth.status, webhookAuth.message);
+  }
+  if (!isJsonContentType(req)) {
+    return safeTextResponse(415, "Content-Type must be application/json.");
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  if (!supabaseUrl || !supabaseServiceKey) {
+    return safeTextResponse(503, "Service configuration is incomplete.");
+  }
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
+  try {
+    const rawBody = await req.text();
+    if (rawBody.length > 65_536) {
+      return safeTextResponse(413, "Payload too large.");
+    }
+    let payload: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return safeTextResponse(400, "Invalid payload.");
+      }
+      payload = parsed as Record<string, unknown>;
+    } catch {
+      return safeTextResponse(400, "Invalid JSON payload.");
     }
 
-    const { id: clientId, org_id: orgId, first_name, last_name, email, phone, notes, google_contact_resource_name: googleContactName, is_deleted: isDeleted } = record;
+    const type = payload.type;
+    if (
+      (type !== "INSERT" && type !== "UPDATE" && type !== "DELETE") ||
+      payload.table !== "clients" ||
+      payload.schema !== "public"
+    ) {
+      return safeTextResponse(400, "Unexpected webhook event.");
+    }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const record = payload.record as Record<string, unknown> | undefined;
+    if (!record || !isUuid(record.id) || !isSafeOrgId(record.org_id)) {
+      return safeTextResponse(400, "Missing or invalid client identifier.");
+    }
 
-    // Fetch integration settings to see if Google is connected
+    const clientId = record.id.trim().toLowerCase();
+    const orgId = record.org_id;
+
+    let firstName = "";
+    let lastName = "";
+    let email = "";
+    let phone = "";
+    let notes = "";
+    let googleContactName: string | null = null;
+    let isDeleted = false;
+
+    if (type === "DELETE") {
+      // Never trust caller-supplied google_contact_resource_name on DELETE.
+      // Consume only the authoritative trigger-recorded tombstone scoped to
+      // (delete_event_id, 'clients', clientId, orgId).
+      isDeleted = true;
+      const rawDeleteEventId = payload.delete_event_id;
+      if (rawDeleteEventId === undefined || rawDeleteEventId === null) {
+        return safeTextResponse(200, "ok (no authoritative delete event)");
+      }
+      if (!isUuid(rawDeleteEventId)) {
+        return safeTextResponse(400, "Invalid delete event identifier.");
+      }
+      const { data: delEvent, error: delErr } = await supabaseAdmin.rpc(
+        "consume_integration_delete_event",
+        {
+          p_delete_event_id: rawDeleteEventId.trim().toLowerCase(),
+          p_entity_table: "clients",
+          p_entity_id: clientId,
+          p_org_id: orgId,
+        },
+      );
+      if (
+        delErr ||
+        !delEvent ||
+        (delEvent as { status?: string }).status !== "ok" ||
+        typeof (delEvent as { google_resource_id?: unknown }).google_resource_id !== "string"
+      ) {
+        return safeTextResponse(404, "Delete event not found.");
+      }
+      googleContactName = (delEvent as { google_resource_id: string }).google_resource_id;
+    } else {
+      const { data: row, error: rowError } = await supabaseAdmin
+        .from("clients")
+        .select("id, org_id, first_name, last_name, email, phone, notes, google_contact_resource_name, is_deleted")
+        .eq("id", clientId)
+        .eq("org_id", orgId)
+        .maybeSingle();
+      if (rowError || !row) {
+        return safeTextResponse(404, "Client not found.");
+      }
+      firstName = typeof row.first_name === "string" ? row.first_name : "";
+      lastName = typeof row.last_name === "string" ? row.last_name : "";
+      email = typeof row.email === "string" ? row.email : "";
+      phone = typeof row.phone === "string" ? row.phone : "";
+      notes = typeof row.notes === "string" ? row.notes : "";
+      googleContactName = typeof row.google_contact_resource_name === "string"
+        ? row.google_contact_resource_name
+        : null;
+      isDeleted = row.is_deleted === true;
+    }
+
     const { data: integration, error: integrationError } = await supabaseAdmin
       .from("integration_settings")
       .select("type")
@@ -25,148 +130,101 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (integrationError || !integration || integration.type !== "google") {
-      return new Response("Google integration not active, skipping sync.");
+      return safeTextResponse(200, "Google integration not active, skipping sync.");
     }
 
     const credentials = await getActiveGoogleToken(orgId);
 
-    // --- CASE 1: DELETE OR SOFT DELETE ---
-    if (type === "DELETE" || isDeleted === true) {
-      const targetResourceName = googleContactName || (old_record ? old_record.google_contact_resource_name : null);
-      if (targetResourceName) {
-        console.log(`Deleting Google Contact ${targetResourceName}...`);
+    if (type === "DELETE" || isDeleted) {
+      if (googleContactName) {
+        if (!isValidGoogleContactResourceName(googleContactName)) {
+          return safeTextResponse(400, "Invalid Google contact resource name.");
+        }
+        const safePath = encodeGoogleContactPath(googleContactName);
         const delRes = await fetch(
-          `https://people.googleapis.com/v1/${targetResourceName}:deleteContact`,
+          `https://people.googleapis.com/v1/${safePath}:deleteContact`,
           {
             method: "DELETE",
-            headers: {
-              Authorization: `Bearer ${credentials.accessToken}`,
-            },
-          }
+            headers: { Authorization: `Bearer ${credentials.accessToken}` },
+          },
         );
-
         if (!delRes.ok && delRes.status !== 404 && delRes.status !== 410) {
-          const errText = await delRes.text();
-          console.error(`Google Contact delete failed: ${errText}`);
+          console.error(`sync-contact delete status=${delRes.status}`);
         }
-
         if (type !== "DELETE") {
           await supabaseAdmin
             .from("clients")
             .update({ google_contact_resource_name: null })
-            .eq("id", clientId);
+            .eq("id", clientId)
+            .eq("org_id", orgId);
         }
       }
-      return new Response("ok (deleted/soft-deleted)");
+      return safeTextResponse(200, "ok (deleted/soft-deleted)");
     }
 
     const contactData = {
-      names: [
-        {
-          givenName: first_name || "",
-          familyName: last_name || "",
-        },
-      ],
+      names: [{ givenName: firstName, familyName: lastName }],
       emailAddresses: email ? [{ value: email }] : [],
       phoneNumbers: phone ? [{ value: phone }] : [],
       biographies: notes ? [{ value: notes }] : [],
     };
 
-    // --- CASE 2: UPDATE ---
     if (googleContactName) {
-      console.log(`Updating Google Contact ${googleContactName}...`);
-      
-      // Fetch the contact first to get its etag
+      if (!isValidGoogleContactResourceName(googleContactName)) {
+        return safeTextResponse(400, "Invalid Google contact resource name.");
+      }
+      const safePath = encodeGoogleContactPath(googleContactName);
       const getRes = await fetch(
-        `https://people.googleapis.com/v1/${googleContactName}?personFields=names,emailAddresses,phoneNumbers,biographies`,
+        `https://people.googleapis.com/v1/${safePath}?personFields=names,emailAddresses,phoneNumbers,biographies`,
         {
-          headers: {
-            Authorization: `Bearer ${credentials.accessToken}`,
-          },
-        }
+          headers: { Authorization: `Bearer ${credentials.accessToken}` },
+        },
       );
-
       if (getRes.ok) {
         const getData = await getRes.json();
-        const etag = getData.etag;
-
-        // Perform the patch update
         const updateRes = await fetch(
-          `https://people.googleapis.com/v1/${googleContactName}:updateContact?updatePersonFields=names,emailAddresses,phoneNumbers,biographies`,
+          `https://people.googleapis.com/v1/${safePath}:updateContact?updatePersonFields=names,emailAddresses,phoneNumbers,biographies`,
           {
             method: "PATCH",
             headers: {
               Authorization: `Bearer ${credentials.accessToken}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({
-              etag,
-              ...contactData,
-            }),
-          }
+            body: JSON.stringify({ etag: getData.etag, ...contactData }),
+          },
         );
-
-        if (updateRes.ok) {
-          return new Response("ok (updated)");
-        } else {
-          throw new Error(`Google Contact patch failed: ${await updateRes.text()}`);
+        if (!updateRes.ok) {
+          throw new Error(`Contact update failed (${updateRes.status}).`);
         }
-      } else if (getRes.status === 404 || getRes.status === 410) {
-        // Recreate if missing on Google Contacts
-        console.log("Contact not found on Google. Recreating...");
-        const createRes = await fetch(
-          "https://people.googleapis.com/v1/people:createContact",
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${credentials.accessToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(contactData),
-          }
-        );
-
-        if (createRes.ok) {
-          const createData = await createRes.json();
-          await supabaseAdmin
-            .from("clients")
-            .update({ google_contact_resource_name: createData.resourceName })
-            .eq("id", clientId);
-          return new Response("ok (recreated)");
-        } else {
-          throw new Error(`Google Contact recreate failed: ${await createRes.text()}`);
-        }
-      } else {
-        throw new Error(`Google Contact fetch failed with status ${getRes.status}: ${await getRes.text()}`);
+        return safeTextResponse(200, "ok (updated)");
+      }
+      if (getRes.status !== 404 && getRes.status !== 410) {
+        throw new Error(`Contact fetch failed (${getRes.status}).`);
       }
     }
 
-    // --- CASE 3: INSERT ---
-    console.log("Creating new Google Contact...");
-    const createRes = await fetch(
-      "https://people.googleapis.com/v1/people:createContact",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${credentials.accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(contactData),
-      }
-    );
-
-    if (createRes.ok) {
-      const createData = await createRes.json();
+    const createRes = await fetch("https://people.googleapis.com/v1/people:createContact", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credentials.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(contactData),
+    });
+    if (!createRes.ok) {
+      throw new Error(`Contact create failed (${createRes.status}).`);
+    }
+    const createData = await createRes.json();
+    if (isValidGoogleContactResourceName(createData?.resourceName)) {
       await supabaseAdmin
         .from("clients")
         .update({ google_contact_resource_name: createData.resourceName })
-        .eq("id", clientId);
-      return new Response("ok (inserted)");
-    } else {
-      throw new Error(`Google Contact create failed: ${await createRes.text()}`);
+        .eq("id", clientId)
+        .eq("org_id", orgId);
     }
-  } catch (error: any) {
-    console.error("sync-contact error:", error);
-    return new Response(`Error: ${error.message}`, { status: 500 });
+    return safeTextResponse(200, googleContactName ? "ok (recreated)" : "ok (inserted)");
+  } catch (error) {
+    console.error("sync-contact failed:", error instanceof Error ? error.name : "unknown_error");
+    return safeTextResponse(500, "Failed to sync contact.");
   }
 });

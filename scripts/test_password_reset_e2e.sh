@@ -12,6 +12,12 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 APP_VERSION="$(bash "${SCRIPT_DIR}/read_app_version.sh")"
 SUPABASE_VERSION="${SUPABASE_VERSION:-3.7.0}"
 SUPABASE=(npx --yes "supabase@${SUPABASE_VERSION}")
+FUNCTIONS_ENV="${ROOT_DIR}/supabase/functions/.env"
+CREATED_FUNCTIONS_ENV=0
+if [ ! -f "${FUNCTIONS_ENV}" ]; then
+  printf 'ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000\n' > "${FUNCTIONS_ENV}"
+  CREATED_FUNCTIONS_ENV=1
+fi
 SNAPSHOT_DIR="$(mktemp -d)"
 SNAPSHOT_TAKEN=0
 
@@ -42,6 +48,9 @@ cleanup() {
   restore_build_files
   rm -rf "${SNAPSHOT_DIR}"
   "${SUPABASE[@]}" stop --workdir "${ROOT_DIR}" --no-backup >/dev/null 2>&1 || true
+  if [ "${CREATED_FUNCTIONS_ENV}" = "1" ]; then
+    rm -f "${FUNCTIONS_ENV}"
+  fi
 }
 trap cleanup EXIT
 

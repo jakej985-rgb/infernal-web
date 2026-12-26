@@ -264,17 +264,19 @@ async function cleanup() {
     await del("crash_alert_state", `group_key=eq.${enc(groupKey)}`);
   }
   for (const orgId of createdOrgIds) {
-    await del("storage_audit_logs", `organization_id=eq.${enc(orgId)}`);
+    // storage_audit_logs is append-only (migration 36 trigger) and carries no FK.
     await del("media_upload_sessions", `organization_id=eq.${enc(orgId)}`);
     await del("media_objects", `organization_id=eq.${enc(orgId)}`);
     await del("storage_providers", `organization_id=eq.${enc(orgId)}`);
     await del("organization_storage_usage", `organization_id=eq.${enc(orgId)}`);
   }
   for (const orgId of createdOrgIds) {
+    await del("integration_settings", `org_id=eq.${enc(orgId)}`);
+    await del("integration_secrets", `org_id=eq.${enc(orgId)}`);
     await del("settings", `org_id=eq.${enc(orgId)}`);
-    await del("clients", `org_id=eq.${enc(orgId)}`);
     await del("appointments", `org_id=eq.${enc(orgId)}`);
     await del("communications", `org_id=eq.${enc(orgId)}`);
+    await del("clients", `org_id=eq.${enc(orgId)}`);
     await del("users", `org_id=eq.${enc(orgId)}`);
   }
   for (const orgId of createdOrgIds) {
@@ -311,7 +313,7 @@ async function main() {
   createdOrgIds.add(orgC);
 
   // -------------------------------------------------------------------------
-  // Media storage initial configuration (migrations 33 and 34).
+  // Media storage initial configuration (migrations 33-39).
   // -------------------------------------------------------------------------
   const platformSettingsBefore = await serviceRows(
     "platform_settings",
@@ -447,6 +449,11 @@ async function main() {
   for (const table of [
     "organizations",
     "settings",
+    "clients",
+    "appointments",
+    "communications",
+    "integration_settings",
+    "integration_secrets",
     "users",
     "requests",
     "crash_reports",
@@ -457,6 +464,12 @@ async function main() {
     "media_objects",
     "media_upload_sessions",
     "storage_audit_logs",
+    "client_documents",
+    "document_upload_sessions",
+    "document_audit_logs",
+    "client_id_scans",
+    "id_scan_upload_sessions",
+    "id_scan_audit_logs",
   ]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(`anon GET ${table} returns no rows`, blocked(response), response);
@@ -2342,10 +2355,35 @@ async function main() {
     badTestSmtp,
   );
 
-  const saveSmtp = await platformEmail(users.su.token, {
+  const blockedLoopbackSmtp = await platformEmail(users.su.token, {
     action: "save-smtp",
     host: "127.0.0.1",
+    port: 587,
+    user: "sender@example.test",
+    password: platformSmtpPassword,
+  });
+  check(
+    "A-06: platform email blocks loopback SMTP host",
+    blockedLoopbackSmtp.status === 400,
+    blockedLoopbackSmtp,
+  );
+  const blockedPortSmtp = await platformEmail(users.su.token, {
+    action: "save-smtp",
+    host: "93.184.216.34",
     port: 1,
+    user: "sender@example.test",
+    password: platformSmtpPassword,
+  });
+  check(
+    "A-06: platform email blocks non-allowlisted SMTP port",
+    blockedPortSmtp.status === 400,
+    blockedPortSmtp,
+  );
+
+  const saveSmtp = await platformEmail(users.su.token, {
+    action: "save-smtp",
+    host: "93.184.216.34",
+    port: 587,
     user: "sender@example.test",
     password: platformSmtpPassword,
   });
@@ -2364,8 +2402,8 @@ async function main() {
     savedSettings.length === 1 &&
       savedSettings[0].type === "smtp" &&
       savedSettings[0].smtp_connected === true &&
-      savedSettings[0].smtp_host === "127.0.0.1" &&
-      Number(savedSettings[0].smtp_port) === 1 &&
+      savedSettings[0].smtp_host === "93.184.216.34" &&
+      Number(savedSettings[0].smtp_port) === 587 &&
       savedSettings[0].smtp_user === "sender@example.test" &&
       savedSettings[0].google_connected === false,
     savedSettings,
@@ -2375,10 +2413,10 @@ async function main() {
     "id=eq.1&select=smtp_password",
   );
   check(
-    "platform SMTP password is stored encrypted",
+    "platform SMTP password is stored encrypted with AES-256-GCM",
     savedSecrets.length === 1 &&
       typeof savedSecrets[0].smtp_password === "string" &&
-      savedSecrets[0].smtp_password.includes(":") &&
+      savedSecrets[0].smtp_password.startsWith("gcm:v1:") &&
       savedSecrets[0].smtp_password !== platformSmtpPassword,
     savedSecrets,
   );
@@ -2394,7 +2432,7 @@ async function main() {
       suSettingsAfterSave.data.length === 1 &&
       suSettingsAfterSave.data[0].type === "smtp" &&
       suSettingsAfterSave.data[0].smtp_connected === true &&
-      suSettingsAfterSave.data[0].smtp_host === "127.0.0.1",
+      suSettingsAfterSave.data[0].smtp_host === "93.184.216.34",
     suSettingsAfterSave,
   );
   const secretReadBySu = await userRest(
@@ -4228,22 +4266,27 @@ async function main() {
   // -------------------------------------------------------------------------
   const providersA = await serviceRows(
     "storage_providers",
-    `organization_id=eq.${enc(orgA)}&is_active=eq.true&select=id,provider_type`,
+    `organization_id=eq.${enc(orgA)}&is_active=eq.true&allow_new_uploads=eq.true&select=id,provider_type,storage_class,bucket_key`,
   );
   const providersB = await serviceRows(
     "storage_providers",
-    `organization_id=eq.${enc(orgB)}&is_active=eq.true&select=id,provider_type`,
+    `organization_id=eq.${enc(orgB)}&is_active=eq.true&allow_new_uploads=eq.true&select=id,provider_type,storage_class,bucket_key`,
   );
+  const expectedClasses = "id_scan,portfolio,private_document,private_media";
+  const classesA = providersA.map((p) => p.storage_class).sort().join(",");
+  const classesB = providersB.map((p) => p.storage_class).sort().join(",");
   check(
-    "new shop gets an active Cloudflare R2 provider",
-    providersA.length === 1 &&
-      providersA[0].provider_type === "cloudflare_r2" &&
-      providersB.length === 1 &&
-      providersB[0].provider_type === "cloudflare_r2",
+    "new shop gets 4 active Cloudflare R2 storage-class routes",
+    providersA.length === 4 &&
+      classesA === expectedClasses &&
+      providersA.every((p) => p.provider_type === "cloudflare_r2") &&
+      providersB.length === 4 &&
+      classesB === expectedClasses &&
+      providersB.every((p) => p.provider_type === "cloudflare_r2"),
     { providersA, providersB },
   );
-  const providerA = providersA[0].id;
-  const providerB = providersB[0].id;
+  const providerA = providersA.find((p) => p.storage_class === "portfolio").id;
+  const providerB = providersB.find((p) => p.storage_class === "portfolio").id;
 
   const usageAInitial = await serviceRows(
     "organization_storage_usage",
@@ -4299,6 +4342,9 @@ async function main() {
     organization_id: orgA,
     uploaded_by: users.adminA.id,
     provider_id: providerA,
+    provider_type: "cloudflare_r2",
+    storage_class: "portfolio",
+    bucket_key: "private_media",
     object_key: `shops/${orgA}/portfolio/${mediaIdA}/original.webp`,
     original_filename: "tattoo.webp",
     content_type: "image/webp",
@@ -4312,6 +4358,9 @@ async function main() {
     organization_id: orgB,
     uploaded_by: users.adminB.id,
     provider_id: providerB,
+    provider_type: "cloudflare_r2",
+    storage_class: "portfolio",
+    bucket_key: "private_media",
     object_key: `shops/${orgB}/portfolio/${mediaIdB}/original.webp`,
     original_filename: "org-b.webp",
     content_type: "image/webp",
@@ -4382,17 +4431,100 @@ async function main() {
     blocked(crossMediaBA),
     crossMediaBA,
   );
+  // V-06: platform su gets 0 rows from direct media_objects SELECT (even with org_id=orgA).
   const suMedia = await userRest(
     "GET",
     `media_objects?id=eq.${enc(mediaIdB)}&select=id,organization_id`,
     suToken,
   );
+  const suOwnOrgMedia = await userRest(
+    "GET",
+    `media_objects?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
+    suToken,
+  );
   check(
-    "platform admin can read any shop media metadata",
-    suMedia.status === 200 &&
-      suMedia.data.length === 1 &&
-      suMedia.data[0].organization_id === orgB,
-    suMedia,
+    "V-06: platform admin cannot read shop media_objects rows directly (even with org_id)",
+    blocked(suMedia) && blocked(suOwnOrgMedia),
+    { suMedia, suOwnOrgMedia },
+  );
+
+  // D3: is_shop_admin excludes platform su even when su carries org_id=orgA.
+  const isShopAdminAdminA = await userRest("POST", "rpc/is_shop_admin", adminAToken, { body: { p_org_id: orgA } });
+  const isShopAdminArtistA = await userRest("POST", "rpc/is_shop_admin", users.artistA.token, { body: { p_org_id: orgA } });
+  const isShopAdminAdminB = await userRest("POST", "rpc/is_shop_admin", adminBToken, { body: { p_org_id: orgA } });
+  const isShopAdminSu = await userRest("POST", "rpc/is_shop_admin", suToken, { body: { p_org_id: orgA } });
+  check(
+    "D3: is_shop_admin allows only active shop admin (denies artist, cross-org admin, and su with org_id)",
+    isShopAdminAdminA.data === true &&
+      isShopAdminArtistA.data === false &&
+      isShopAdminAdminB.data === false &&
+      isShopAdminSu.data === false,
+    { isShopAdminAdminA, isShopAdminArtistA, isShopAdminAdminB, isShopAdminSu },
+  );
+
+  // D11: Zero direct client SELECT on private document & ID-scan tables for admin, artist, and su.
+  for (const tbl of [
+    "client_documents",
+    "document_upload_sessions",
+    "document_audit_logs",
+    "client_id_scans",
+    "id_scan_upload_sessions",
+    "id_scan_audit_logs",
+  ]) {
+    const rAdmin = await userRest("GET", `${tbl}?select=*`, adminAToken);
+    const rArtist = await userRest("GET", `${tbl}?select=*`, users.artistA.token);
+    const rSu = await userRest("GET", `${tbl}?select=*`, suToken);
+    check(
+      `D11: admin, artist, and su denied direct SELECT on ${tbl}`,
+      rAdmin.status >= 400 && rArtist.status >= 400 && rSu.status >= 400,
+      { rAdmin, rArtist, rSu },
+    );
+  }
+
+  // Provider identity immutability trigger rejects service-role mutation.
+  const mutateProvider = await serviceRest(
+    "PATCH",
+    `storage_providers?id=eq.${enc(providerA)}`,
+    { body: { bucket_key: "r2_media_mutated" }, prefer: "return=representation" },
+  );
+  check(
+    "storage_providers identity fields are immutable even via service_role",
+    mutateProvider.status >= 400,
+    mutateProvider,
+  );
+
+  // Edge Function authorization checks when Functions runtime is active.
+  for (const fnName of ["private-documents", "id-scans"]) {
+    const unauth = await httpJson(fnUrl(fnName), {
+      method: "POST",
+      headers: { apikey: ANON_KEY },
+      body: { action: fnName === "id-scans" ? "list-id-scans" : "list-documents" },
+    });
+    const artistCall = await httpJson(fnUrl(fnName), {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.artistA.token}` },
+      body: { action: fnName === "id-scans" ? "list-id-scans" : "list-documents" },
+    });
+    const suCall = await httpJson(fnUrl(fnName), {
+      method: "POST",
+      headers: { apikey: ANON_KEY, Authorization: `Bearer ${suToken}` },
+      body: { action: fnName === "id-scans" ? "list-id-scans" : "list-documents" },
+    });
+    check(
+      `Edge ${fnName} denies unauthenticated (401), artist (403), and platform su (403)`,
+      unauth.status === 401 && artistCall.status === 403 && suCall.status === 403,
+      { unauth, artistCall, suCall },
+    );
+  }
+  const suMediaList = await httpJson(fnUrl("media-storage"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${suToken}` },
+    body: { action: "list-media" },
+  });
+  check(
+    "V-06: Edge media-storage list-media denies platform su (403)",
+    suMediaList.status === 403,
+    suMediaList,
   );
   const crossUsage = await userRest(
     "GET",
@@ -4531,6 +4663,7 @@ async function main() {
         p_idempotency_key: `idem-${crypto.randomUUID()}`,
         p_expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
         p_replaces_media_id: null,
+        p_request_fingerprint: null,
         ...overrides,
       },
     });
@@ -4573,16 +4706,55 @@ async function main() {
     blocked(crossSessionsAB),
     crossSessionsAB,
   );
+  // V-06: platform su gets 0 rows from direct media_upload_sessions SELECT,
+  // but can read aggregate-only RPC summaries.
   const suSessions = await userRest(
     "GET",
     `media_upload_sessions?organization_id=eq.${enc(orgA)}&select=id,organization_id`,
     suToken,
   );
   check(
-    "platform admin can read any shop upload sessions",
-    suSessions.status === 200 && suSessions.data.length >= 1,
+    "V-06: platform admin cannot read media_upload_sessions rows directly",
+    blocked(suSessions),
     suSessions,
   );
+  const suSessionSummary = await userRest(
+    "POST",
+    "rpc/platform_storage_session_summary",
+    suToken,
+    { body: { p_organization_id: orgA } },
+  );
+  const adminSessionSummary = await userRest(
+    "POST",
+    "rpc/platform_storage_session_summary",
+    adminAToken,
+    { body: { p_organization_id: orgA } },
+  );
+  const suFailedSummary = await userRest(
+    "POST",
+    "rpc/platform_storage_failed_summary",
+    suToken,
+    { body: { p_limit: 10 } },
+  );
+  check(
+    "V-06: platform_storage_session_summary and failed_summary allow su and deny shop admin",
+    suSessionSummary.status === 200 &&
+      Array.isArray(suSessionSummary.data) &&
+      suSessionSummary.data.length >= 1 &&
+      adminSessionSummary.status >= 400 &&
+      suFailedSummary.status === 200,
+    { suSessionSummary, adminSessionSummary, suFailedSummary },
+  );
+  // Private document & ID-scan RPCs must never be executable by authenticated callers.
+  for (const rpcName of [
+    "document_reserve_upload",
+    "id_scan_reserve_upload",
+    "id_scan_begin_delete",
+    "document_begin_delete",
+  ]) {
+    const denied = await userRest("POST", `rpc/${rpcName}`, adminAToken, { body: {} });
+    check(`D11: authenticated cannot call service RPC ${rpcName}`, denied.status >= 400, denied);
+  }
   const usageAfterReserve = await serviceRows(
     "organization_storage_usage",
     `organization_id=eq.${enc(orgA)}&select=*`,
@@ -4606,11 +4778,52 @@ async function main() {
       Number(usageAfterDuplicate[0].storage_reserved_bytes) === 1200,
     { reserve1Duplicate, usageAfterDuplicate },
   );
+  const finalizeClaim1 = await serviceRest("POST", "rpc/media_begin_finalize", {
+    body: { p_session_id: reserve1.data.session_id, p_actor_id: users.adminA.id },
+  });
+  check(
+    "V-03: media_begin_finalize claims finalizing lock",
+    finalizeClaim1.status === 200 && finalizeClaim1.data?.status === "claimed" && Boolean(finalizeClaim1.data?.finalizing_token),
+    finalizeClaim1,
+  );
+  const abortLocked = await serviceRest("POST", "rpc/media_fail_upload", {
+    body: {
+      p_session_id: reserve1.data.session_id,
+      p_reason: "race test",
+      p_status: "cancelled",
+      p_finalizing_token: null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
+    },
+  });
+  check(
+    "V-03: abort is blocked while finalizing lock is held",
+    abortLocked.status === 200 && abortLocked.data?.status === "finalizing",
+    abortLocked,
+  );
+  const nullTokenFin = await serviceRest("POST", "rpc/media_finalize_upload", {
+    body: {
+      p_session_id: reserve1.data.session_id,
+      p_actual_size_bytes: 900,
+      p_actual_thumbnail_size_bytes: 180,
+      p_finalizing_token: null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
+    },
+  });
+  check(
+    "M2: media_finalize_upload rejects NULL finalizing_token while finalizing",
+    nullTokenFin.status === 200 && nullTokenFin.data?.status === "finalizing_token_mismatch",
+    nullTokenFin,
+  );
   const finalize1 = await serviceRest("POST", "rpc/media_finalize_upload", {
     body: {
       p_session_id: reserve1.data.session_id,
       p_actual_size_bytes: 900,
       p_actual_thumbnail_size_bytes: 180,
+      p_finalizing_token: finalizeClaim1.data?.finalizing_token ?? null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
     },
   });
   const usageAfterFinalize = await serviceRows(
@@ -4689,11 +4902,32 @@ async function main() {
     p_expected_size_bytes: 7000,
     p_expected_thumbnail_size_bytes: 920,
   });
+  const exactNullToken = await serviceRest("POST", "rpc/media_finalize_upload", {
+    body: {
+      p_session_id: reserveExact.data.session_id,
+      p_actual_size_bytes: 7000,
+      p_actual_thumbnail_size_bytes: 920,
+      p_finalizing_token: null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
+    },
+  });
+  check(
+    "M2: media_finalize_upload rejects NULL token on pending session",
+    exactNullToken.status === 200 && exactNullToken.data?.status === "invalid_state",
+    exactNullToken,
+  );
+  const exactClaim = await serviceRest("POST", "rpc/media_begin_finalize", {
+    body: { p_session_id: reserveExact.data.session_id, p_actor_id: users.adminA.id },
+  });
   const finalizeExact = await serviceRest("POST", "rpc/media_finalize_upload", {
     body: {
       p_session_id: reserveExact.data.session_id,
       p_actual_size_bytes: 7000,
       p_actual_thumbnail_size_bytes: 920,
+      p_finalizing_token: exactClaim.data?.finalizing_token ?? null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
     },
   });
   const usageAtExactQuota = await serviceRows(
@@ -4777,6 +5011,9 @@ async function main() {
       p_session_id: reserveA.data.session_id,
       p_reason: "security test cancel",
       p_status: "cancelled",
+      p_finalizing_token: null,
+      p_actor_id: users.adminA.id,
+      p_actor_role: "admin",
     },
   });
   const usageAfterFail = await serviceRows(
@@ -4873,10 +5110,143 @@ async function main() {
     prefer: "return=minimal",
   });
 
+  // -------------------------------------------------------------------------
+  // Migrations 41 & 42: core table RLS, composite FKs, trigger privileges,
+  // integration_settings admin-only SELECT, and disconnect-integration check.
+  // -------------------------------------------------------------------------
+  const m41ClientAId = crypto.randomUUID();
+  const m41ClientBId = crypto.randomUUID();
+  const m41ApptAId = crypto.randomUUID();
+  const m41CommAId = crypto.randomUUID();
+
+  const insClientA = await userRest("POST", "clients", users.artistA.token, {
+    body: { id: m41ClientAId, org_id: orgA, first_name: "Ada", last_name: "Test" },
+    prefer: "return=representation",
+  });
+  check(
+    "M41: artistA can INSERT client into own org (trigger executes with revoked EXECUTE)",
+    [200, 201].includes(insClientA.status),
+    insClientA,
+  );
+  const insClientB = await insertService("clients", {
+    id: m41ClientBId,
+    org_id: orgB,
+    first_name: "Bea",
+    last_name: "Other",
+  });
+  check("M41: service seeds orgB client", Boolean(insClientB));
+
+  const crossOrgApptFk = await userRest("POST", "appointments", users.adminA.token, {
+    body: { org_id: orgA, client_id: m41ClientBId, title: "Cross-org FK attempt" },
+    prefer: "return=representation",
+  });
+  check("M41: composite FK blocks orgA appointment referencing orgB client", crossOrgApptFk.status >= 400, crossOrgApptFk);
+
+  const insApptA = await userRest("POST", "appointments", users.artistA.token, {
+    body: { id: m41ApptAId, org_id: orgA, client_id: m41ClientAId, title: "Own-org Appt" },
+    prefer: "return=representation",
+  });
+  check(
+    "M41: artistA can INSERT own-org appointment (trigger executes with revoked EXECUTE)",
+    [200, 201].includes(insApptA.status),
+    insApptA,
+  );
+
+  const insCommA = await userRest("POST", "communications", users.artistA.token, {
+    body: {
+      id: m41CommAId,
+      org_id: orgA,
+      client_id: m41ClientAId,
+      type: "Email",
+      direction: "OUTBOUND",
+      content: "Test confirmation",
+      status: "PENDING",
+    },
+    prefer: "return=representation",
+  });
+  check(
+    "M41: artistA can INSERT pending outbound email communication (trigger executes)",
+    [200, 201].includes(insCommA.status),
+    insCommA,
+  );
+
+  // Cross-org isolation and su denial across clients, appointments, communications.
+  for (const [tbl, ownId, otherOrg] of [
+    ["clients", m41ClientAId, orgB],
+    ["appointments", m41ApptAId, orgB],
+    ["communications", m41CommAId, orgB],
+  ]) {
+    const adminBOther = await userRest("GET", `${tbl}?id=eq.${enc(ownId)}&select=id`, users.adminB.token);
+    const suRead = await userRest("GET", `${tbl}?id=eq.${enc(ownId)}&select=id`, users.su.token);
+    const softDel = await userRest("PATCH", `${tbl}?id=eq.${enc(ownId)}`, users.adminA.token, {
+      body: { is_deleted: true },
+      prefer: "return=representation",
+    });
+    const hardDel = await userRest("DELETE", `${tbl}?id=eq.${enc(ownId)}`, users.adminA.token);
+    const crossIns = await userRest("POST", tbl, users.adminA.token, {
+      body: { org_id: otherOrg },
+      prefer: "return=representation",
+    });
+    check(`M41: adminB sees 0 rows for orgA ${tbl}`, adminBOther.status === 200 && adminBOther.data.length === 0, adminBOther);
+    check(`M41: platform su sees 0 rows for orgA ${tbl}`, suRead.status === 200 && suRead.data.length === 0, suRead);
+    check(`M41: adminA can soft-delete own-org ${tbl}`, softDel.status === 200 && softDel.data?.[0]?.is_deleted === true, softDel);
+    check(`M41: adminA hard DELETE denied on ${tbl}`, hardDel.status >= 400, hardDel);
+    check(`M41: adminA cross-org INSERT denied on ${tbl}`, crossIns.status >= 400, crossIns);
+  }
+
+  // Migration 42: integration_settings + disconnect-integration Edge Function.
+  await insertService("integration_settings", {
+    org_id: orgA,
+    type: "smtp",
+    smtp_connected: true,
+    smtp_host: "smtp.example.com",
+    smtp_port: 587,
+    smtp_user: "shop-a@example.com",
+  });
+  await insertService("integration_settings", {
+    org_id: orgB,
+    type: "smtp",
+    smtp_connected: true,
+    smtp_host: "smtp.example.com",
+    smtp_port: 587,
+    smtp_user: "shop-b@example.com",
+  });
+  const intAdminA = await userRest("GET", "integration_settings?select=org_id,type,smtp_connected", users.adminA.token);
+  const intArtistA = await userRest("GET", "integration_settings?select=org_id", users.artistA.token);
+  const intSu = await userRest("GET", "integration_settings?select=org_id", users.su.token);
+  const intAdminAWrite = await userRest("PATCH", `integration_settings?org_id=eq.${enc(orgA)}`, users.adminA.token, {
+    body: { type: null },
+  });
+  check(
+    "M42: adminA reads only own org integration_settings",
+    intAdminA.status === 200 && intAdminA.data.length === 1 && intAdminA.data[0].org_id === orgA,
+    intAdminA,
+  );
+  check("M42: artistA sees 0 integration_settings rows", intArtistA.status === 200 && intArtistA.data.length === 0, intArtistA);
+  check("M42: platform su sees 0 integration_settings rows", intSu.status === 200 && intSu.data.length === 0, intSu);
+  check("M42: adminA cannot PATCH integration_settings directly", intAdminAWrite.status >= 400, intAdminAWrite);
+
+  const discRes = await httpJson(fnUrl("disconnect-integration"), {
+    method: "POST",
+    headers: { apikey: ANON_KEY, Authorization: `Bearer ${users.adminA.token}` },
+    body: { orgId: orgA },
+  });
+  const intAfterDisc = await serviceRows("integration_settings", `org_id=eq.${enc(orgA)}&select=type,smtp_connected,google_connected`);
+  check(
+    "M42: disconnect-integration succeeds without smtp_password column",
+    discRes.status === 200 && discRes.data?.success === true && intAfterDisc[0]?.type === null && intAfterDisc[0]?.smtp_connected === false,
+    { discRes, intAfterDisc },
+  );
+
   // Anonymous access stays blocked after the functions ran.
   for (const table of [
     "organizations",
     "settings",
+    "clients",
+    "appointments",
+    "communications",
+    "integration_settings",
+    "integration_secrets",
     "users",
     "requests",
     "crash_reports",
@@ -4887,6 +5257,12 @@ async function main() {
     "media_objects",
     "media_upload_sessions",
     "storage_audit_logs",
+    "client_documents",
+    "document_upload_sessions",
+    "document_audit_logs",
+    "client_id_scans",
+    "id_scan_upload_sessions",
+    "id_scan_audit_logs",
   ]) {
     const response = await anonRest("GET", `${table}?select=*`);
     check(

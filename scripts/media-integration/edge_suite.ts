@@ -69,10 +69,15 @@ const provider = new S3CompatibleStorageProvider("cloudflare_r2", {
   secretAccessKey: s3SecretKey,
   bucket: s3Bucket,
   endpoint: s3Endpoint,
+  bucketKey: "private_media",
 });
 const registry = {
   configured: true,
-  get: (type: string) => (type === "cloudflare_r2" ? provider : null),
+  get: (type: string, bucketKey?: string) => {
+    if (type !== "cloudflare_r2" && type !== "s3_compatible") return null;
+    if (!bucketKey || bucketKey === "private_media") return provider;
+    return null; // Never exposes private_document or id_scan buckets.
+  },
 };
 const handler = createMediaHandler({ store, providers: registry });
 
@@ -113,8 +118,8 @@ async function deletePrefix(prefix: string) {
 }
 
 async function resetDatabase() {
+  // storage_audit_logs is append-only (migration 36 trigger); never delete rows.
   await db.query(`
-    DELETE FROM public.storage_audit_logs;
     DELETE FROM public.media_upload_sessions;
     DELETE FROM public.media_objects;
     DELETE FROM public.organization_storage_usage;
@@ -284,7 +289,7 @@ try {
   );
 
   // -------------------------------------------------------------------------
-  // B. Happy path, real size accounting, signed URLs and downloads
+  // B. Happy path, exact Content-Length signing (V-05), signed URLs and downloads
   // -------------------------------------------------------------------------
   await resetOrg("org-a");
   const happyOriginal = webp(700);
@@ -292,15 +297,23 @@ try {
   const happy = await uploadAndFinalize(ARTIST_A, {
     original: happyOriginal,
     thumb: happyThumb,
-    declaredOriginal: 1000,
-    declaredThumb: 100,
+    declaredOriginal: 700,
+    declaredThumb: 60,
     filename: "../../evil/My Photo (final).webp",
   });
   check(
-    "request-upload and both presigned PUTs succeed",
-    happy.request.response.status === 200 && happy.putStatus.join(",") === "200,200",
+    "request-upload and both presigned PUTs succeed (exact signed Content-Length)",
+    happy.request.response.status === 200 && happy.putStatus.join(",") === "200,200" &&
+      happy.request.response.body.signedContentLengthBytes === 700 &&
+      happy.request.response.body.signedThumbnailContentLengthBytes === 60,
     brief({ request: happy.request.response, putStatus: happy.putStatus }),
   );
+  const mismatchPut = await putBytes(
+    String(happy.request.response.body.uploadUrl),
+    webp(710),
+    (happy.request.response.body.uploadHeaders as Record<string, string>) ?? { "Content-Type": "image/webp" },
+  );
+  check("V-05: presigned PUT rejects mismatched Content-Length at storage layer", mismatchPut === 403, `status=${mismatchPut}`);
   const happyReq = happy.request.response.body;
   const happyFin = happy.finalize;
   const mediaId = String(happyFin?.body.mediaId ?? "");
@@ -424,8 +437,8 @@ try {
   const replayRequest = await requestUpload(ARTIST_A, {
     original: happyOriginal,
     thumb: happyThumb,
-    declaredOriginal: 1000,
-    declaredThumb: 100,
+    declaredOriginal: 700,
+    declaredThumb: 60,
     idempotencyKey: happy.request.idempotencyKey,
   });
   check(
@@ -445,20 +458,22 @@ try {
       (await usage("org-a")).used === 760,
     brief(replayFinalize),
   );
-  // Security: a still-valid upload URL only ever writes to a staging key. Re-PUTing
-  // to it after finalize must not alter finalized objects or quota accounting.
-  const overWriteStatus = await putBytes(String(happyReq.uploadUrl), webp(2_000_000), happyReq.uploadHeaders);
+  // Security: V-05 blocks oversized re-PUT with 403, and even an exact-size re-PUT
+  // only writes to the staging key without altering finalized objects or quota.
+  const oversizeReuseStatus = await putBytes(String(happyReq.uploadUrl), webp(2_000_000), happyReq.uploadHeaders);
+  const overWriteStatus = await putBytes(String(happyReq.uploadUrl), webp(700), happyReq.uploadHeaders);
   const headAfterOverwrite = await provider.headObject(objectKey);
   const headThumbAfterOverwrite = await provider.headObject(thumbKey);
   const usageAfterOverwrite = await usage("org-a");
   check(
-    "reusing a still-valid upload URL after finalize cannot overwrite or grow the finalized object",
-    overWriteStatus === 200 &&
-      (await provider.headObject(happyStagingOriginal))?.contentLength === 2_000_000 &&
+    "reusing a still-valid upload URL rejects oversized PUT (403) and exact-size PUT cannot alter finalized media",
+    oversizeReuseStatus === 403 &&
+      overWriteStatus === 200 &&
+      (await provider.headObject(happyStagingOriginal))?.contentLength === 700 &&
       headAfterOverwrite?.contentLength === 700 && headAfterOverwrite?.contentType === "image/webp" &&
       headThumbAfterOverwrite?.contentLength === 60 &&
       usageAfterOverwrite.used === 760,
-    brief({ overWriteStatus, headAfterOverwrite, headThumbAfterOverwrite, usageAfterOverwrite }),
+    brief({ oversizeReuseStatus, overWriteStatus, headAfterOverwrite, headThumbAfterOverwrite, usageAfterOverwrite }),
   );
   const overwriteReconcile = await handler.handle(SU, {
     action: "admin-reconcile", orgId: "org-a", cleanupOrphans: true, graceHours: 0,
@@ -569,7 +584,7 @@ try {
     brief(partialFin),
   );
 
-  // Oversized thumbnail (declared small, actual > 1 MiB).
+  // Oversized thumbnail (V-05: signed Content-Length blocks > declared size at storage PUT).
   const oversizedReq = await requestUpload(ARTIST_A, {
     original: webp(100), thumb: webp(20), declaredOriginal: 100, declaredThumb: 20,
   });
@@ -579,8 +594,8 @@ try {
   await putBytes(String(oversizedBody.uploadUrl), webp(100), oversizedBody.uploadHeaders);
   const oversizedFin = await handler.handle(ARTIST_A, { action: "finalize-upload", sessionId: oversizedBody.sessionId });
   check(
-    "stored thumbnail larger than 1 MiB is rejected and both objects are deleted",
-    bigPut === 200 && oversizedFin.status === 413 && oversizedFin.body.code === "file_too_large" &&
+    "V-05: oversized thumbnail PUT (>1 MiB vs signed 20 bytes) is rejected by storage (403) and finalize releases reservation",
+    bigPut === 403 && oversizedFin.status === 409 && oversizedFin.body.code === "upload_not_found" &&
       (await provider.headObject(String(oversizedBody.objectKey))) === null &&
       (await provider.headObject(String(oversizedBody.thumbnailObjectKey))) === null &&
       (await usage("org-a")).reserved === 0,
@@ -610,24 +625,24 @@ try {
     brief(overReq.response),
   );
 
-  // Actual upload larger than reserved quota at finalize.
+  // V-05: Attempted upload larger than reserved/signed Content-Length is blocked at storage PUT.
   await resetOrg("org-a", 1000);
   const overFinalReq = await requestUpload(ARTIST_A, {
     original: webp(700), thumb: webp(400), declaredOriginal: 100, declaredThumb: 20,
   });
   const overFinalBody = overFinalReq.response.body;
-  await putBytes(String(overFinalBody.uploadUrl), webp(700), overFinalBody.uploadHeaders);
-  await putBytes(String(overFinalBody.thumbnailUploadUrl), webp(400), overFinalBody.thumbnailUploadHeaders);
+  const overOrigPut = await putBytes(String(overFinalBody.uploadUrl), webp(700), overFinalBody.uploadHeaders);
+  const overThumbPut = await putBytes(String(overFinalBody.thumbnailUploadUrl), webp(400), overFinalBody.thumbnailUploadHeaders);
   const overFinal = await handler.handle(ARTIST_A, { action: "finalize-upload", sessionId: overFinalBody.sessionId });
   const overFinalUsage = await usage("org-a");
   check(
-    "finalize rejects actual bytes above remaining quota, deletes objects and releases reservation",
-    overFinal.status === 409 && overFinal.body.code === "quota_exceeded" &&
-      overFinal.body.actualBytes === 1100 &&
+    "V-05: PUT larger than reserved/signed Content-Length is rejected (403) and finalize releases reservation",
+    overOrigPut === 403 && overThumbPut === 403 &&
+      overFinal.status === 409 && overFinal.body.code === "upload_not_found" &&
       (await provider.headObject(String(overFinalBody.objectKey))) === null &&
       (await provider.headObject(String(overFinalBody.thumbnailObjectKey))) === null &&
       overFinalUsage.used === 0 && overFinalUsage.reserved === 0,
-    brief({ overFinal, overFinalUsage }),
+    brief({ overOrigPut, overThumbPut, overFinal, overFinalUsage }),
   );
 
   // Two concurrent Edge requests competing for the remaining quota.
@@ -804,8 +819,15 @@ try {
   );
   const auditDelete = await db.query("SELECT count(*)::int AS n FROM public.storage_audit_logs WHERE organization_id = 'org-a' AND action = 'media_deleted' AND media_id = $1", [currentMediaId]);
   check("media deletion is written to the audit log", auditDelete.rows[0].n === 1, brief(auditDelete.rows[0]));
+  // M1: Hard-deleted media returns 404 (indistinguishable from missing / cross-org).
   const delAgain = await handler.handle(ARTIST_A, { action: "delete-media", mediaId: currentMediaId });
-  check("deleting already-deleted media is idempotent", delAgain.status === 200 && delAgain.body.alreadyDeleted === true && delAgain.body.releasedBytes === 0, brief(delAgain));
+  const delMissing = await handler.handle(ARTIST_A, { action: "delete-media", mediaId: crypto.randomUUID() });
+  check(
+    "M1: deleting already-deleted media returns 404 indistinguishable from missing media",
+    delAgain.status === 404 && delAgain.body.code === "media_not_found" &&
+      delAgain.status === delMissing.status && JSON.stringify(delAgain.body) === JSON.stringify(delMissing.body),
+    brief({ delAgain, delMissing }),
+  );
 
   // -------------------------------------------------------------------------
   // G. Cross-organization access prevention
@@ -831,12 +853,14 @@ try {
   const crossDownload = await handler.handle(ARTIST_B, { action: "get-download-url", mediaId: mediaAId });
   check("shop B cannot sign a download for shop A media", crossDownload.status === 404, brief(crossDownload));
   const crossDelete = await handler.handle(ARTIST_B, { action: "delete-media", mediaId: mediaAId });
+  const missingDeleteB = await handler.handle(ARTIST_B, { action: "delete-media", mediaId: crypto.randomUUID() });
   const usageAAfter = await usage("org-a");
   check(
-    "shop B cannot delete shop A media or change its quota accounting",
-    crossDelete.status === 404 && (await provider.headObject(keyA)) !== null &&
+    "shop B cannot delete shop A media, probe existence, or change its quota accounting",
+    crossDelete.status === 404 && JSON.stringify(crossDelete.body) === JSON.stringify(missingDeleteB.body) &&
+      (await provider.headObject(keyA)) !== null &&
       usageAAfter.used === usageABefore.used && usageAAfter.reserved === 0,
-    brief({ crossDelete, usageAAfter }),
+    brief({ crossDelete, missingDeleteB, usageAAfter }),
   );
 
   const pendingA = await requestUpload(ARTIST_A, { original: webp(200), thumb: webp(20), declaredOriginal: 200, declaredThumb: 20 });
@@ -894,6 +918,32 @@ try {
   // Non-platform admin cannot reconcile.
   const reconcileDenied = await handler.handle(ADMIN_A, { action: "admin-reconcile", orgId: "org-a" });
   check("shop admin cannot run reconciliation", reconcileDenied.status === 403 && reconcileDenied.body.code === "platform_admin_only", brief(reconcileDenied));
+
+  // V-06: Platform su is denied on content actions while retaining status + reconcile.
+  const suUploadDenied = await requestUpload(SU, { original: webp(40), thumb: webp(20) });
+  const suListDenied = await handler.handle(SU, { action: "list-media", limit: 10, offset: 0 });
+  const suDownloadDenied = await handler.handle(SU, { action: "get-download-url", mediaId: mediaAId });
+  const suDeleteDenied = await handler.handle(SU, { action: "delete-media", mediaId: mediaAId });
+  const suStatusAllowed = await statusFor(SU, { orgId: "org-a" });
+  check(
+    "V-06: platform su denied upload/list/download/delete but allowed storage-status",
+    suUploadDenied.response.status === 403 && suUploadDenied.response.body.code === "platform_admin_denied" &&
+      suListDenied.status === 403 && suListDenied.body.code === "platform_admin_denied" &&
+      suDownloadDenied.status === 403 && suDownloadDenied.body.code === "platform_admin_denied" &&
+      suDeleteDenied.status === 403 && suDeleteDenied.body.code === "platform_admin_denied" &&
+      suStatusAllowed.status === 200 && suStatusAllowed.body.organizationId === "org-a",
+    brief({ suUploadDenied: suUploadDenied.response, suListDenied, suDownloadDenied, suDeleteDenied, suStatusAllowed }),
+  );
+
+  // V-04: Another artist in the same shop cannot replace ARTIST_A's media.
+  const rivalArtistReplace = await requestUpload(ARTIST_A2, {
+    original: webp(100), thumb: webp(20), declaredOriginal: 100, declaredThumb: 20, replacesMediaId: mediaAId,
+  });
+  check(
+    "V-04: same-shop non-owner artist cannot replace another artist's media",
+    rivalArtistReplace.response.status === 403 && rivalArtistReplace.response.body.code === "replacement_not_allowed",
+    brief(rivalArtistReplace.response),
+  );
 
   // -------------------------------------------------------------------------
   // H. Orphan cleanup and reconciliation (PostgREST capped at 2 rows locally)
@@ -1016,15 +1066,16 @@ try {
   const requiredActions = [
     "upload_reserved",
     "upload_finalized",
-    "upload_rejected_quota",
     "upload_cancelled",
     "media_deleted",
     "media_replaced",
     "quota_updated",
     "reconcile_completed",
+    "download_url_issued",
+    "media_list_viewed",
   ];
   check(
-    "audit log records reservations, finalizes, quota rejections, cancellations, deletes, replacements, quota changes and reconciles",
+    "audit log records reservations, finalizes, cancellations, deletes, replacements, quota changes, reconciles, downloads and list views",
     requiredActions.every((action) => auditActions.has(action)),
     `missing: ${requiredActions.filter((action) => !auditActions.has(action)).join(",")}`,
   );

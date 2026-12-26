@@ -74,13 +74,20 @@ jobs:
           deno-version: v2.9.7
 
       - name: Run Deno alert tests
-        run: deno test --no-lock supabase/functions/report-crash/alerts_test.ts
+        run: deno test --no-lock --node-modules-dir=none supabase/functions/report-crash/alerts_test.ts
 
       - name: Run Deno media storage tests
-        run: deno test --no-lock supabase/functions/media-storage/
+        run: deno test --no-lock --node-modules-dir=none supabase/functions/media-storage/
+
+      - name: Run Deno private storage and broker tests
+        run: |
+          deno test --allow-read --allow-net --no-lock --node-modules-dir=none supabase/functions/shared/storage/ supabase/functions/private-documents/ supabase/functions/id-scans/ supabase/functions/broker-audit-writer/
+          deno test --allow-read --no-lock --node-modules-dir=none --config workers/r2-signing-broker/deno.json workers/r2-signing-broker/src/
 
       - name: Deno type check Edge Functions
-        run: deno check --no-lock supabase/functions/media-storage/index.ts supabase/functions/claim-shop-request/index.ts
+        run: |
+          deno check --no-lock --node-modules-dir=none supabase/functions/shared/storage/broker_provider.ts supabase/functions/shared/storage/broker_routing.ts supabase/functions/media-storage/index.ts supabase/functions/private-documents/index.ts supabase/functions/id-scans/index.ts supabase/functions/broker-audit-writer/index.ts supabase/functions/report-crash/index.ts supabase/functions/claim-shop-request/index.ts
+          deno check --no-lock --node-modules-dir=none --config workers/r2-signing-broker/deno.json workers/r2-signing-broker/src/index.ts workers/r2-signing-broker/src/broker.ts workers/r2-signing-broker/src/audit.ts workers/r2-signing-broker/src/durable_objects.ts
 
   supabase:
     name: Supabase security checks
@@ -97,6 +104,9 @@ jobs:
 
       - name: Check Auth redirect allowlist
         run: npm run test:auth-redirects
+
+      - name: Run V-12 broker preflight tests
+        run: node --test scripts/v12-broker-preflight_test.mjs
 
       - name: Run local Supabase security checks
         run: npm run test:supabase:local

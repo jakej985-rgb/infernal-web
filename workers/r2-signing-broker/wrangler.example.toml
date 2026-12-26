@@ -1,0 +1,40 @@
+# Example configuration ONLY — DO NOT DEPLOY without explicit operator approval.
+# Provision zero real credentials in git. Replace placeholders via Wrangler secrets.
+
+name = "infernal-r2-signing-broker"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Direct R2 bindings (no S3 secret keys needed for Worker-side HEAD/GET/COPY/DELETE/LIST).
+[[r2_buckets]]
+binding = "BUCKET_MEDIA"
+bucket_name = "REPLACE_ME_INFERNAL_MEDIA_STAGING"
+
+[[r2_buckets]]
+binding = "BUCKET_DOCS"
+bucket_name = "REPLACE_ME_INFERNAL_DOCS_STAGING"
+
+[[r2_buckets]]
+binding = "BUCKET_ID_SCANS"
+bucket_name = "REPLACE_ME_INFERNAL_ID_SCANS_STAGING"
+
+# Durable Object for strongly consistent nonce replay protection (required in production;
+# Workers KV is eventually consistent and MUST NOT be used for replay rejection).
+[[durable_objects.bindings]]
+name = "NONCE_GUARD"
+class_name = "NonceGuardDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["NonceGuardDurableObject"]
+
+# Required encrypted Wrangler secrets (set out-of-band, NEVER in Supabase Deno.env):
+#   wrangler secret put BROKER_HMAC_KEYS_JSON
+#   (Optional if issuing direct S3 presigned URLs instead of Worker capability URLs:)
+#   wrangler secret put R2_MEDIA_SIGNING_KEY_ID
+#   wrangler secret put R2_MEDIA_SIGNING_SECRET
+#   wrangler secret put R2_DOCS_SIGNING_KEY_ID
+#   wrangler secret put R2_DOCS_SIGNING_SECRET
+#   wrangler secret put R2_ID_SCANS_SIGNING_KEY_ID
+#   wrangler secret put R2_ID_SCANS_SIGNING_SECRET

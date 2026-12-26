@@ -1,6 +1,6 @@
-// Storage access contract used by the media-storage request handler. The
-// production implementation talks to Supabase with the service role; tests
-// use an in-memory implementation.
+// Storage access contract used by the media-storage request handler.
+
+import type { StorageClass } from "../shared/storage/routing.ts";
 
 export type CallerProfile = {
   id: string;
@@ -19,7 +19,11 @@ export type StorageProviderRow = {
   id: string;
   organizationId: string;
   providerType: string;
+  storageClass?: StorageClass;
+  bucketKey?: string;
   isActive: boolean;
+  allowNewUploads?: boolean;
+  decommissionedAt?: string | null;
   configuration: Record<string, unknown>;
 };
 
@@ -38,6 +42,9 @@ export type MediaRow = {
   organizationId: string;
   uploadedBy: string | null;
   providerId: string | null;
+  providerType?: string;
+  storageClass?: StorageClass;
+  bucketKey?: string;
   objectKey: string;
   originalFilename: string;
   contentType: string;
@@ -58,6 +65,9 @@ export type SessionRow = {
   organizationId: string;
   userId: string;
   providerId: string | null;
+  providerType?: string;
+  storageClass?: StorageClass;
+  bucketKey?: string;
   mediaId: string;
   replacesMediaId: string | null;
   objectKey: string;
@@ -72,8 +82,10 @@ export type SessionRow = {
   actualSizeBytes: number | null;
   actualThumbnailSizeBytes: number | null;
   status: string;
+  finalizingToken?: string | null;
   failureReason: string | null;
   idempotencyKey: string | null;
+  requestFingerprint?: string | null;
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
@@ -97,6 +109,7 @@ export type ReserveInput = {
   width: number | null;
   height: number | null;
   idempotencyKey: string;
+  requestFingerprint?: string | null;
   expiresAt: string;
   replacesMediaId: string | null;
 };
@@ -123,25 +136,42 @@ export type MediaSizeEntry = {
   fileSizeBytes: number;
   thumbnailObjectKey: string | null;
   thumbnailSizeBytes: number;
+  bucketKey?: string;
+  providerType?: string;
 };
 
 export interface MediaStore {
   getCallerProfile(userId: string): Promise<CallerProfile | null>;
   getOrganization(orgId: string): Promise<OrganizationRow | null>;
-  getActiveProvider(orgId: string): Promise<StorageProviderRow | null>;
+  getActiveProvider(orgId: string, storageClass?: StorageClass): Promise<StorageProviderRow | null>;
+  getProviderById?(orgId: string, providerId: string): Promise<StorageProviderRow | null>;
+  listOrgProviders?(orgId: string): Promise<StorageProviderRow[]>;
+  verifyEntityOwnership?(
+    orgId: string,
+    category: "client_photo" | "appointment_image" | "artist_portfolio",
+    entityId: string,
+  ): Promise<boolean>;
   getUsage(orgId: string): Promise<UsageRow | null>;
   countMedia(orgId: string): Promise<number>;
   reserveUpload(input: ReserveInput): Promise<Record<string, unknown>>;
   getUploadSession(sessionId: string): Promise<SessionRow | null>;
+  beginFinalize?(sessionId: string, actorId: string): Promise<Record<string, unknown>>;
+  releaseFinalizeLock?(sessionId: string, finalizingToken: string): Promise<Record<string, unknown>>;
   finalizeUpload(
     sessionId: string,
     actualSizeBytes: number,
     actualThumbnailSizeBytes: number,
+    finalizingToken?: string | null,
+    actorId?: string | null,
+    actorRole?: string | null,
   ): Promise<Record<string, unknown>>;
   failUpload(
     sessionId: string,
     reason: string,
     status: "failed" | "cancelled",
+    finalizingToken?: string | null,
+    actorId?: string | null,
+    actorRole?: string | null,
   ): Promise<Record<string, unknown>>;
   getMedia(mediaId: string): Promise<MediaRow | null>;
   listMedia(orgId: string, options: ListMediaOptions): Promise<MediaRow[]>;
@@ -153,7 +183,9 @@ export interface MediaStore {
   ): Promise<Record<string, unknown>>;
   reconcileUsage(orgId: string): Promise<Record<string, unknown>>;
   expireSessions(orgId: string): Promise<number>;
-  listActiveObjectKeys(orgId: string): Promise<string[]>;
-  listMediaObjectSizes(orgId: string): Promise<MediaSizeEntry[]>;
+  listActiveObjectKeys(orgId: string, bucketKey?: string): Promise<string[]>;
+  listMediaObjectSizes(orgId: string, bucketKey?: string): Promise<MediaSizeEntry[]>;
   logAudit(entry: AuditEntry): Promise<void>;
+  /** Fail-closed audit write used before issuing download URLs (V-11). */
+  logAuditOrThrow?(entry: AuditEntry): Promise<void>;
 }

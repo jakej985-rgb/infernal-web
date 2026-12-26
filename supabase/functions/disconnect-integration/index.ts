@@ -1,64 +1,88 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  buildIntegrationCorsHeaders,
+  isAuthorizedShopCaller,
+  isOriginAllowed,
+  isSafeOrgId,
+  parseAllowedOrigins,
+  safeJsonResponse,
+  SECURITY_RESPONSE_HEADERS,
+} from "../shared/integration_security.ts";
 
 serve(async (req: Request) => {
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
+  const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "POST, OPTIONS");
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (!isOriginAllowed(req, allowedOrigins)) {
+      return safeJsonResponse(403, { error: "Origin not allowed." });
+    }
+    return new Response("ok", { headers: { ...corsHeaders, ...SECURITY_RESPONSE_HEADERS } });
+  }
+  if (req.method !== "POST") {
+    return safeJsonResponse(405, { error: "Method not allowed." }, corsHeaders);
+  }
+  if (!isOriginAllowed(req, allowedOrigins)) {
+    return safeJsonResponse(403, { error: "Origin not allowed." });
   }
 
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Missing Authorization header." }, corsHeaders);
     }
 
-    // Authenticate user
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      { global: { headers: { Authorization: authHeader } } }
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return safeJsonResponse(503, { error: "Service configuration is incomplete." }, corsHeaders);
+    }
+
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Unauthorized." }, corsHeaders);
     }
 
-    const { orgId } = await req.json();
-    if (!orgId) {
-      return new Response(JSON.stringify({ error: "Missing orgId" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return safeJsonResponse(400, { error: "Invalid request body." }, corsHeaders);
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return safeJsonResponse(400, { error: "Invalid JSON body." }, corsHeaders);
     }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
-    );
+    const orgId = body.orgId;
+    if (!isSafeOrgId(orgId)) {
+      return safeJsonResponse(400, { error: "Missing or invalid orgId." }, corsHeaders);
+    }
 
-    // Delete secrets
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const { data: callerProfile, error: profileError } = await supabaseAdmin
+      .from("users")
+      .select("org_id, role, is_deleted")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+      return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
+    }
+
     const { error: secretsError } = await supabaseAdmin
       .from("integration_secrets")
       .delete()
       .eq("org_id", orgId);
-
     if (secretsError) {
-      throw new Error(`Failed to delete integration secrets: ${secretsError.message}`);
+      throw new Error("secret_delete_failed");
     }
 
-    // Reset settings
     const { error: settingsError } = await supabaseAdmin
       .from("integration_settings")
       .upsert({
@@ -71,21 +95,15 @@ serve(async (req: Request) => {
         smtp_host: null,
         smtp_port: 587,
         smtp_user: null,
-        smtp_password: null,
         updated_at: new Date().toISOString(),
       });
-
     if (settingsError) {
-      throw new Error(`Failed to reset settings: ${settingsError.message}`);
+      throw new Error("settings_reset_failed");
     }
 
-    return new Response(JSON.stringify({ success: true }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (error: any) {
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return safeJsonResponse(200, { success: true }, corsHeaders);
+  } catch (error) {
+    console.error("disconnect-integration failed:", error instanceof Error ? error.name : "unknown_error");
+    return safeJsonResponse(500, { error: "Failed to disconnect integration." }, corsHeaders);
   }
 });
