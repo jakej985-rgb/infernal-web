@@ -208,7 +208,8 @@ class _ShopStorageUsageSectionState
   Widget build(BuildContext context) {
     final storageAsync = ref.watch(platformShopStorageProvider(widget.shopId));
     final details = storageAsync.value;
-    final showPill = details != null && details.hasUsageRecord;
+    final showPill =
+        details != null && details.schemaAvailable && details.hasUsageRecord;
     return NeonPlate(
       color: InfernalColors.arcane,
       padding: const EdgeInsets.all(InfernalSpacing.md),
@@ -257,6 +258,27 @@ class _ShopStorageUsageSectionState
               ],
             ),
             data: (details) {
+              if (!details.schemaAvailable) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      details.unavailableReason ??
+                          defaultStorageSchemaUnavailableMessage,
+                      style: const TextStyle(
+                        color: InfernalColors.textSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: InfernalSpacing.sm),
+                    OutlinedButton(
+                      key: const ValueKey('shop-storage-retry'),
+                      onPressed: _busy == null ? _refresh : null,
+                      child: const Text('RETRY'),
+                    ),
+                  ],
+                );
+              }
               if (!details.hasUsageRecord) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
