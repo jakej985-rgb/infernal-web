@@ -145,7 +145,14 @@ export function buildObjectKeys(input: {
       };
     }
     case "appointment_image": {
-      const appointmentId = validateEntityId(input.entityId, true);
+      const appointmentId = validateEntityId(input.entityId, false);
+      if (appointmentId === null) {
+        return {
+          objectKey: `${base}/stencils/${mediaId}.webp`,
+          thumbnailObjectKey: `${base}/stencils/${mediaId}_thumb.webp`,
+          entityId: null,
+        };
+      }
       return {
         objectKey: `${base}/appointments/${appointmentId}/${mediaId}.webp`,
         thumbnailObjectKey: `${base}/appointments/${appointmentId}/${mediaId}_thumb.webp`,
@@ -282,7 +289,7 @@ export function parseRequestUploadPayload(
 
   const entityId = validateEntityId(
     payload.entityId,
-    category === "client_photo" || category === "appointment_image",
+    category === "client_photo",
   );
   if (category === "portfolio" && entityId !== null) {
     throw new ApiError(400, "entity_id_not_allowed", "Portfolio images cannot specify a record ID.");

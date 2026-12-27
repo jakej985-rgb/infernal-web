@@ -36,6 +36,8 @@ abstract class MediaStorageProvider {
     MediaVariant variant = MediaVariant.original,
   });
 
+  Future<void> tagMedia(String mediaId, {String? entityId});
+
   Future<void> deleteMedia(String mediaId);
 }
 
@@ -230,6 +232,15 @@ class EdgeMediaStorageProvider implements MediaStorageProvider {
   }
 
   @override
+  Future<void> tagMedia(String mediaId, {String? entityId}) async {
+    final trimmed = entityId?.trim();
+    await _call('tag-media', {
+      'mediaId': mediaId,
+      'entityId': (trimmed == null || trimmed.isEmpty) ? null : trimmed,
+    });
+  }
+
+  @override
   Future<void> deleteMedia(String mediaId) async {
     await _call('delete-media', {'mediaId': mediaId});
   }
@@ -373,6 +384,11 @@ class MediaStorageService {
   }) async {
     final provider = await _provider();
     return provider.getDownloadUrl(mediaId, variant: variant);
+  }
+
+  Future<void> tagMedia(String mediaId, {String? entityId}) async {
+    final provider = await _provider();
+    return provider.tagMedia(mediaId, entityId: entityId);
   }
 
   Future<void> deleteMedia(String mediaId) async {

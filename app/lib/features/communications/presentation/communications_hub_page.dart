@@ -17,12 +17,14 @@ class CommunicationsHubPage extends ConsumerStatefulWidget {
 }
 
 class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
+  final TextEditingController _subjectController = TextEditingController();
   final TextEditingController _messageController = TextEditingController();
   domain.Client? _selectedClient;
   String _selectedType = 'SMS';
 
   @override
   void dispose() {
+    _subjectController.dispose();
     _messageController.dispose();
     super.dispose();
   }
@@ -31,6 +33,9 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
     if (_messageController.text.isEmpty) return;
 
     final content = _messageController.text;
+    final subject = _selectedType == 'Email'
+        ? _subjectController.text.trim()
+        : '';
     final clientName = _selectedClient != null
         ? '${_selectedClient!.firstName} ${_selectedClient!.lastName}'
         : 'Unknown Soul';
@@ -41,6 +46,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
       clientName: clientName,
       type: _selectedType,
       direction: 'OUTBOUND',
+      subject: subject,
       content: content,
       sentAt: DateTime.now(),
       status: _selectedType == 'Email' ? 'PENDING' : 'SENT',
@@ -49,6 +55,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
     await ref
         .read(communicationsServiceProvider.notifier)
         .sendCommunication(ritual);
+    _subjectController.clear();
     _messageController.clear();
     setState(() {
       _selectedClient = null;
@@ -163,6 +170,17 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
                         ],
                       ),
                       const SizedBox(height: 4),
+                      if (ritual.subject.isNotEmpty) ...[
+                        Text(
+                          ritual.subject,
+                          style: const TextStyle(
+                            color: InfernalColors.textPrimary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                      ],
                       Text(
                         ritual.content,
                         style: const TextStyle(
@@ -245,8 +263,38 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
         color: InfernalColors.surface,
         border: Border(top: BorderSide(color: InfernalColors.divider)),
       ),
-      child: Row(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
+          if (_selectedType == 'Email') ...[
+            TextField(
+              key: const ValueKey('comm-email-subject'),
+              controller: _subjectController,
+              maxLength: 200,
+              decoration: InputDecoration(
+                hintText: 'Subject (optional)',
+                counterText: '',
+                hintStyle: const TextStyle(color: InfernalColors.textMuted),
+                filled: true,
+                fillColor: InfernalColors.background,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(InfernalRadius.pill),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+              ),
+              style: const TextStyle(
+                color: InfernalColors.textPrimary,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+          ],
+          Row(
+            children: [
           IconButton(
             icon: const Icon(
               Icons.person_add_outlined,
@@ -304,6 +352,8 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
           IconButton(
             icon: const Icon(Icons.send, color: InfernalColors.arcane),
             onPressed: _sendInvocation,
+          ),
+            ],
           ),
         ],
       ),

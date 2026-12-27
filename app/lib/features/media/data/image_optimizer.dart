@@ -32,11 +32,13 @@ class ImageOptimizer {
   });
 
   /// Client photos stay a little smaller (1600 px) to save shop storage; all
-  /// other categories use up to 2560 px on the long edge.
+  /// other categories (including stencils) use up to 2560 px on the long edge.
   int _maxDimensionFor(MediaCategory category) {
     return switch (category) {
-      MediaCategory.clientPhoto || MediaCategory.appointmentImage => 1600,
-      MediaCategory.portfolio || MediaCategory.artistPortfolio => maxDimension,
+      MediaCategory.clientPhoto => 1600,
+      MediaCategory.appointmentImage ||
+      MediaCategory.portfolio ||
+      MediaCategory.artistPortfolio => maxDimension,
     };
   }
 
