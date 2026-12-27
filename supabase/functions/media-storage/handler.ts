@@ -17,6 +17,7 @@
 //   * Cross-provider cleanup on replacement & per-bucket reconcile (V-14).
 
 import {
+  isAllowedNewUploadBinding,
   resolveProviderForExistingObject,
   resolveProviderForNewUpload,
 } from "../shared/storage/routing.ts";
@@ -1188,18 +1189,36 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     const objectCount = await store.countMedia(targetOrg);
     const providerRow = await store.getActiveProvider(targetOrg, "private_media");
     const portfolioRow = await store.getActiveProvider(targetOrg, "portfolio");
+    const portfolioRoute = toRouteRow(portfolioRow, "portfolio");
+    const portfolioExternalReady = Boolean(
+      portfolioRoute &&
+        !portfolioRoute.decommissionedAt &&
+        portfolioRoute.isActive &&
+        portfolioRoute.allowNewUploads &&
+        isAllowedNewUploadBinding("portfolio", portfolioRoute.providerType, portfolioRoute.bucketKey) &&
+        (deps.isProviderConfigured
+          ? deps.isProviderConfigured({
+            providerType: portfolioRoute.providerType,
+            bucketKey: portfolioRoute.bucketKey,
+            organizationId: targetOrg,
+            storageClass: "portfolio",
+          })
+          : Boolean(deps.providers.get(portfolioRoute.providerType, portfolioRoute.bucketKey))),
+    );
     const remaining = Math.max(0, usage.quotaBytes - usage.usedBytes - usage.reservedBytes);
-    const primaryType = providerRow?.providerType ?? portfolioRow?.providerType ?? "cloudflare_r2";
-    const primaryBucketKey = providerRow?.bucketKey ?? portfolioRow?.bucketKey ?? "private_media";
-    const primaryClass: StorageClass = providerRow ? "private_media" : "portfolio";
-    const providerConfigured = deps.isProviderConfigured
-      ? deps.isProviderConfigured({
-        providerType: primaryType,
-        bucketKey: primaryBucketKey,
-        organizationId: targetOrg,
-        storageClass: primaryClass,
-      })
-      : Boolean(deps.providers.get(primaryType, primaryBucketKey));
+    const primaryType = providerRow?.providerType ?? "cloudflare_r2";
+    const primaryBucketKey = providerRow?.bucketKey ?? "private_media";
+    const primaryClass: StorageClass = "private_media";
+    const providerConfigured = Boolean(
+      providerRow && (deps.isProviderConfigured
+        ? deps.isProviderConfigured({
+          providerType: primaryType,
+          bucketKey: primaryBucketKey,
+          organizationId: targetOrg,
+          storageClass: primaryClass,
+        })
+        : Boolean(deps.providers.get(primaryType, primaryBucketKey))),
+    );
     return {
       status: 200,
       body: {
@@ -1216,6 +1235,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
         objectCount,
         providerType: primaryType,
         providerConfigured,
+        portfolioExternalRequired: true,
+        portfolioProviderConfigured: portfolioExternalReady,
       },
     };
   }

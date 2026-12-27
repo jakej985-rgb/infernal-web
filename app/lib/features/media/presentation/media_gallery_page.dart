@@ -231,7 +231,7 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
                         const SizedBox(height: InfernalSpacing.xs),
                         Text(
                           filter == null
-                              ? 'Upload your first portfolio image with the button above. Previously viewed media stays available offline.'
+                              ? 'Upload a client photo or appointment image with the button above. Portfolio images require an external storage provider.'
                               : 'Choose another category filter or upload a new image.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
@@ -1071,6 +1071,19 @@ class _MediaDetailSheetState extends ConsumerState<_MediaDetailSheet> {
       );
       return;
     }
+    if (widget.media.mediaCategory.requiresExternalProvider &&
+        (status == null ||
+            (status.portfolioExternalRequired &&
+                !status.portfolioProviderConfigured))) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Portfolio images require an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage).',
+          ),
+        ),
+      );
+      return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1430,10 +1443,18 @@ class _UploadSheet extends ConsumerStatefulWidget {
 }
 
 class _UploadSheetState extends ConsumerState<_UploadSheet> {
-  MediaCategory _category = MediaCategory.portfolio;
+  MediaCategory _category = MediaCategory.clientPhoto;
   final TextEditingController _entityController = TextEditingController();
   String? _error;
   bool _picking = false;
+
+  bool get _portfolioBlocked {
+    if (!_category.requiresExternalProvider) return false;
+    final status = ref.read(mediaStorageStatusProvider).value;
+    if (status == null) return true;
+    return status.portfolioExternalRequired &&
+        !status.portfolioProviderConfigured;
+  }
 
   @override
   void dispose() {
@@ -1443,6 +1464,13 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
 
   Future<void> _pickAndQueue() async {
     if (_picking) return;
+    if (_portfolioBlocked) {
+      setState(
+        () => _error =
+            'Connect an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage) before uploading portfolio images.',
+      );
+      return;
+    }
     final entityId = _entityController.text.trim();
     if (_category.requiresEntityId && entityId.isEmpty) {
       setState(
@@ -1496,6 +1524,12 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   @override
   Widget build(BuildContext context) {
     final entityLabel = _category.entityLabel;
+    final status = ref.watch(mediaStorageStatusProvider).value;
+    final portfolioBlocked =
+        _category.requiresExternalProvider &&
+        (status == null ||
+            (status.portfolioExternalRequired &&
+                !status.portfolioProviderConfigured));
     return Padding(
       padding: EdgeInsets.only(
         left: InfernalSpacing.md,
@@ -1557,10 +1591,47 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                 ),
               ),
             ],
+            if (portfolioBlocked) ...[
+              const SizedBox(height: InfernalSpacing.md),
+              Container(
+                key: const ValueKey('portfolio-external-required-notice'),
+                padding: const EdgeInsets.all(InfernalSpacing.sm),
+                decoration: BoxDecoration(
+                  color: InfernalColors.warning.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: InfernalColors.warning.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.cloud_off_outlined,
+                      color: InfernalColors.warning,
+                      size: 18,
+                    ),
+                    SizedBox(width: InfernalSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        'Portfolio images require an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage). Platform R2 storage is disabled for portfolio images.',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 12,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: InfernalSpacing.md),
-            const Text(
-              'Images are resized and converted to WebP on this device. The best quality copy (up to 2560 px, max 15 MB) and a small grid thumbnail are stored privately for your shop.',
-              style: TextStyle(
+            Text(
+              portfolioBlocked
+                  ? 'External provider connections are not configured for this shop yet. Client photos and appointment images can still be uploaded privately.'
+                  : 'Images are resized and converted to WebP on this device. The best quality copy (up to 2560 px, max 15 MB) and a small grid thumbnail are stored privately for your shop.',
+              style: const TextStyle(
                 color: InfernalColors.textSecondary,
                 fontSize: 12,
                 height: 1.4,
@@ -1600,7 +1671,9 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                 const SizedBox(width: InfernalSpacing.sm),
                 ElevatedButton.icon(
                   key: const ValueKey('upload-pick-button'),
-                  onPressed: _picking ? null : _pickAndQueue,
+                  onPressed: (_picking || portfolioBlocked)
+                      ? null
+                      : _pickAndQueue,
                   icon: _picking
                       ? const SizedBox(
                           width: 16,

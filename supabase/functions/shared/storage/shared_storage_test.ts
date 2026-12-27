@@ -12,6 +12,7 @@ import {
 } from "./file_validation.ts";
 import {
   isAllowedClassBinding,
+  isAllowedNewUploadBinding,
   resolveProviderForExistingObject,
   resolveProviderForNewUpload,
 } from "./routing.ts";
@@ -51,15 +52,43 @@ function makeRegistry(keys: string[]): BucketRegistry {
 }
 
 Deno.test("storage-class routing matrix prevents sensitive classes from misrouting", () => {
-  assertEquals(isAllowedClassBinding("portfolio", "external_image", "portfolio_external"), true);
+  assertEquals(isAllowedClassBinding("portfolio", "google_drive", "portfolio_external"), true);
+  assertEquals(isAllowedClassBinding("portfolio", "onedrive", "ext_portfolio_ms"), true);
+  assertEquals(isAllowedClassBinding("portfolio", "s3_compatible", "ext_portfolio_shop"), true);
+  assertEquals(isAllowedClassBinding("portfolio", "external_image", "portfolio_external"), false);
+  // Existing legacy portfolio objects on platform R2 remain readable...
   assertEquals(isAllowedClassBinding("portfolio", "cloudflare_r2", "private_media"), true);
+  // ...but NEW portfolio uploads may never route to platform R2.
+  assertEquals(isAllowedNewUploadBinding("portfolio", "cloudflare_r2", "private_media"), false);
+  assertEquals(isAllowedNewUploadBinding("portfolio", "cloudflare_r2", "r2_media_alt"), false);
+  assertEquals(isAllowedNewUploadBinding("portfolio", "google_drive", "portfolio_external"), true);
+  assertEquals(isAllowedNewUploadBinding("portfolio", "onedrive", "ext_portfolio_ms"), true);
+  assertEquals(isAllowedNewUploadBinding("portfolio", "s3_compatible", "ext_portfolio_shop"), true);
   assertEquals(isAllowedClassBinding("private_media", "cloudflare_r2", "private_media"), true);
-  assertEquals(isAllowedClassBinding("private_media", "external_image", "portfolio_external"), false);
+  assertEquals(isAllowedClassBinding("private_media", "google_drive", "portfolio_external"), false);
   assertEquals(isAllowedClassBinding("private_document", "cloudflare_r2", "private_document"), true);
   assertEquals(isAllowedClassBinding("private_document", "cloudflare_r2", "private_media"), false);
   assertEquals(isAllowedClassBinding("id_scan", "cloudflare_r2", "id_scan"), true);
   assertEquals(isAllowedClassBinding("id_scan", "cloudflare_r2", "private_document"), false);
-  assertEquals(isAllowedClassBinding("id_scan", "external_image", "portfolio_external"), false);
+  assertEquals(isAllowedClassBinding("id_scan", "google_drive", "portfolio_external"), false);
+
+  const registry = makeRegistry(["private_media"]);
+  const r2PortfolioRow: StorageProviderRowLike = {
+    id: "prov-port",
+    organizationId: "org-1",
+    providerType: "cloudflare_r2",
+    storageClass: "portfolio",
+    bucketKey: "private_media",
+    isActive: true,
+    allowNewUploads: true,
+    decommissionedAt: null,
+  };
+  const blocked = resolveProviderForNewUpload(registry, r2PortfolioRow, "portfolio");
+  assertEquals(blocked.ok, false);
+  if (!blocked.ok) {
+    assertEquals(blocked.status, 403);
+    assertEquals(blocked.code, "external_provider_required");
+  }
 });
 
 Deno.test("resolveProviderForExistingObject resolves draining provider and rejects cross-org mismatch", () => {
