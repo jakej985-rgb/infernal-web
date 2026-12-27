@@ -221,16 +221,7 @@ class IntegrationService {
     if (resolvedOrgId == 'tester') {
       // Treat placeholder 'tester' org as unresolved during cold boot:
       // stay loading without issuing REST queries or Realtime subscriptions.
-      late final StreamController<IntegrationConfig> pending;
-      pending = StreamController<IntegrationConfig>(
-        onCancel: () {
-          if (!pending.isClosed) {
-            return pending.close();
-          }
-          return null;
-        },
-      );
-      return pending.stream;
+      return pendingOrgStream<IntegrationConfig>();
     }
 
     final fetcher = _fetchConfig ?? _defaultFetch;

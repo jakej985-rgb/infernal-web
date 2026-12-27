@@ -67,8 +67,9 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
     final prefs = ref.watch(sharedPreferencesProvider);
     final settingsService = ref.watch(settingsServiceProvider);
 
-    // Platform admins without an assigned shop do not bind to a shop cache or stream.
-    if (orgId.isEmpty) {
+    // Unauthenticated cold boot ('tester') and shop-less platform admins ('')
+    // do not bind to a shop cache or open a settings stream.
+    if (isUnresolvedOrgId(orgId)) {
       return const ShopSettings();
     }
 
