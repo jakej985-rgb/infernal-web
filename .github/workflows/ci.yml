@@ -105,6 +105,12 @@ jobs:
       - name: Check Auth redirect allowlist
         run: npm run test:auth-redirects
 
+      - name: Check Vercel CSP policy
+        run: npm run test:csp
+
+      - name: Run build version resolver tests
+        run: npm run test:version
+
       - name: Run V-12 broker preflight tests
         run: node --test scripts/v12-broker-preflight_test.mjs
 
