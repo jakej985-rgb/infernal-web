@@ -544,7 +544,44 @@ class _StorageManagementPageState extends ConsumerState<StorageManagementPage> {
             ),
           ],
         ),
-        data: (snapshot) => RefreshIndicator(
+        data: (snapshot) => !snapshot.schemaAvailable
+            ? ListView(
+                padding: const EdgeInsets.all(InfernalSpacing.md),
+                children: [
+                  NeonPlate(
+                    color: InfernalColors.textMuted,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'R2 STORAGE NOT ENABLED',
+                          style: TextStyle(
+                            color: InfernalColors.textPrimary,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                        const SizedBox(height: InfernalSpacing.sm),
+                        Text(
+                          snapshot.unavailableReason ??
+                              defaultStorageSchemaUnavailableMessage,
+                          style: const TextStyle(
+                            color: InfernalColors.textSecondary,
+                          ),
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _refresh,
+                            child: const Text('RETRY'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              )
+            : RefreshIndicator(
           color: InfernalColors.blood,
           backgroundColor: InfernalColors.surface,
           onRefresh: _refresh,

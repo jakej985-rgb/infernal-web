@@ -21,12 +21,23 @@ class DashboardPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authServiceProvider).value;
+    final authAsync = ref.watch(authServiceProvider);
+    final authState = authAsync.value;
     final currentUser = authState?.maybeWhen(
       authenticated: (user) => user,
       orElse: () => null,
     );
-    final isPlatformAdmin = currentUser?.role == UserRole.su;
+    // Avoid mounting shop dashboard providers before authentication resolves
+    // (prevents cold-boot flashes and unauthenticated PostgREST queries).
+    if (authAsync.isLoading || currentUser == null) {
+      return const Scaffold(
+        backgroundColor: InfernalColors.background,
+        body: Center(
+          child: CircularProgressIndicator(color: InfernalColors.blood),
+        ),
+      );
+    }
+    final isPlatformAdmin = currentUser.role == UserRole.su;
     final canViewDocs = RolePermissions.canAccessPrivateDocuments(currentUser);
     if (isPlatformAdmin) {
       return const PlatformDashboardPage();
