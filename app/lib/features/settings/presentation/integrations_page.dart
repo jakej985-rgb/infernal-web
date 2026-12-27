@@ -333,11 +333,42 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
               const SizedBox(height: InfernalSpacing.md),
               const Divider(color: InfernalColors.border, height: 1),
               const SizedBox(height: InfernalSpacing.md),
-              if (activeType == 'smtp') ...[
+              if (activeType == 'smtp' && _showSmtpForm) ...[
+                const Text(
+                  'Re-enter the SMTP password to test or update settings. '
+                  'Stored passwords are never sent back to the browser.',
+                  style: TextStyle(color: InfernalColors.textMuted, fontSize: 11, height: 1.35),
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
+                _buildSmtpForm(),
+              ] else if (activeType == 'smtp') ...[
                 _buildGatewayInfo('Server Host', config.smtp.host),
                 _buildGatewayInfo('Port', config.smtp.port.toString()),
                 _buildGatewayInfo('Authentication', config.smtp.user),
                 const SizedBox(height: InfernalSpacing.md),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('smtp-update-test-button'),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: InfernalColors.arcane, width: 0.5),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(Icons.tune, color: InfernalColors.textPrimary, size: 16),
+                    label: const Text(
+                      'UPDATE / TEST SMTP',
+                      style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5),
+                    ),
+                    onPressed: () {
+                      _hostController.text = config.smtp.host;
+                      _portController.text = config.smtp.port.toString();
+                      _userController.text = config.smtp.user;
+                      _passwordController.clear();
+                      setState(() => _showSmtpForm = true);
+                    },
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(

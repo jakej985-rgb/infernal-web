@@ -1033,11 +1033,54 @@ class _MediaDetailSheetState extends ConsumerState<_MediaDetailSheet> {
   late Future<Uint8List> _originalFuture;
   bool _deleting = false;
   bool _replacing = false;
+  bool _tagging = false;
+  String? _taggedEntityId;
 
   @override
   void initState() {
     super.initState();
+    _taggedEntityId = widget.media.entityId;
     _originalFuture = _loadOriginal();
+  }
+
+  Future<void> _tagAppointment() async {
+    if (_tagging || _deleting || _replacing) return;
+    final result = await showDialog<String?>(
+      context: context,
+      builder: (_) => _TagAppointmentDialog(initialValue: _taggedEntityId ?? ''),
+    );
+    if (result == null || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _tagging = true);
+    try {
+      final nextId = result.isEmpty ? null : result;
+      await ref
+          .read(mediaStorageServiceProvider)
+          .tagMedia(widget.media.id, entityId: nextId);
+      ref.invalidate(mediaListProvider);
+      if (!mounted) return;
+      setState(() {
+        _taggedEntityId = nextId;
+        _tagging = false;
+      });
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            nextId == null
+                ? 'Stencil untagged from appointment.'
+                : 'Stencil tagged to $nextId.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _tagging = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not update tag: ${_friendlyError(error)}'),
+        ),
+      );
+    }
   }
 
   Future<Uint8List> _loadOriginal() async {
@@ -1344,14 +1387,42 @@ class _MediaDetailSheetState extends ConsumerState<_MediaDetailSheet> {
                   label: 'Dimensions',
                   value: '${media.width} × ${media.height}',
                 ),
-              if (media.entityId != null)
-                _DetailRow(label: 'Linked ID', value: media.entityId!),
+              if (_taggedEntityId != null ||
+                  media.mediaCategory == MediaCategory.appointmentImage)
+                _DetailRow(
+                  label: 'Appointment',
+                  value: _taggedEntityId ?? 'Untagged',
+                ),
               if (created != null)
                 _DetailRow(
                   label: 'Uploaded',
                   value: DateFormat('MMM d, y · h:mm a').format(created),
                 ),
               const SizedBox(height: InfernalSpacing.md),
+              if (media.mediaCategory == MediaCategory.appointmentImage) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('tag-media-button'),
+                    onPressed: (_deleting || _replacing || _tagging)
+                        ? null
+                        : _tagAppointment,
+                    icon: _tagging
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.label_outline),
+                    label: Text(
+                      _taggedEntityId == null
+                          ? 'TAG APPOINTMENT'
+                          : 'CHANGE APPOINTMENT TAG',
+                    ),
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -1497,9 +1568,11 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
             bytes: picked.bytes,
             fileName: picked.name,
             category: _category,
-            // Portfolio ignores the hidden entity field; do not send a stale
-            // value typed under another category.
-            entityId: _category.requiresEntityId ? entityId : null,
+            // Portfolio ignores the hidden entity field; optional stencil IDs
+            // are forwarded only when non-empty.
+            entityId: (_category.supportsEntityId && entityId.isNotEmpty)
+                ? entityId
+                : null,
           );
       if (!mounted) return;
       navigator.pop();
@@ -1587,6 +1660,8 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                   labelText: entityLabel,
                   helperText: _category.requiresEntityId
                       ? 'Required for ${_category.label.toLowerCase()}.'
+                      : _category == MediaCategory.appointmentImage
+                      ? 'Leave empty to upload now and tag to an appointment later.'
                       : 'Leave empty to file under your own artist ID.',
                 ),
               ),
@@ -1688,6 +1763,61 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TagAppointmentDialog extends StatefulWidget {
+  const _TagAppointmentDialog({required this.initialValue});
+
+  final String initialValue;
+
+  @override
+  State<_TagAppointmentDialog> createState() => _TagAppointmentDialogState();
+}
+
+class _TagAppointmentDialogState extends State<_TagAppointmentDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.text = widget.initialValue;
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'TAG APPOINTMENT',
+        style: TextStyle(color: InfernalColors.textPrimary, letterSpacing: 2),
+      ),
+      content: TextField(
+        key: const ValueKey('tag-appointment-input'),
+        controller: _ctrl,
+        decoration: const InputDecoration(
+          labelText: 'Appointment ID',
+          helperText: 'Leave blank to untag this stencil.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('tag-appointment-save'),
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: const Text('SAVE'),
+        ),
+      ],
     );
   }
 }

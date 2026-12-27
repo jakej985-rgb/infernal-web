@@ -44,8 +44,12 @@ enum MediaCategory {
   final String wireValue;
   final String label;
 
-  /// Client photos and appointment images must be linked to an entity.
-  bool get requiresEntityId =>
+  /// Client photos require a record ID; stencils may be uploaded untagged and
+  /// tagged to an appointment later.
+  bool get requiresEntityId => this == MediaCategory.clientPhoto;
+
+  /// Whether the upload sheet should show the entity ID field.
+  bool get supportsEntityId =>
       this == MediaCategory.clientPhoto ||
       this == MediaCategory.appointmentImage;
 
@@ -57,7 +61,7 @@ enum MediaCategory {
 
   String get entityLabel => switch (this) {
     MediaCategory.clientPhoto => 'Client ID',
-    MediaCategory.appointmentImage => 'Appointment ID',
+    MediaCategory.appointmentImage => 'Appointment ID (optional)',
     _ => 'Artist ID (optional)',
   };
 

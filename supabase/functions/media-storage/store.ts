@@ -175,6 +175,11 @@ export interface MediaStore {
   ): Promise<Record<string, unknown>>;
   getMedia(mediaId: string): Promise<MediaRow | null>;
   listMedia(orgId: string, options: ListMediaOptions): Promise<MediaRow[]>;
+  updateMediaEntity?(
+    mediaId: string,
+    orgId: string,
+    entityId: string | null,
+  ): Promise<MediaRow | null>;
   deleteRecord(
     mediaId: string,
     orgId: string,

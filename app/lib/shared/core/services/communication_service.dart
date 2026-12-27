@@ -50,6 +50,7 @@ class CommunicationService {
       clientUuid = _idMapper.getUuid('client', ritual.clientId!);
     }
 
+    final cleanSubject = ritual.subject.trim();
     await client.from('communications').insert({
       'id': uuidVal,
       'org_id': _orgId,
@@ -57,6 +58,7 @@ class CommunicationService {
       'client_name': ritual.clientName,
       'type': ritual.type,
       'direction': ritual.direction,
+      if (cleanSubject.isNotEmpty) 'subject': cleanSubject,
       'content': ritual.content,
       'sent_at': DateTime.now().toUtc().toIso8601String(),
       'status': ritual.status,
@@ -94,6 +96,7 @@ class CommunicationService {
     final clientName = row['client_name'] as String? ?? '';
     final type = row['type'] as String? ?? 'SMS';
     final direction = row['direction'] as String? ?? 'OUTBOUND';
+    final subject = row['subject'] as String? ?? '';
     final content = row['content'] as String? ?? '';
 
     final sentAtStr = row['sent_at'] as String;
@@ -110,6 +113,7 @@ class CommunicationService {
       clientName: clientName,
       type: type,
       direction: direction,
+      subject: subject,
       content: content,
       sentAt: sentAt,
       status: status,
