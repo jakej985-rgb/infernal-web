@@ -8,6 +8,7 @@ import 'package:image/image.dart' as img;
 import 'package:infernal_ink_steel/features/media/data/media_edge_api.dart';
 import 'package:infernal_ink_steel/features/media/data/media_image_picker.dart';
 import 'package:infernal_ink_steel/features/media/data/media_providers.dart';
+import 'package:infernal_ink_steel/features/media/data/portfolio_storage_service.dart';
 import 'package:infernal_ink_steel/features/media/data/upload_queue_controller.dart';
 import 'package:infernal_ink_steel/features/media/data/upload_transport.dart';
 import 'package:infernal_ink_steel/features/media/domain/media_models.dart';
@@ -130,11 +131,80 @@ class _FakeImagePicker implements MediaImagePicker {
   }
 }
 
+class _FakePortfolioEdgeApi implements PortfolioEdgeApi {
+  _FakePortfolioEdgeApi({
+    this.connected = false,
+    List<Map<String, dynamic>>? items,
+    Uint8List? imageBytes,
+  }) : items = items ?? [],
+       imageBytes = imageBytes ?? _sampleWebP();
+
+  bool connected;
+  final List<Map<String, dynamic>> items;
+  final Uint8List imageBytes;
+  final List<String> actions = [];
+  final List<Map<String, dynamic>> bodies = [];
+
+  @override
+  Future<Map<String, dynamic>> invoke(
+    String action,
+    Map<String, dynamic> body,
+  ) async {
+    actions.add(action);
+    bodies.add(body);
+    switch (action) {
+      case 'status':
+        return {
+          'status': 'ok',
+          'connected': connected,
+          'providerType': connected ? 's3_compatible' : null,
+          'accountLabel': connected ? 'shop-bucket (acct.r2.cloudflarestorage.com)' : null,
+          'availableOAuth': {'googleDrive': false, 'onedrive': false},
+        };
+      case 'list':
+        return {'status': 'ok', 'items': items};
+      case 'upload':
+        final item = {
+          'id': 'p-new',
+          'organizationId': 'shop-a',
+          'uploadedBy': 'user-1',
+          'providerType': 's3_compatible',
+          'originalFilename': body['filename'],
+          'contentType': 'image/webp',
+          'fileSizeBytes': 123,
+          'title': body['title'],
+          'createdAt': '2026-12-27T20:00:00.000Z',
+        };
+        items.add(item);
+        return {'status': 'ok', 'item': item};
+      case 'get-image':
+        return {
+          'status': 'ok',
+          'contentType': 'image/webp',
+          'dataBase64': base64Encode(imageBytes),
+        };
+      case 'delete':
+        items.removeWhere((e) => e['id'] == body['itemId']);
+        return {'status': 'ok', 'deleted': true};
+      default:
+        return {'status': 'ok'};
+    }
+  }
+
+  @override
+  Future<String> startOAuth({
+    required String provider,
+    required String orgId,
+    required String redirectUrl,
+  }) async => 'https://oauth.example/start';
+}
+
 Future<void> _pumpGallery(
   WidgetTester tester, {
   required SharedPreferences prefs,
   required _FakeEdgeApi api,
   required _FakeTransport transport,
+  _FakePortfolioEdgeApi? portfolioApi,
   MemoryUploadQueueStore? store,
   _FakeImagePicker? picker,
   int pageSize = 50,
@@ -149,6 +219,9 @@ Future<void> _pumpGallery(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         mediaEdgeApiProvider.overrideWithValue(api),
+        portfolioEdgeApiProvider.overrideWithValue(
+          portfolioApi ?? _FakePortfolioEdgeApi(),
+        ),
         uploadTransportProvider.overrideWithValue(transport),
         uploadQueueStoreProvider.overrideWithValue(
           store ?? MemoryUploadQueueStore(),
@@ -993,6 +1066,55 @@ void main() {
       findsWidgets,
     );
   });
+
+  testWidgets(
+    'connected external portfolio enables Portfolio upload and renders external items',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final picker = _FakeImagePicker()
+        ..result = PickedMediaImage(name: 'dragon.png', bytes: _samplePng());
+      final api = _FakeEdgeApi((action, body) {
+        switch (action) {
+          case 'storage-status':
+            return _statusJson();
+          case 'list-media':
+            return {'status': 'ok', 'media': []};
+          default:
+            return {'status': 'ok'};
+        }
+      });
+      final portfolioApi = _FakePortfolioEdgeApi(connected: true);
+
+      await _pumpGallery(
+        tester,
+        prefs: prefs,
+        api: api,
+        portfolioApi: portfolioApi,
+        transport: _FakeTransport(),
+        picker: picker,
+      );
+
+      expect(find.textContaining('PORTFOLIO READY'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('media-upload-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('upload-category')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Portfolio').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('portfolio-external-required-notice')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('upload-pick-button')));
+      await tester.pumpAndSettle();
+
+      // Must route exclusively through portfolio-storage, never media-storage request-upload.
+      expect(portfolioApi.actions.contains('upload'), isTrue);
+      expect(api.actions.contains('request-upload'), isFalse);
+      expect(find.text('dragon'), findsOneWidget);
+    },
+  );
 }
 
 /// Builds the store key used by [MemoryUploadQueueStore] for one image file.

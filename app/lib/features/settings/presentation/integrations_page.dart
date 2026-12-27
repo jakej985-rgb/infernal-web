@@ -4,6 +4,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/core/services/integration_service.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import 'portfolio_storage_section.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
   const IntegrationsPage({super.key});
@@ -206,6 +207,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                 ),
               ),
             ),
+            const PortfolioStorageSection(),
           ],
         ),
       ),
