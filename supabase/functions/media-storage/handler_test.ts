@@ -638,6 +638,14 @@ class MemoryMediaStore implements MediaStore {
     return rows.slice(options.offset, options.offset + options.limit).map((row) => ({ ...row }));
   }
 
+  async updateMediaEntity(mediaId: string, orgId: string, entityId: string | null) {
+    const row = this.media.get(mediaId);
+    if (!row || row.organizationId !== orgId) return null;
+    const updated = { ...row, entityId };
+    this.media.set(mediaId, updated);
+    return { ...updated };
+  }
+
   async deleteRecord(mediaId: string, orgId: string, actorId: string, actorRole: string) {
     const usage = this.usages.get(orgId);
     if (!usage) return { status: "organization_missing" };
@@ -961,6 +969,33 @@ Deno.test("upload request returns signed PUT authorizations with server-built ke
   const usage = await h.store.getUsage(h.orgOne);
   assertEquals(usage?.reservedBytes, 160);
   assertEquals(usage?.usedBytes, 0);
+});
+
+Deno.test("stencils allow untagged upload and tagging or untagging later", async () => {
+  const h = createHarness();
+  const { request, finalize } = await h.uploadAndFinalize("artist-a", {
+    category: "appointment_image",
+    entityId: undefined,
+  });
+  assertEquals(request.status, 200);
+  const mediaId = String(finalize?.body.mediaId);
+  assertEquals(request.body.objectKey, `shops/shop-one/stencils/${mediaId}.webp`);
+
+  // Cross-org artist cannot tag another shop's stencil.
+  const cross = await h.call("artist-b", { action: "tag-media", mediaId, entityId: "appt-1" });
+  assertEquals(cross.status, 404);
+
+  // Uploader can tag and clear later.
+  const tagged = await h.call("artist-a", { action: "tag-media", mediaId, entityId: "appt-42" });
+  assertEquals(tagged.status, 200);
+  assertEquals(tagged.body.entityId, "appt-42");
+  const untagged = await h.call("artist-a", { action: "tag-media", mediaId, entityId: null });
+  assertEquals(untagged.status, 200);
+  assertEquals(untagged.body.entityId, null);
+
+  // Platform admin cannot tag shop media.
+  const su = await h.call("platform-admin", { action: "tag-media", mediaId, entityId: "appt-9" });
+  assertEquals(su.status, 403);
 });
 
 Deno.test("client photo and appointment uploads require and use an entity id", async () => {

@@ -12,6 +12,7 @@ abstract class CommunicationRitual with _$CommunicationRitual {
     required String clientName,
     required String type, // SMS, Email, Ritual
     required String direction, // INBOUND, OUTBOUND
+    @Default('') String subject,
     required String content,
     required DateTime sentAt,
     @Default('SENT') String status, // PENDING, SENT, FAILED

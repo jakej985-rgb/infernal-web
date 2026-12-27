@@ -106,6 +106,7 @@ const DOWNLOAD_ALLOWED_KEYS = new Set(["action", "mediaId", "variant"]);
 const LIST_ALLOWED_KEYS = new Set(["action", "category", "entityId", "limit", "offset"]);
 const STATUS_ALLOWED_KEYS = new Set(["action", "orgId"]);
 const DELETE_ALLOWED_KEYS = new Set(["action", "mediaId"]);
+const TAG_ALLOWED_KEYS = new Set(["action", "mediaId", "entityId"]);
 const RECONCILE_ALLOWED_KEYS = new Set(["action", "orgId", "cleanupOrphans", "graceHours"]);
 
 function toNum(value: unknown, fallback = 0): number {
@@ -1241,6 +1242,72 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
     };
   }
 
+  async function handleTagMedia(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
+    assertAllowedMediaKeys(body, TAG_ALLOWED_KEYS);
+    if (isPlatformAdminCaller(caller)) {
+      return fail(403, "platform_admin_denied", "Platform admins cannot modify shop media.");
+    }
+    if (!caller.orgId) {
+      return fail(403, "organization_missing", "Your account is not linked to a shop.");
+    }
+    if (!isUuid(body.mediaId)) {
+      return fail(400, "invalid_media_id", "Media ID is not valid.");
+    }
+    const mediaId = String(body.mediaId).trim().toLowerCase();
+    const media = await store.getMedia(mediaId);
+    if (!media || !canAccessMediaContent(caller, media.organizationId)) {
+      return fail(404, "media_not_found", "Media not found.");
+    }
+    if (!canDeleteMedia(caller, media)) {
+      return fail(403, "not_allowed", "Only the uploader or a shop admin can tag this media.");
+    }
+    if (media.mediaCategory !== "appointment_image") {
+      return fail(400, "category_not_taggable", "Only stencils can be tagged to an appointment.");
+    }
+    const rawEntity = body.entityId;
+    let nextEntityId: string | null = null;
+    if (rawEntity !== undefined && rawEntity !== null && String(rawEntity).trim() !== "") {
+      if (typeof rawEntity !== "string") {
+        return fail(400, "invalid_entity_id", "Appointment ID is not valid.");
+      }
+      const trimmed = rawEntity.trim();
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(trimmed)) {
+        return fail(400, "invalid_entity_id", "Appointment ID is not valid.");
+      }
+      if (store.verifyEntityOwnership) {
+        const owned = await store.verifyEntityOwnership(media.organizationId, "appointment_image", trimmed);
+        if (!owned) {
+          return fail(404, "entity_not_found", "Referenced appointment was not found in this shop.");
+        }
+      }
+      nextEntityId = trimmed;
+    }
+    if (!store.updateMediaEntity) {
+      return fail(501, "tag_not_supported", "Tagging is not supported by this storage store.");
+    }
+    const updated = await store.updateMediaEntity(media.id, media.organizationId, nextEntityId);
+    if (!updated) {
+      return fail(404, "media_not_found", "Media not found.");
+    }
+    await store.logAudit({
+      organizationId: media.organizationId,
+      actorId: caller.id,
+      actorRole: caller.role,
+      action: "media_tagged",
+      mediaId: media.id,
+      objectKey: media.objectKey,
+      details: { entity_id: nextEntityId },
+    });
+    return {
+      status: 200,
+      body: {
+        status: "ok",
+        mediaId: updated.id,
+        entityId: updated.entityId,
+      },
+    };
+  }
+
   async function handleDeleteMedia(caller: CallerLike, body: Record<string, unknown>): Promise<HandlerResult> {
     assertAllowedMediaKeys(body, DELETE_ALLOWED_KEYS);
     if (isPlatformAdminCaller(caller)) {
@@ -1647,6 +1714,8 @@ export function createMediaHandler(deps: MediaHandlerDeps) {
           return await handleListMedia(caller, body);
         case "storage-status":
           return await handleStorageStatus(caller, body);
+        case "tag-media":
+          return await handleTagMedia(caller, body);
         case "delete-media":
           return await handleDeleteMedia(caller, body);
         case "admin-reconcile":

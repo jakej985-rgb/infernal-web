@@ -835,6 +835,116 @@ void main() {
     },
   );
 
+  testWidgets('untagged stencil upload omits entityId and supports tag/untag', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final picker = _FakeImagePicker()
+      ..result = PickedMediaImage(name: 'stencil.png', bytes: _samplePng());
+    final api = _FakeEdgeApi((action, body) {
+      switch (action) {
+        case 'storage-status':
+          return _statusJson();
+        case 'list-media':
+          return {
+            'status': 'ok',
+            'media': [
+              _mediaJson(
+                id: 's1',
+                name: 'stencil.webp',
+                category: 'appointment_image',
+              ),
+            ],
+          };
+        case 'request-upload':
+          return {
+            'status': 'ok',
+            'sessionId': 'session-stencil-untagged',
+            'mediaId': '00000000-0000-4000-8000-000000000031',
+            'uploadUrl': 'https://r2.test/put/untagged/original',
+            'uploadHeaders': {'Content-Type': 'image/webp'},
+            'thumbnailUploadUrl': 'https://r2.test/put/untagged/thumbnail',
+            'thumbnailUploadHeaders': {'Content-Type': 'image/webp'},
+            'mediaCategory': body['category'],
+          };
+        case 'finalize-upload':
+          return {
+            'status': 'uploaded',
+            'mediaId': '00000000-0000-4000-8000-000000000031',
+            'fileSizeBytes': 20,
+            'thumbnailSizeBytes': 20,
+            'totalSizeBytes': 40,
+            'alreadyFinalized': false,
+          };
+        case 'get-download-url':
+          throw const StorageException(
+            code: 'network_error',
+            message: 'Offline preview skipped in test.',
+          );
+        case 'tag-media':
+          return {
+            'status': 'ok',
+            'mediaId': body['mediaId'],
+            'entityId': body['entityId'],
+          };
+        default:
+          return {'status': 'ok'};
+      }
+    });
+
+    await _pumpGallery(
+      tester,
+      prefs: prefs,
+      api: api,
+      transport: _FakeTransport(),
+      picker: picker,
+    );
+
+    // Upload a stencil with blank Appointment ID — entityId is omitted.
+    await tester.tap(find.byKey(const ValueKey('media-upload-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('upload-category')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Stencils').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('upload-pick-button')));
+    await tester.pumpAndSettle();
+    final uploadReq = api.lastBodyFor('request-upload');
+    expect(uploadReq['category'], 'appointment_image');
+    expect(uploadReq.containsKey('entityId'), isFalse);
+
+    // Open stencil detail sheet, tag an appointment, then untag it.
+    await tester.tap(find.byKey(const ValueKey('media-tile-s1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Untagged'), findsOneWidget);
+    final tagBtn = find.byKey(const ValueKey('tag-media-button'));
+    await tester.ensureVisible(tagBtn);
+    await tester.tap(tagBtn);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('tag-appointment-input')),
+      '  appt-999  ',
+    );
+    await tester.tap(find.byKey(const ValueKey('tag-appointment-save')));
+    await tester.pumpAndSettle();
+    expect(api.lastBodyFor('tag-media')['mediaId'], 's1');
+    expect(api.lastBodyFor('tag-media')['entityId'], 'appt-999');
+    expect(find.text('appt-999'), findsOneWidget);
+
+    await tester.ensureVisible(tagBtn);
+    await tester.tap(tagBtn);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('tag-appointment-input')),
+      '',
+    );
+    await tester.tap(find.byKey(const ValueKey('tag-appointment-save')));
+    await tester.pumpAndSettle();
+    expect(api.lastBodyFor('tag-media')['entityId'], isNull);
+    expect(find.text('Untagged'), findsOneWidget);
+  });
+
   testWidgets('replacement uploads are blocked when uploads are disabled', (
     tester,
   ) async {
