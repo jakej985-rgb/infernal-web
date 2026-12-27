@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:infernal_ink_steel/features/admin/data/platform_admin_providers.dart';
+import 'package:infernal_ink_steel/features/admin/data/shop_storage_models.dart';
+import 'package:infernal_ink_steel/features/admin/data/storage_admin_providers.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/platform_shop_detail_page.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/platform_shops_page.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
@@ -32,9 +34,22 @@ class _FakeAuthService extends AuthService {
   }
 }
 
+class _FakeShopStorageActions extends StorageAdminActions {
+  _FakeShopStorageActions({this.details});
+
+  final ShopStorageDetails? details;
+  int fetchCount = 0;
+
+  @override
+  Future<ShopStorageDetails> fetchShopStorage(String orgId) async {
+    fetchCount++;
+    return details ?? ShopStorageDetails(orgId: orgId, hasUsageRecord: false);
+  }
+}
+
 class _FakeShopActions extends PlatformShopActions {
   _FakeShopActions([Map<String, PlatformShopSettings>? initial])
-      : settings = {...?initial};
+    : settings = {...?initial};
 
   final Map<String, PlatformShopSettings> settings;
   final List<({String userId, String role, bool isDeleted})> userUpdates = [];
@@ -67,30 +82,22 @@ class _FakeShopActions extends PlatformShopActions {
 }
 
 Finder _inUserCard(String name, String text) => find.descendant(
-      of: find
-          .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
-          .first,
-      matching: find.text(text),
-    );
+  of: find
+      .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
+      .first,
+  matching: find.text(text),
+);
 
 Finder _inShopCard(String name, String text) => find.descendant(
-      of: find
-          .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
-          .first,
-      matching: find.text(text),
-    );
+  of: find
+      .ancestor(of: find.text(name), matching: find.byType(NeonPlate))
+      .first,
+  matching: find.text(text),
+);
 
 final _shops = [
-  PlatformShop(
-    id: 'mystic',
-    name: 'Mystic',
-    createdAt: DateTime(2026, 1, 2),
-  ),
-  PlatformShop(
-    id: 'test-shop',
-    name: 'TEST',
-    createdAt: DateTime(2026, 1, 1),
-  ),
+  PlatformShop(id: 'mystic', name: 'Mystic', createdAt: DateTime(2026, 1, 2)),
+  PlatformShop(id: 'test-shop', name: 'TEST', createdAt: DateTime(2026, 1, 1)),
 ];
 
 final _twoAdminUsers = [
@@ -151,7 +158,9 @@ Future<void> _pumpPage(
   Set<String> failingDbStats = const {},
   Future<PlatformShopDbStats> Function(String shopId)? loadDbStats,
   UserRole role = UserRole.su,
+  _FakeShopStorageActions? storageActions,
 }) async {
+  final storage = storageActions ?? _FakeShopStorageActions();
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.resetPhysicalSize);
@@ -173,6 +182,7 @@ Future<void> _pumpPage(
           if (loader != null) return loader(shopId);
           return dbStatsByShop[shopId] ?? const PlatformShopDbStats();
         }),
+        storageAdminActionsProvider.overrideWithValue(storage),
       ],
       child: const MaterialApp(home: PlatformShopsPage()),
     ),
@@ -201,16 +211,9 @@ Future<void> _selectShopSort(WidgetTester tester, String label) async {
 
 void main() {
   testWidgets('blocks non platform admins', (tester) async {
-    await _pumpPage(
-      tester,
-      actions: _FakeShopActions(),
-      role: UserRole.admin,
-    );
+    await _pumpPage(tester, actions: _FakeShopActions(), role: UserRole.admin);
 
-    expect(
-      find.text('ACCESS DENIED: PLATFORM ADMIN ONLY'),
-      findsOneWidget,
-    );
+    expect(find.text('ACCESS DENIED: PLATFORM ADMIN ONLY'), findsOneWidget);
     expect(find.text('Mystic'), findsNothing);
   });
 
@@ -232,10 +235,7 @@ void main() {
       dbStatsByShop: {
         'mystic': PlatformShopDbStats(
           tables: [
-            PlatformShopTableStats(
-              tableName: 'appointments',
-              rowCount: 0,
-            ),
+            PlatformShopTableStats(tableName: 'appointments', rowCount: 0),
             PlatformShopTableStats(
               tableName: 'clients',
               rowCount: 5,
@@ -306,7 +306,67 @@ void main() {
     expect(find.text('3 rows · 1 deleted'), findsOneWidget);
     expect(find.text('5 MB'), findsOneWidget);
     expect(find.text('No activity'), findsOneWidget);
+
+    // R2 storage usage section sits below database usage.
+    expect(find.text('DATABASE USAGE'), findsOneWidget);
+    expect(find.text('R2 STORAGE USAGE'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('R2 STORAGE USAGE')).dy,
+      greaterThan(tester.getTopLeft(find.text('DATABASE USAGE')).dy),
+    );
+    expect(
+      find.text('No R2 storage record found for this shop yet.'),
+      findsOneWidget,
+    );
   });
+
+  testWidgets(
+    'shows live R2 storage usage on Shop Details and refreshes it with the page',
+    (tester) async {
+      const gib = 1024 * 1024 * 1024;
+      final storageActions = _FakeShopStorageActions(
+        details: ShopStorageDetails(
+          orgId: 'mystic',
+          quotaBytes: 5 * gib,
+          usedBytes: gib,
+          reservedBytes: 512 * 1024 * 1024,
+          categories: const ShopStorageCategoryBreakdown(
+            portfolioBytes: gib,
+            portfolioCount: 1,
+            mediaItemCount: 1,
+          ),
+          pendingUploadCount: 1,
+        ),
+      );
+      await _pumpPage(
+        tester,
+        actions: _FakeShopActions(),
+        usersByShop: {'mystic': _mysticUsers},
+        storageActions: storageActions,
+      );
+
+      await tester.tap(find.text('Mystic'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SHOP DETAILS'), findsOneWidget);
+      expect(find.text('R2 STORAGE USAGE'), findsOneWidget);
+      expect(find.text('1 GB / 5 GB'), findsOneWidget);
+      expect(find.text('Database-accounted finalized media'), findsOneWidget);
+      expect(find.text('20% used'), findsOneWidget);
+      expect(find.text('512 MB reserved'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('shop-storage-change-quota')),
+        findsOneWidget,
+      );
+      expect(storageActions.fetchCount, 1);
+
+      // Page refresh reloads the PostgreSQL-backed card without triggering R2.
+      await tester.tap(find.byTooltip('Refresh'));
+      await tester.pumpAndSettle();
+      expect(storageActions.fetchCount, 2);
+      expect(find.text('1 GB / 5 GB'), findsOneWidget);
+    },
+  );
 
   testWidgets('sorts shops by total database size in both directions', (
     tester,
@@ -455,9 +515,7 @@ void main() {
     expect(_inShopCard('TEST', 'Database size: 0 B'), findsOneWidget);
   });
 
-  testWidgets('shows loading while shop database size loads', (
-    tester,
-  ) async {
+  testWidgets('shows loading while shop database size loads', (tester) async {
     final mysticStats = Completer<PlatformShopDbStats>();
     await _pumpPage(
       tester,
@@ -574,13 +632,17 @@ void main() {
     );
   });
 
-  testWidgets('blocks non platform admins on the detail page', (tester) async {
+  testWidgets('blocks non platform admins on the detail page and R2 controls', (
+    tester,
+  ) async {
     final actions = _FakeShopActions();
+    final storageActions = _FakeShopStorageActions();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authServiceProvider
-              .overrideWith(() => _FakeAuthService(UserRole.admin)),
+          authServiceProvider.overrideWith(
+            () => _FakeAuthService(UserRole.admin),
+          ),
           platformShopActionsProvider.overrideWithValue(actions),
           platformShopUsersProvider.overrideWith(
             (ref, shopId) async => _mysticUsers,
@@ -588,6 +650,7 @@ void main() {
           platformShopDbStatsProvider.overrideWith(
             (ref, shopId) async => const PlatformShopDbStats(),
           ),
+          storageAdminActionsProvider.overrideWithValue(storageActions),
         ],
         child: MaterialApp(
           home: PlatformShopDetailPage(
@@ -598,11 +661,19 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(
-      find.text('ACCESS DENIED: PLATFORM ADMIN ONLY'),
-      findsOneWidget,
-    );
+    expect(find.text('ACCESS DENIED: PLATFORM ADMIN ONLY'), findsOneWidget);
     expect(find.text('SHOP DETAILS'), findsNothing);
+    expect(find.text('R2 STORAGE USAGE'), findsNothing);
+    expect(find.byKey(const ValueKey('shop-storage-reconcile')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('shop-storage-change-quota')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('shop-storage-view-results')),
+      findsNothing,
+    );
+    expect(storageActions.fetchCount, 0);
   });
 
   testWidgets('makes an artist a shop admin after confirm', (tester) async {
@@ -738,10 +809,7 @@ void main() {
     await tester.tap(find.text('Mystic'));
     await tester.pumpAndSettle();
 
-    expect(
-      find.textContaining('Last active shop admin.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Last active shop admin.'), findsOneWidget);
     final removeButton = tester.widget<OutlinedButton>(
       find
           .ancestor(
@@ -791,9 +859,7 @@ void main() {
     expect(find.text('Password reset email sent.'), findsOneWidget);
   });
 
-  testWidgets('signs a shop user out everywhere after confirm', (
-    tester,
-  ) async {
+  testWidgets('signs a shop user out everywhere after confirm', (tester) async {
     final actions = _FakeShopActions();
     await _pumpPage(
       tester,
@@ -817,9 +883,7 @@ void main() {
     expect(find.text('User signed out everywhere.'), findsOneWidget);
   });
 
-  testWidgets('unlocks sign-in for a shop user after confirm', (
-    tester,
-  ) async {
+  testWidgets('unlocks sign-in for a shop user after confirm', (tester) async {
     final actions = _FakeShopActions();
     await _pumpPage(
       tester,

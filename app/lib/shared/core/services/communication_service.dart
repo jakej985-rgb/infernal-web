@@ -10,6 +10,7 @@ part 'communication_service.g.dart';
 
 @riverpod
 CommunicationService communicationService(Ref ref) {
+  ref.watch(orgIdProvider);
   return CommunicationService(ref);
 }
 
@@ -20,12 +21,13 @@ class CommunicationService {
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<List<CommunicationRitual>> watchCommunications() {
+  Stream<List<CommunicationRitual>> watchCommunications({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('communications')
         .stream(primaryKey: ['id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .asyncMap((data) async {
           final list = <CommunicationRitual>[];
           for (final row in data) {

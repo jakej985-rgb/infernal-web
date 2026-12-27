@@ -1,7 +1,7 @@
-import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/util/shared_prefs_provider.dart';
 import '../../../shared/core/services/settings_service.dart';
+import '../../../shared/data/org_provider.dart';
 
 part 'settings_provider.g.dart';
 
@@ -59,41 +59,69 @@ class ShopSettings {
 
 @riverpod
 class ShopSettingsNotifier extends _$ShopSettingsNotifier {
-  StreamSubscription? _subscription;
+  static String _cacheKey(String orgId, String key) => 'settings_${orgId}_$key';
 
   @override
   ShopSettings build() {
+    final orgId = ref.watch(orgIdProvider);
     final prefs = ref.watch(sharedPreferencesProvider);
     final settingsService = ref.watch(settingsServiceProvider);
 
-    // Initial fallback from local cache (SharedPreferences) to ensure instant synchronous load
+    // Platform admins without an assigned shop do not bind to a shop cache or stream.
+    if (orgId.isEmpty) {
+      return const ShopSettings();
+    }
+
+    // Initial fallback from org-scoped local cache (SharedPreferences) to ensure
+    // instant synchronous load without leaking another organization's settings.
     final cachedSettings = ShopSettings(
-      shopName: prefs.getString('settings_shop_name') ?? 'Infernal Ink & Steel',
-      logoPath: prefs.getString('settings_logo_path') ?? '',
-      accentColor: prefs.getString('settings_accent_color') ?? '#FF0000',
-      depositType: prefs.getString('settings_deposit_type') ?? 'percentage',
-      depositAmount: prefs.getDouble('settings_deposit_amount') ?? 20.0,
-      tattooPerHour: prefs.getDouble('settings_tattoo_per_hour') ?? 150.0,
-      piercingSingle: prefs.getDouble('settings_piercing_single') ?? 50.0,
-      piercingMulti: prefs.getDouble('settings_piercing_multi') ?? 80.0,
-      shopMinimumRate: prefs.getDouble('settings_shop_minimum_rate') ?? 80.0,
-      taxRate: prefs.getDouble('settings_tax_rate') ?? 0.08,
+      shopName:
+          prefs.getString(_cacheKey(orgId, 'shop_name')) ??
+          'Infernal Ink & Steel',
+      logoPath: prefs.getString(_cacheKey(orgId, 'logo_path')) ?? '',
+      accentColor: prefs.getString(_cacheKey(orgId, 'accent_color')) ?? '#FF0000',
+      depositType:
+          prefs.getString(_cacheKey(orgId, 'deposit_type')) ?? 'percentage',
+      depositAmount: prefs.getDouble(_cacheKey(orgId, 'deposit_amount')) ?? 20.0,
+      tattooPerHour:
+          prefs.getDouble(_cacheKey(orgId, 'tattoo_per_hour')) ?? 150.0,
+      piercingSingle:
+          prefs.getDouble(_cacheKey(orgId, 'piercing_single')) ?? 50.0,
+      piercingMulti:
+          prefs.getDouble(_cacheKey(orgId, 'piercing_multi')) ?? 80.0,
+      shopMinimumRate:
+          prefs.getDouble(_cacheKey(orgId, 'shop_minimum_rate')) ?? 80.0,
+      taxRate: prefs.getDouble(_cacheKey(orgId, 'tax_rate')) ?? 0.08,
     );
 
     // Listen to Supabase settings updates via SettingsService to stay real-time
-    _subscription = settingsService.watchSettings().listen((doc) {
-      if (doc.exists) {
-        final data = doc.data()?['settings'] as Map<String, dynamic>?;
-        if (data != null) {
-          final updated = _mapMapToSettings(data);
-          state = updated;
-          _saveToCache(updated);
-        }
-      }
-    });
+    var active = true;
+    final subscription = settingsService
+        .watchSettings(orgId: orgId)
+        .listen(
+          (doc) {
+            if (!active || !ref.mounted) return;
+            if (doc.exists) {
+              final data = doc.data()?['settings'] as Map<String, dynamic>?;
+              if (data != null) {
+                final updated = _mapMapToSettings(data);
+                state = updated;
+                _saveToCache(orgId, updated);
+              }
+            } else {
+              state = const ShopSettings();
+            }
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            // Keep the active organization's own cached/default settings on
+            // transient stream errors rather than leaking an uncaught zone error.
+            if (!active || !ref.mounted) return;
+          },
+        );
 
     ref.onDispose(() {
-      _subscription?.cancel();
+      active = false;
+      subscription.cancel();
     });
 
     return cachedSettings;
@@ -114,21 +142,40 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
     );
   }
 
-  Future<void> _saveToCache(ShopSettings settings) async {
+  Future<void> _saveToCache(String orgId, ShopSettings settings) async {
+    if (orgId.isEmpty) return;
     final prefs = ref.read(sharedPreferencesProvider);
-    await prefs.setString('settings_shop_name', settings.shopName);
-    await prefs.setString('settings_logo_path', settings.logoPath);
-    await prefs.setString('settings_accent_color', settings.accentColor);
-    await prefs.setString('settings_deposit_type', settings.depositType);
-    await prefs.setDouble('settings_deposit_amount', settings.depositAmount);
-    await prefs.setDouble('settings_tattoo_per_hour', settings.tattooPerHour);
-    await prefs.setDouble('settings_piercing_single', settings.piercingSingle);
-    await prefs.setDouble('settings_piercing_multi', settings.piercingMulti);
+    await prefs.setString(_cacheKey(orgId, 'shop_name'), settings.shopName);
+    await prefs.setString(_cacheKey(orgId, 'logo_path'), settings.logoPath);
+    await prefs.setString(
+      _cacheKey(orgId, 'accent_color'),
+      settings.accentColor,
+    );
+    await prefs.setString(
+      _cacheKey(orgId, 'deposit_type'),
+      settings.depositType,
+    );
     await prefs.setDouble(
-      'settings_shop_minimum_rate',
+      _cacheKey(orgId, 'deposit_amount'),
+      settings.depositAmount,
+    );
+    await prefs.setDouble(
+      _cacheKey(orgId, 'tattoo_per_hour'),
+      settings.tattooPerHour,
+    );
+    await prefs.setDouble(
+      _cacheKey(orgId, 'piercing_single'),
+      settings.piercingSingle,
+    );
+    await prefs.setDouble(
+      _cacheKey(orgId, 'piercing_multi'),
+      settings.piercingMulti,
+    );
+    await prefs.setDouble(
+      _cacheKey(orgId, 'shop_minimum_rate'),
       settings.shopMinimumRate,
     );
-    await prefs.setDouble('settings_tax_rate', settings.taxRate);
+    await prefs.setDouble(_cacheKey(orgId, 'tax_rate'), settings.taxRate);
   }
 
   Future<void> updateShopProfile({

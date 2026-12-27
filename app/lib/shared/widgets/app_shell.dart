@@ -11,6 +11,7 @@ import '../../app/theme/tokens.dart';
 import '../../features/auth/domain/auth_service.dart';
 import '../../features/auth/domain/auth_state.dart';
 import '../../shared/domain/enums.dart';
+import '../../shared/domain/role_permissions.dart';
 import '../data/infernal_labels_provider.dart';
 
 /// Navigation item configuration
@@ -80,6 +81,13 @@ const navItems = [
     selectedIcon: Icons.build,
     route: AppRoutes.tools,
   ),
+  NavItem(
+    id: 'media',
+    label: 'Media',
+    icon: Icons.photo_library_outlined,
+    selectedIcon: Icons.photo_library,
+    route: AppRoutes.media,
+  ),
 ];
 
 /// Platform navigation items for platform admins (role su).
@@ -120,6 +128,13 @@ const platformNavItems = [
     route: AppRoutes.platformAdmins,
   ),
   NavItem(
+    id: 'platform_storage',
+    label: 'Storage',
+    icon: Icons.cloud_queue_outlined,
+    selectedIcon: Icons.cloud_queue,
+    route: AppRoutes.adminStorage,
+  ),
+  NavItem(
     id: 'platform_settings',
     label: 'Settings',
     icon: Icons.settings_outlined,
@@ -137,12 +152,17 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authServiceProvider).value;
-    final isPlatformAdmin = authState?.maybeWhen(
-          authenticated: (user) => user.role == UserRole.su,
-          orElse: () => false,
-        ) ??
-        false;
-    final items = isPlatformAdmin ? platformNavItems : navItems;
+    final currentUser = authState?.maybeWhen(
+      authenticated: (user) => user,
+      orElse: () => null,
+    );
+    final isPlatformAdmin = currentUser?.role == UserRole.su;
+    final canViewDocs = RolePermissions.canAccessPrivateDocuments(currentUser);
+    final items = isPlatformAdmin
+        ? platformNavItems
+        : navItems
+            .where((item) => item.route != AppRoutes.documents || canViewDocs)
+            .toList();
     final isWide = MediaQuery.sizeOf(context).width >= 800;
     final currentPath = GoRouterState.of(context).matchedLocation;
 

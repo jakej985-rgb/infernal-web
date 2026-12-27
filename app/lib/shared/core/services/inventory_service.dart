@@ -10,6 +10,7 @@ part 'inventory_service.g.dart';
 
 @riverpod
 InventoryService inventoryService(Ref ref) {
+  ref.watch(orgIdProvider);
   return InventoryService(ref);
 }
 
@@ -20,12 +21,13 @@ class InventoryService {
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<List<domain.InventoryItem>> watchInventoryItems() {
+  Stream<List<domain.InventoryItem>> watchInventoryItems({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('inventory')
         .stream(primaryKey: ['id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .asyncMap((data) async {
           final list = <domain.InventoryItem>[];
           for (final row in data) {

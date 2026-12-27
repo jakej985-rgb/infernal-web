@@ -36,10 +36,16 @@ dependencies:
   image_picker: ^1.2.1
   file_picker: ^8.1.7
   flutter_secure_storage: ^10.3.1
-  
+
+  # Media storage: image optimization to WebP + direct signed uploads
+  image: ^4.5.0
+  http: ^1.6.0
+  # Offline upload queue: IndexedDB on web, private files on mobile/desktop.
+  web: ^1.1.1
+  path_provider: ^2.1.5
+
   # Supabase
   supabase_flutter: ^2.6.0
-  http: ^1.6.0
 
 
 dev_dependencies:

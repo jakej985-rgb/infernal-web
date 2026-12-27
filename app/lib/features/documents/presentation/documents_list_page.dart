@@ -1,47 +1,54 @@
-import 'package:infernal_ink_steel/shared/data/org_labels_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
-import '../data/documents_provider.dart';
-import '../../../../shared/domain/document.dart';
+import '../../../shared/core/storage/redacted_storage_errors.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/data/org_labels_provider.dart';
+import '../../../shared/domain/role_permissions.dart';
+import '../../../shared/util/byte_size_format.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
+import '../../private_documents/data/private_documents_providers.dart';
+import '../../private_documents/domain/private_document_models.dart';
+import '../../private_documents/presentation/private_document_viewer_dialog.dart';
 
-/// Icon per document type/title
-IconData _iconForDoc(Document doc) {
-  switch (doc.title) {
-    case 'ID Scan':
-      return Icons.badge;
-    case 'Consent Form':
-      return Icons.assignment;
-    case 'Work Pic':
-      return Icons.photo_camera;
-    default:
-      if (doc.isPdf) return Icons.picture_as_pdf;
-      if (doc.isImage) return Icons.image;
-      return Icons.description;
-  }
-}
-
-Color _colorForDoc(Document doc) {
-  switch (doc.title) {
-    case 'ID Scan':
-      return Colors.blue.shade400;
-    case 'Consent Form':
-      return Colors.orange.shade400;
-    case 'Work Pic':
-      return Colors.purple.shade400;
-    default:
-      return InfernalColors.arcane;
-  }
-}
-
-class DocumentsListPage extends ConsumerWidget {
+/// Admin-only Private Documents hub backed exclusively by the
+/// `private-documents` Edge Function (replaces legacy public `DocumentService`).
+/// Government ID scans are intentionally excluded from this list and live in
+/// the restricted ID-scan section on Client Details.
+class DocumentsListPage extends ConsumerStatefulWidget {
   const DocumentsListPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final docsAsync = ref.watch(filteredDocumentsProvider);
+  ConsumerState<DocumentsListPage> createState() => _DocumentsListPageState();
+}
+
+class _DocumentsListPageState extends ConsumerState<DocumentsListPage> {
+  String _query = '';
+  PrivateDocumentType? _typeFilter;
+
+  @override
+  Widget build(BuildContext context) {
+    final authUser = ref.watch(authServiceProvider).value?.maybeWhen(
+          authenticated: (u) => u,
+          orElse: () => null,
+        );
+    if (!RolePermissions.canAccessPrivateDocuments(authUser)) {
+      return const Scaffold(
+        backgroundColor: InfernalColors.background,
+        body: Center(
+          child: Text(
+            'Private documents are restricted to shop admins.',
+            style: TextStyle(color: InfernalColors.textMuted),
+          ),
+        ),
+      );
+    }
+
+    final docsAsync = ref.watch(privateDocumentsListProvider(null));
     final useInfernal = ref.watch(labelModeProvider);
     final customLabels = ref.watch(orgLabelsProvider).value;
 
@@ -57,66 +64,107 @@ class DocumentsListPage extends ConsumerWidget {
                 onPressed: () => Scaffold.of(context).openDrawer(),
               )
             : null,
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: InfernalColors.blood,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.upload_file),
-        label: Text(UiLabels.get('documents_upload', useInfernal, customLabels)),
-        onPressed: () => context.go('/documents/new'),
+        actions: [
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: () => ref.invalidate(privateDocumentsListProvider(null)),
+          ),
+        ],
       ),
       body: Column(
         children: [
-          // Search bar
           Padding(
             padding: const EdgeInsets.all(InfernalSpacing.md),
-            child: TextField(
-              style: const TextStyle(color: InfernalColors.textPrimary),
-              decoration: InputDecoration(
-                hintText: UiLabels.get('documents_search', useInfernal, customLabels),
-                hintStyle: const TextStyle(color: InfernalColors.textMuted),
-                prefixIcon:
-                    const Icon(Icons.search, color: InfernalColors.textMuted),
-                filled: true,
-                fillColor: InfernalColors.surface,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(InfernalRadius.md),
-                  borderSide: BorderSide.none,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  style: const TextStyle(color: InfernalColors.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Filter by title or document type',
+                    hintStyle: const TextStyle(color: InfernalColors.textMuted),
+                    prefixIcon: const Icon(
+                      Icons.search,
+                      color: InfernalColors.textMuted,
+                    ),
+                    filled: true,
+                    fillColor: InfernalColors.surface,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(InfernalRadius.md),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (val) =>
+                      setState(() => _query = val.trim().toLowerCase()),
                 ),
-              ),
-              onChanged: (val) =>
-                  ref.read(documentSearchQueryProvider.notifier).set(val),
+                const SizedBox(height: InfernalSpacing.sm),
+                SizedBox(
+                  height: 36,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: const Text('All'),
+                          selected: _typeFilter == null,
+                          onSelected: (_) =>
+                              setState(() => _typeFilter = null),
+                        ),
+                      ),
+                      for (final type in PrivateDocumentType.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(type.label),
+                            selected: _typeFilter == type,
+                            onSelected: (_) =>
+                                setState(() => _typeFilter = type),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () => context.go(AppRoutes.clients),
+                  icon: const Icon(Icons.people_outline, size: 16),
+                  label: const Text(
+                    'Upload documents or ID scans from a client profile',
+                  ),
+                ),
+              ],
             ),
           ),
-
-          // Type filter chips
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
-            child: _TypeFilterChips(ref: ref),
-          ),
-
-          const SizedBox(height: InfernalSpacing.sm),
-
           Expanded(
             child: docsAsync.when(
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (e, _) => Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(InfernalSpacing.md),
+                  child: Text(
+                    redactSensitiveUrls(e.toString()),
+                    style: const TextStyle(color: InfernalColors.error),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
               data: (docs) {
-                if (docs.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.folder_open,
-                          size: 64,
-                          color: InfernalColors.textMuted.withValues(alpha: 0.4),
-                        ),
-                        const SizedBox(height: InfernalSpacing.md),
-                        Text(
-                          UiLabels.get('documents_empty', useInfernal, customLabels),
-                          style:
-                              const TextStyle(color: InfernalColors.textMuted),
-                        ),
-                      ],
+                final filtered = docs.where((doc) {
+                  if (_typeFilter != null && doc.documentType != _typeFilter) {
+                    return false;
+                  }
+                  if (_query.isEmpty) return true;
+                  return doc.title.toLowerCase().contains(_query) ||
+                      doc.documentType.label.toLowerCase().contains(_query);
+                }).toList();
+
+                if (filtered.isEmpty) {
+                  return const Center(
+                    child: Text(
+                      'No private documents found.',
+                      style: TextStyle(color: InfernalColors.textMuted),
                     ),
                   );
                 }
@@ -125,30 +173,18 @@ class DocumentsListPage extends ConsumerWidget {
                     horizontal: InfernalSpacing.md,
                     vertical: InfernalSpacing.sm,
                   ),
-                  itemCount: docs.length,
+                  itemCount: filtered.length,
                   separatorBuilder: (_, _) =>
                       const SizedBox(height: InfernalSpacing.sm),
                   itemBuilder: (ctx, idx) {
-                    final doc = docs[idx];
-                    final docColor = _colorForDoc(doc);
+                    final doc = filtered[idx];
                     return Card(
                       color: InfernalColors.surface,
                       margin: EdgeInsets.zero,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(InfernalRadius.md),
-                        side: const BorderSide(
-                          color: InfernalColors.border,
-                          width: 1,
-                        ),
-                      ),
                       child: ListTile(
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: InfernalSpacing.md,
-                          vertical: InfernalSpacing.sm,
-                        ),
-                        leading: CircleAvatar(
-                          backgroundColor: docColor.withValues(alpha: 0.15),
-                          child: Icon(_iconForDoc(doc), color: docColor, size: 22),
+                        leading: const Icon(
+                          Icons.lock_outline,
+                          color: InfernalColors.arcane,
                         ),
                         title: Text(
                           doc.title,
@@ -158,91 +194,29 @@ class DocumentsListPage extends ConsumerWidget {
                           ),
                         ),
                         subtitle: Text(
-                          doc.filePath.isNotEmpty
-                              ? _shortenPath(doc.filePath)
-                              : 'No file',
+                          '${doc.documentType.label} • ${formatByteSize(doc.fileSizeBytes)}',
                           style: const TextStyle(
                             color: InfernalColors.textSecondary,
                             fontSize: 12,
                           ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
                         ),
                         trailing: const Icon(
-                          Icons.chevron_right,
+                          Icons.visibility_outlined,
                           color: InfernalColors.textMuted,
                         ),
-                        onTap: () => context.go('/documents/${doc.id}'),
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) =>
+                              PrivateDocumentViewerDialog(document: doc),
+                        ),
                       ),
                     );
                   },
                 );
               },
-              loading: () =>
-                  const Center(child: CircularProgressIndicator()),
-              error: (e, s) => Center(child: Text('Error: $e')),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  String _shortenPath(String path) {
-    if (path.startsWith('http')) {
-      final uri = Uri.tryParse(path);
-      if (uri != null) {
-        final segments = uri.pathSegments;
-        if (segments.isNotEmpty) return Uri.decodeComponent(segments.last);
-      }
-    }
-    return path;
-  }
-}
-
-/// Quick filter chips: All / ID Scan / Consent Form / Work Pic
-class _TypeFilterChips extends StatefulWidget {
-  final WidgetRef ref;
-  const _TypeFilterChips({required this.ref});
-
-  @override
-  State<_TypeFilterChips> createState() => _TypeFilterChipsState();
-}
-
-class _TypeFilterChipsState extends State<_TypeFilterChips> {
-  String _active = 'All';
-
-  @override
-  Widget build(BuildContext context) {
-    final types = ['All', 'ID Scan', 'Consent Form', 'Work Pic'];
-    return SizedBox(
-      height: 36,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: types.map((t) {
-          final selected = _active == t;
-          return Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: Text(t),
-              selected: selected,
-              selectedColor: InfernalColors.blood,
-              backgroundColor: InfernalColors.surface,
-              labelStyle: TextStyle(
-                color: selected
-                    ? Colors.white
-                    : InfernalColors.textSecondary,
-                fontSize: 12,
-              ),
-              onSelected: (_) {
-                setState(() => _active = t);
-                widget.ref
-                    .read(documentSearchQueryProvider.notifier)
-                    .set(t == 'All' ? '' : t);
-              },
-            ),
-          );
-        }).toList(),
       ),
     );
   }

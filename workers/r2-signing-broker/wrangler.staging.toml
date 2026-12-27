@@ -1,0 +1,60 @@
+# V-12 Cloudflare Worker R2 Capability Broker — Staging Configuration (PREPARED ONLY)
+#
+# STATUS: LOCAL PREPARATION ONLY — DO NOT DEPLOY WITHOUT SEPARATE EXPLICIT
+#         OPERATOR AUTHORIZATION.
+#
+# Deliberately named wrangler.staging.toml (NOT wrangler.toml) so accidental
+# bare `wrangler deploy` invocations cannot target staging.
+#
+# NOTE on R2 binding names:
+#   src/index.ts, wrangler.staging.example.toml, and scripts/v12-broker-preflight.mjs
+#   require BUCKET_MEDIA, BUCKET_DOCS, and BUCKET_ID_SCANS (NOT R2_*).
+#
+# NOTE on remaining deployment blockers before first deploy:
+#   - src/index.ts default.fetch() delegates to createWorkerFetch() (B2.20G).
+#   - Provision required Worker secrets out-of-band (never stored in this file):
+#       BROKER_HMAC_KEYS_JSON
+#       CAPABILITY_SIGNING_SECRET
+#       ALLOWED_ORIGINS
+#       AUDIT_WRITER_URL
+#       AUDIT_WRITER_AUTH_TOKEN   # must match existing Supabase BROKER_AUDIT_WRITER_TOKEN
+#   - Durable Object namespace NONCE_GUARD is provisioned automatically by
+#     Cloudflare on the first authorized Worker deployment declaring v1 below.
+
+name = "infernal-r2-signing-broker-staging"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+account_id = "ed2576400ca84224f92d2ef3fbea5a19"
+workers_dev = false
+
+[vars]
+ENVIRONMENT = "staging"
+CORP_POLICY = "same-site"
+ALLOW_PRIVATE_DOC_PDF = "false"
+
+# Three isolated private staging R2 buckets (ENAM, Standard, r2.dev disabled,
+# zero custom domains; verified in B2.20E / stage-b2-102).
+[[r2_buckets]]
+binding = "BUCKET_MEDIA"
+bucket_name = "infernal-media-staging"
+
+[[r2_buckets]]
+binding = "BUCKET_DOCS"
+bucket_name = "infernal-docs-staging"
+
+[[r2_buckets]]
+binding = "BUCKET_ID_SCANS"
+bucket_name = "infernal-id-scans-staging"
+
+# Strongly consistent SQLite-backed Durable Object for single-use nonce/jti
+# replay rejection and per-(service, org, storageClass) rate limits.
+# NEVER replace with Workers KV.
+[[durable_objects.bindings]]
+name = "NONCE_GUARD"
+class_name = "NonceGuardDurableObject"
+
+# Preserves the single v1 migration tag/version declared in
+# wrangler.staging.example.toml and wrangler.example.toml.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["NonceGuardDurableObject"]

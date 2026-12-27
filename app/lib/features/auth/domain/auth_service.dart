@@ -1,10 +1,14 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/cache/id_mapper.dart';
 import '../../../shared/core/services/user_service.dart';
 import '../../../shared/domain/user.dart';
+import '../../id_scans/data/id_scans_providers.dart';
+import '../../media/data/media_providers.dart';
+import '../../private_documents/data/private_documents_providers.dart';
 import 'auth_state.dart';
 import 'password_policy.dart';
 
@@ -13,6 +17,30 @@ part 'auth_service.g.dart';
 @Riverpod(keepAlive: true)
 class AuthService extends _$AuthService {
   bool _recoveringPassword = false;
+  String? _lastUserId;
+  String? _lastOrgId;
+
+  Future<void> _clearAccountScopedState() async {
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
+    try {
+      await ref.read(mediaCacheProvider).clearAll();
+    } catch (_) {}
+    try {
+      await ref.read(idMapperProvider).clear();
+    } catch (_) {}
+    try {
+      await ref.read(uploadQueueProvider.notifier).clearForAccountChange();
+    } catch (_) {}
+    ref.invalidate(mediaListProvider);
+    ref.invalidate(mediaStorageStatusProvider);
+    ref.invalidate(mediaStorageServiceProvider);
+    ref.invalidate(privateDocumentsListProvider);
+    ref.invalidate(idScansListProvider);
+    ref.invalidate(uploadQueueProvider);
+  }
 
   @override
   FutureOr<AuthState> build() async {
@@ -39,6 +67,11 @@ class AuthService extends _$AuthService {
         _recoveringPassword = false;
       }
       if (sbUser == null) {
+        if (_lastUserId != null) {
+          _lastUserId = null;
+          _lastOrgId = null;
+          await _clearAccountScopedState();
+        }
         if (!completer.isCompleted) {
           completer.complete(const AuthState.unauthenticated());
         } else {
@@ -60,7 +93,10 @@ class AuthService extends _$AuthService {
           }
 
           if (userProfile.isDeleted) {
-            // User doc is marked deleted -> FORCE LOGOUT
+            // User doc is marked deleted -> wipe caches & FORCE LOGOUT
+            _lastUserId = null;
+            _lastOrgId = null;
+            await _clearAccountScopedState();
             await client.auth.signOut();
             if (!completer.isCompleted) {
               completer.complete(const AuthState.unauthenticated());
@@ -69,6 +105,13 @@ class AuthService extends _$AuthService {
             }
             return;
           }
+
+          if ((_lastUserId != null && _lastUserId != sbUser.id) ||
+              (_lastOrgId != null && _lastOrgId != userProfile.orgId)) {
+            await _clearAccountScopedState();
+          }
+          _lastUserId = sbUser.id;
+          _lastOrgId = userProfile.orgId;
 
           // Register UID in mapper
           ref.read(idMapperProvider).registerUuid('user', sbUser.id);
@@ -122,6 +165,12 @@ class AuthService extends _$AuthService {
       );
     }
 
+    if ((_lastUserId != null && _lastUserId != uid) ||
+        (_lastOrgId != null && _lastOrgId != existing.orgId)) {
+      await _clearAccountScopedState();
+    }
+    _lastUserId = uid;
+    _lastOrgId = existing.orgId;
     ref.read(idMapperProvider).registerUuid('user', uid);
     final user = User(
       id: existing.id,
@@ -165,7 +214,11 @@ class AuthService extends _$AuthService {
   Future<void> logout() async {
     state = const AsyncValue.data(AuthState.loading());
     try {
+      _lastUserId = null;
+      _lastOrgId = null;
+      await _clearAccountScopedState();
       await sb.Supabase.instance.client.auth.signOut();
+      state = const AsyncValue.data(AuthState.unauthenticated());
     } catch (e, st) {
       state = AsyncValue.error(e, st);
     }

@@ -46,6 +46,10 @@ jobs:
         working-directory: app
         run: flutter test
 
+      - name: Run IndexedDB upload queue store tests (Chrome)
+        working-directory: app
+        run: flutter test --platform chrome test/features/media/upload_queue_store_web_test.dart
+
       - name: Test Vercel web build with preview settings
         env:
           VERCEL_ENV: preview
@@ -70,7 +74,20 @@ jobs:
           deno-version: v2.9.7
 
       - name: Run Deno alert tests
-        run: deno test --no-lock supabase/functions/report-crash/alerts_test.ts
+        run: deno test --no-lock --node-modules-dir=none supabase/functions/report-crash/alerts_test.ts
+
+      - name: Run Deno media storage tests
+        run: deno test --no-lock --node-modules-dir=none supabase/functions/media-storage/
+
+      - name: Run Deno private storage and broker tests
+        run: |
+          deno test --allow-read --allow-net --no-lock --node-modules-dir=none supabase/functions/shared/storage/ supabase/functions/private-documents/ supabase/functions/id-scans/ supabase/functions/broker-audit-writer/
+          deno test --allow-read --no-lock --node-modules-dir=none --config workers/r2-signing-broker/deno.json workers/r2-signing-broker/src/
+
+      - name: Deno type check Edge Functions
+        run: |
+          deno check --no-lock --node-modules-dir=none supabase/functions/shared/storage/broker_provider.ts supabase/functions/shared/storage/broker_routing.ts supabase/functions/media-storage/index.ts supabase/functions/private-documents/index.ts supabase/functions/id-scans/index.ts supabase/functions/broker-audit-writer/index.ts supabase/functions/report-crash/index.ts supabase/functions/claim-shop-request/index.ts
+          deno check --no-lock --node-modules-dir=none --config workers/r2-signing-broker/deno.json workers/r2-signing-broker/src/index.ts workers/r2-signing-broker/src/broker.ts workers/r2-signing-broker/src/audit.ts workers/r2-signing-broker/src/durable_objects.ts
 
   supabase:
     name: Supabase security checks
@@ -87,6 +104,9 @@ jobs:
 
       - name: Check Auth redirect allowlist
         run: npm run test:auth-redirects
+
+      - name: Run V-12 broker preflight tests
+        run: node --test scripts/v12-broker-preflight_test.mjs
 
       - name: Run local Supabase security checks
         run: npm run test:supabase:local
@@ -165,15 +185,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          base=$(bash scripts/read_app_version.sh)
-          git fetch --tags --force
-          if git rev-parse -q --verify "refs/tags/v${base}" >/dev/null; then
-            echo "::error::v${base} is already released. Bump version in app/pubspec.yaml before promoting to main."
-            exit 1
-          fi
+          pubspec_base=$(bash scripts/read_app_version.sh)
+          git fetch --tags --force -q
           latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
-          if [ -n "$latest" ] && [ "$(printf '%s\n%s\n' "${latest#v}" "$base" | sort -V | tail -1)" != "$base" ]; then
-            echo "::error::Version $base is lower than latest release $latest."
-            exit 1
+          latest_ver="${latest#v}"
+          if [ -n "$latest_ver" ] && [ "$(printf '%s\n%s\n' "$latest_ver" "$pubspec_base" | sort -V | tail -1)" = "$latest_ver" ]; then
+            IFS='.' read -r maj min pat <<< "$latest_ver"
+            echo "Version guard passed: main will auto-bump patch from $latest to v${maj}.${min}.$((pat + 1)) on push (pubspec=$pubspec_base)."
+          else
+            echo "Version guard passed: explicit version bump detected (main will release v${pubspec_base})."
           fi
-          echo "Version guard passed: $base"

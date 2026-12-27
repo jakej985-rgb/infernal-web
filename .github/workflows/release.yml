@@ -3,9 +3,11 @@ name: Release
 # Tags and publishes a versioned GitHub release for every promotion:
 #   nightly -> v<base>-nightly.<N>  (prerelease)
 #   rc      -> v<base>-rc.<N>       (prerelease)
-#   main    -> v<base>              (stable release)
-# <base> is the semver part of `version:` in app/pubspec.yaml (before the "+").
-# Bump pubspec.yaml to start a new version line; N restarts at 1 for it.
+#   main    -> v<base>              (stable release; auto-bumps patch on push)
+# <base> is max(app/pubspec.yaml semver, latest stable vX.Y.Z tag). On push to
+# main, if v<base> already exists, the patch number increments automatically so
+# no manual pubspec bump or extra nightly build is needed to promote rc -> main.
+# Bump pubspec.yaml explicitly only for a minor/major version line (e.g. 1.1.0).
 
 # Runs only after CI succeeded on the pushed commit, so a failing build is
 # never tagged or released.
@@ -48,20 +50,40 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          base=$(bash scripts/read_app_version.sh)
-          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Could not parse base version from app/pubspec.yaml: '$base'" >&2
+          set -euo pipefail
+          pubspec_base=$(bash scripts/read_app_version.sh)
+          if ! [[ "$pubspec_base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not parse base version from app/pubspec.yaml: '$pubspec_base'" >&2
             exit 1
           fi
 
+          git fetch --tags --force -q
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          latest_ver="${latest#v}"
+          if [ -n "$latest_ver" ] && [ "$(printf '%s\n%s\n' "$latest_ver" "$pubspec_base" | sort -V | tail -1)" = "$latest_ver" ]; then
+            base="$latest_ver"
+          else
+            base="$pubspec_base"
+          fi
+
           if [ "$BRANCH" = "main" ]; then
-            tag="v${base}"
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "Release $tag already exists; bump version in app/pubspec.yaml for a new stable release."
-              exit 0
-            fi
-            gh release create "$tag" --target "$SHA" --title "$tag (main)" --generate-notes --latest
-            exit 0
+            for attempt in 1 2 3 4 5 6; do
+              git fetch --tags --force -q
+              if git rev-parse -q --verify "refs/tags/v${base}" >/dev/null || gh release view "v${base}" >/dev/null 2>&1; then
+                IFS='.' read -r maj min pat <<< "$base"
+                base="${maj}.${min}.$((pat + 1))"
+                continue
+              fi
+              tag="v${base}"
+              if gh release create "$tag" --target "$SHA" --title "$tag (main)" --generate-notes --latest; then
+                echo "Created stable release $tag"
+                exit 0
+              fi
+              echo "Could not create $tag (attempt $attempt); retrying..."
+              sleep $(( attempt * 3 ))
+            done
+            echo "Failed to create a stable release on main after retries." >&2
+            exit 1
           fi
 
           if [ "$BRANCH" != "rc" ] && [ "$BRANCH" != "nightly" ]; then
@@ -72,7 +94,7 @@ jobs:
           # Prerelease: pick the next free number; retry if a parallel run took it.
           for attempt in 1 2 3 4 5 6; do
             git fetch --tags --force -q
-            last=$(git tag -l "v${base}-${BRANCH}.*" | sed -E "s/^v${base}-${BRANCH}\.//" | sort -n | tail -1)
+            last=$(git tag -l "v${base}-${BRANCH}.*" | sed -E "s/^v${base}-${BRANCH}\.//" | sort -n | tail -1 || true)
             tag="v${base}-${BRANCH}.$(( ${last:-0} + 1 ))"
             if gh release create "$tag" --target "$SHA" --title "$tag ($BRANCH)" --generate-notes --prerelease; then
               echo "Created $tag"
