@@ -62,6 +62,17 @@ function providerStateSecret(baseSecret: string, provider: OAuthPortfolioProvide
   return `${baseSecret}:${provider}`;
 }
 
+function buildCallbackUri(supabaseUrl: string, provider: OAuthPortfolioProvider): string {
+  const override = (Deno.env.get("PORTFOLIO_OAUTH_CALLBACK_BASE_URL") ?? "").trim();
+  const base = (override || supabaseUrl).replace(/\/+$/, "");
+  const parsed = new URL(base);
+  const isLocal = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
+  if (parsed.protocol !== "https:" && !isLocal) {
+    throw new Error("OAuth callback base URL must use HTTPS.");
+  }
+  return `${parsed.origin}/functions/v1/portfolio-oauth?provider=${provider}`;
+}
+
 serve(async (req: Request) => {
   const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
   const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "GET, POST, OPTIONS");
@@ -185,7 +196,7 @@ serve(async (req: Request) => {
       ttlSeconds,
     );
 
-    const callbackUri = `${url.origin}/functions/v1/portfolio-oauth?provider=${provider}`;
+    const callbackUri = buildCallbackUri(supabaseUrl, provider);
     const authUrl = provider === "google_drive"
       ? "https://accounts.google.com/o/oauth2/v2/auth?" +
         new URLSearchParams({
@@ -253,7 +264,7 @@ serve(async (req: Request) => {
   }
 
   try {
-    const callbackUri = `${url.origin}/functions/v1/portfolio-oauth?provider=${provider}`;
+    const callbackUri = buildCallbackUri(supabaseUrl, provider);
     let refreshToken = "";
     let accountEmail = "";
 
