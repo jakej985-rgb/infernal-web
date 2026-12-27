@@ -400,7 +400,7 @@ class ShopStorageCategoryBreakdown {
       isThumbnail: false,
     ),
     ShopStorageCategoryRow(
-      label: 'Appointment photos',
+      label: 'Stencils',
       bytes: appointmentImageBytes,
       itemCount: appointmentImageCount,
       isThumbnail: false,

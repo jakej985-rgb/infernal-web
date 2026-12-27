@@ -231,7 +231,7 @@ void main() {
         'Portfolio images': ('600 MB', '3 items'),
         'Artist images': ('150 MB', '1 item'),
         'Client photos': ('50 MB', '1 item'),
-        'Appointment photos': ('40 MB', '1 item'),
+        'Stencils': ('40 MB', '1 item'),
         'Private documents': ('0 B', '0 items'),
         'Client ID scans': ('0 B', '0 items'),
         'Other media': ('34 MB', '0 items'),

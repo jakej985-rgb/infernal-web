@@ -231,7 +231,7 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
                         const SizedBox(height: InfernalSpacing.xs),
                         Text(
                           filter == null
-                              ? 'Upload a client photo or appointment image with the button above. Portfolio images require an external storage provider.'
+                              ? 'Upload a stencil with the button above. Portfolio images require an external storage provider.'
                               : 'Choose another category filter or upload a new image.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
@@ -865,7 +865,7 @@ class _CategoryFilterBar extends StatelessWidget {
           selected: selected == null,
           onSelected: (_) => onChanged(null),
         ),
-        for (final category in MediaCategory.values)
+        for (final category in MediaCategory.activeCategories)
           ChoiceChip(
             label: Text(category.label),
             selected: selected == category,
@@ -1443,7 +1443,7 @@ class _UploadSheet extends ConsumerStatefulWidget {
 }
 
 class _UploadSheetState extends ConsumerState<_UploadSheet> {
-  MediaCategory _category = MediaCategory.clientPhoto;
+  MediaCategory _category = MediaCategory.appointmentImage;
   final TextEditingController _entityController = TextEditingController();
   String? _error;
   bool _picking = false;
@@ -1558,7 +1558,7 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
               dropdownColor: InfernalColors.surface,
               decoration: const InputDecoration(labelText: 'Category'),
               items: [
-                for (final category in MediaCategory.values)
+                for (final category in MediaCategory.activeCategories)
                   DropdownMenuItem(
                     value: category,
                     child: Text(
@@ -1629,7 +1629,7 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
             const SizedBox(height: InfernalSpacing.md),
             Text(
               portfolioBlocked
-                  ? 'External provider connections are not configured for this shop yet. Client photos and appointment images can still be uploaded privately.'
+                  ? 'External provider connections are not configured for this shop yet. Stencils can still be uploaded privately.'
                   : 'Images are resized and converted to WebP on this device. The best quality copy (up to 2560 px, max 15 MB) and a small grid thumbnail are stored privately for your shop.',
               style: const TextStyle(
                 color: InfernalColors.textSecondary,
