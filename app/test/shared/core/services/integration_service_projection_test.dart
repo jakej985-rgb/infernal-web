@@ -218,4 +218,133 @@ void main() {
     expect(find.text('COMMUNICATION GATEWAYS'), findsOneWidget);
     expect(find.textContaining('smtp.shop-a.invalid'), findsOneWidget);
   });
+
+  test(
+    'watchConfig treats placeholder tester org as unresolved and transitions cleanly to Shop A and Shop B',
+    () async {
+      final calls = <({String orgId, String columns})>[];
+      final subscribedOrgs = <String>[];
+      final unsubscribedOrgs = <String>[];
+      final activeOrg = _OrgHolder('tester');
+
+      final container = ProviderContainer(
+        overrides: [
+          orgIdProvider.overrideWith((ref) {
+            activeOrg.attach(ref);
+            return activeOrg.current;
+          }),
+          integrationServiceProvider.overrideWith(
+            (ref) => IntegrationService(
+              ref,
+              fetchConfig: (orgId, columns) async {
+                calls.add((orgId: orgId, columns: columns));
+                return {
+                  'org_id': orgId,
+                  'type': 'smtp',
+                  'google_connected': false,
+                  'google_email': null,
+                  'google_scopes': <String>[],
+                  'smtp_connected': true,
+                  'smtp_host': 'smtp.$orgId.invalid',
+                  'smtp_port': 587,
+                  'smtp_user': 'ops@$orgId.invalid',
+                  'smtp_password': 'MUST_NOT_LEAK',
+                  'google_refresh_token': 'MUST_NOT_LEAK',
+                  'updated_at': '2026-12-27T00:00:00Z',
+                };
+              },
+              subscribeChanges: (orgId, onChange) {
+                subscribedOrgs.add(orgId);
+                return () {
+                  unsubscribedOrgs.add(orgId);
+                };
+              },
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Placeholder 'tester' org stays loading with zero fetches and zero subscriptions.
+      final sub = container.listen(watchIntegrationConfigProvider, (_, _) {});
+      await _pump();
+      await _pump();
+      expect(sub.read().isLoading, isTrue);
+      expect(sub.read().hasError, isFalse);
+      expect(calls, isEmpty);
+      expect(subscribedOrgs, isEmpty);
+
+      // Transition to Shop A: explicit 10-column projection, settled Shop A subscription.
+      activeOrg.set('staging-shop-a');
+      await _pump();
+      await _pump();
+      await _pump();
+      expect(calls.length, 1);
+      expect(calls.single.orgId, 'staging-shop-a');
+      expect(calls.single.columns, kIntegrationSettingsPublicSelect);
+      expect(subscribedOrgs, ['staging-shop-a']);
+      final shopAConfig = sub.read().requireValue;
+      expect(shopAConfig.type, 'smtp');
+      expect(shopAConfig.smtp.connected, isTrue);
+      expect(shopAConfig.smtp.host, 'smtp.staging-shop-a.invalid');
+      expect(shopAConfig.smtp.port, 587);
+      expect(shopAConfig.smtp.user, 'ops@staging-shop-a.invalid');
+      expect(shopAConfig.google.connected, isFalse);
+      expect(shopAConfig.google.email, isEmpty);
+      expect(shopAConfig.google.scopes, isEmpty);
+      expect(calls.single.columns, isNot(contains('smtp_password')));
+      expect(calls.single.columns, isNot(contains('refresh_token')));
+
+      // Transition to Shop B: Shop A subscription unsubscribed, Shop B fetched & settled.
+      activeOrg.set('staging-shop-b');
+      await _pump();
+      await _pump();
+      await _pump();
+      expect(unsubscribedOrgs, ['staging-shop-a']);
+      expect(subscribedOrgs, ['staging-shop-a', 'staging-shop-b']);
+      expect(calls.length, 2);
+      expect(calls.last.orgId, 'staging-shop-b');
+      expect(calls.last.columns, kIntegrationSettingsPublicSelect);
+      final shopBConfig = sub.read().requireValue;
+      expect(shopBConfig.smtp.host, 'smtp.staging-shop-b.invalid');
+      expect(shopBConfig.smtp.user, 'ops@staging-shop-b.invalid');
+      expect(shopBConfig.smtp.host, isNot(contains('staging-shop-a')));
+      expect(calls.last.columns, isNot(contains('smtp_password')));
+      expect(calls.last.columns, isNot(contains('refresh_token')));
+
+      // Also verify direct watchConfig(orgId: 'tester') emits nothing and cancels cleanly.
+      final directTesterSub = container
+          .read(integrationServiceProvider)
+          .watchConfig(orgId: '  tester  ')
+          .listen((_) => fail('tester stream must not emit'));
+      await _pump();
+      await directTesterSub.cancel();
+      expect(calls.length, 2);
+
+      // Empty orgId still fails closed with StateError.
+      await expectLater(
+        container.read(integrationServiceProvider).watchConfig(orgId: '').first,
+        throwsA(isA<StateError>()),
+      );
+
+      sub.close();
+      await _pump();
+      expect(unsubscribedOrgs, ['staging-shop-a', 'staging-shop-b']);
+    },
+  );
+}
+
+class _OrgHolder {
+  _OrgHolder(this.current);
+  String current;
+  Ref? _ref;
+
+  void attach(Ref ref) {
+    _ref = ref;
+  }
+
+  void set(String next) {
+    current = next;
+    _ref?.invalidateSelf();
+  }
 }
