@@ -23,6 +23,12 @@ class AuditLog {
   });
 }
 
+/// Audit log stream for System Status. Kept top-level so rebuilds do not
+/// recreate the provider and trap RECENT LOGS in a permanent loading state.
+final recentAuditLogsProvider = StreamProvider<List<AuditLog>>(
+  (ref) => Stream.value(const <AuditLog>[]),
+);
+
 class SystemStatusPage extends ConsumerStatefulWidget {
   const SystemStatusPage({super.key});
 
@@ -69,9 +75,7 @@ class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
 
   @override
   Widget build(BuildContext context) {
-    final logsAsync = ref.watch(
-      StreamProvider((ref) => Stream.value(<AuditLog>[])),
-    );
+    final logsAsync = ref.watch(recentAuditLogsProvider);
     final useInfernal = ref.watch(labelModeProvider);
     final customLabels = ref.watch(orgLabelsProvider).value;
 
