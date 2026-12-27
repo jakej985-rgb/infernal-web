@@ -109,3 +109,14 @@ verify_jwt = true
 
 [functions.test-smtp-connection]
 verify_jwt = true
+
+# External-only shop portfolio storage (BYO S3/R2, Google Drive, OneDrive).
+# Zero portfolio bytes ever touch platform Cloudflare R2.
+[functions.portfolio-storage]
+verify_jwt = true
+
+# Gateway JWT is disabled ONLY so Google/Microsoft redirect callbacks can reach
+# Step 2; Step 1 enforces Bearer JWT + active shop admin + CORS, and Step 2
+# enforces provider-bound HMAC state + atomic one-time oauth_state_nonces.
+[functions.portfolio-oauth]
+verify_jwt = false

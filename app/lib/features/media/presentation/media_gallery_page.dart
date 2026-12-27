@@ -9,11 +9,14 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/data/org_provider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/byte_size_format.dart';
+import '../data/image_optimizer.dart';
 import '../data/media_image_picker.dart';
 import '../data/media_providers.dart';
+import '../data/portfolio_storage_service.dart';
 import '../data/upload_queue_controller.dart';
 import '../domain/media_models.dart';
 import '../domain/upload_task.dart';
+import 'portfolio_gallery_section.dart';
 import 'upload_task_status.dart';
 
 /// Media library for the shop: storage usage with quota warnings, the offline
@@ -165,6 +168,10 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
               onChanged: (value) => setState(() => _filter = value),
             ),
             const SizedBox(height: InfernalSpacing.md),
+            if (filter == null || filter == MediaCategory.portfolio) ...[
+              const PortfolioGallerySection(),
+              const SizedBox(height: InfernalSpacing.md),
+            ],
             mediaAsync.when(
               loading: () => const Padding(
                 padding: EdgeInsets.symmetric(vertical: InfernalSpacing.xl),
@@ -1519,8 +1526,12 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   String? _error;
   bool _picking = false;
 
+  bool get _externalPortfolioConnected =>
+      ref.read(portfolioStatusProvider).value?.connected == true;
+
   bool get _portfolioBlocked {
     if (!_category.requiresExternalProvider) return false;
+    if (_externalPortfolioConnected) return false;
     final status = ref.read(mediaStorageStatusProvider).value;
     if (status == null) return true;
     return status.portfolioExternalRequired &&
@@ -1562,6 +1573,27 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
+      if (_category.requiresExternalProvider && _externalPortfolioConnected) {
+        final optimized = ref
+            .read(imageOptimizerProvider)
+            .optimize(picked.bytes, category: MediaCategory.portfolio);
+        final dot = picked.name.lastIndexOf('.');
+        final stem = dot > 0 ? picked.name.substring(0, dot) : picked.name;
+        await ref
+            .read(portfolioStorageServiceProvider)
+            .uploadImage(
+              bytes: optimized.originalBytes,
+              filename: '$stem.webp',
+              title: stem,
+            );
+        ref.invalidate(portfolioItemsProvider);
+        if (!mounted) return;
+        navigator.pop();
+        messenger.showSnackBar(
+          SnackBar(content: Text('Uploaded ${picked.name} to external portfolio storage.')),
+        );
+        return;
+      }
       await ref
           .read(uploadQueueProvider.notifier)
           .enqueueImage(
@@ -1598,8 +1630,11 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   Widget build(BuildContext context) {
     final entityLabel = _category.entityLabel;
     final status = ref.watch(mediaStorageStatusProvider).value;
+    final externalConnected =
+        ref.watch(portfolioStatusProvider).value?.connected == true;
     final portfolioBlocked =
         _category.requiresExternalProvider &&
+        !externalConnected &&
         (status == null ||
             (status.portfolioExternalRequired &&
                 !status.portfolioProviderConfigured));
