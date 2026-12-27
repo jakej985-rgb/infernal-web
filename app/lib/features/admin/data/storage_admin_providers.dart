@@ -215,7 +215,31 @@ class StorageActivityEntry {
   };
 }
 
+/// PostgREST/PostgreSQL error codes indicating the R2 storage schema
+/// (migrations 33–39) has not been deployed in the active environment.
+/// Authorization errors (`42501`, `PGRST301`, HTTP `401`/`403`) are strictly
+/// excluded so access-control failures always surface as errors.
+const Set<String> storageSchemaUnavailableCodes = {
+  'PGRST205',
+  'PGRST202',
+  '42P01',
+  '42883',
+};
+
+const String defaultStorageSchemaUnavailableMessage =
+    'R2 storage is not enabled in this environment yet (migrations 33–39 not applied).';
+
+bool isStorageSchemaUnavailableError(Object error) {
+  if (error is sb.PostgrestException) {
+    final code = error.code?.trim().toUpperCase();
+    return code != null && storageSchemaUnavailableCodes.contains(code);
+  }
+  return false;
+}
+
 class StorageAdminSnapshot {
+  final bool schemaAvailable;
+  final String? unavailableReason;
   final int maxActiveShops;
   final int initialStorageQuotaBytes;
   final List<ShopStorageSummary> shops;
@@ -223,12 +247,23 @@ class StorageAdminSnapshot {
   final List<StorageActivityEntry> activity;
 
   const StorageAdminSnapshot({
+    this.schemaAvailable = true,
+    this.unavailableReason,
     required this.maxActiveShops,
     required this.initialStorageQuotaBytes,
     required this.shops,
     required this.failedUploads,
     required this.activity,
   });
+
+  const StorageAdminSnapshot.unavailable({String? reason})
+    : schemaAvailable = false,
+      unavailableReason = reason ?? defaultStorageSchemaUnavailableMessage,
+      maxActiveShops = 0,
+      initialStorageQuotaBytes = 0,
+      shops = const [],
+      failedUploads = const [],
+      activity = const [];
 
   int get activeShopCount => shops.length;
   int get totalUsedBytes =>
@@ -384,53 +419,27 @@ class StorageReconcileResult {
   );
 }
 
-/// Platform-admin storage operations. Reads go through RLS (platform admins
-/// can select all rows); quota and upload-toggle changes call the audited SQL
-/// RPCs from migration 34; reconcile calls the `media-storage` Edge Function.
-class StorageAdminActions {
-  const StorageAdminActions();
-
-  Future<StorageAdminSnapshot> fetchSnapshot() async {
-    final client = sb.Supabase.instance.client;
-
-    final settingsRow = await client
-        .from('platform_settings')
-        .select('max_active_shops, initial_storage_quota_bytes')
-        .eq('id', 1)
-        .maybeSingle();
-    final orgRows = await client
-        .from('organizations')
-        .select('id, name')
-        .order('created_at', ascending: true);
-    final usageRows = await client
-        .from('organization_storage_usage')
-        .select(
-          'organization_id, storage_quota_bytes, storage_used_bytes, '
-          'storage_reserved_bytes, uploads_disabled, last_reconciled_at',
-        );
-    final providerRows = await client
-        .from('storage_providers')
-        .select('id, organization_id, provider_type, storage_class, bucket_key, is_active, allow_new_uploads');
-    // PostgreSQL aggregates finalized media, private documents, and ID scans
-    // per shop/category (counts & bytes only — zero filenames/keys/PII).
-    final aggregateRows = _rows(
-      await client.rpc('platform_storage_aggregates'),
-    );
-    // Redacted summary RPC (replaces direct SELECT on media_upload_sessions).
-    final sessionRows = _rows(
-      await client.rpc(
-        'platform_storage_failed_summary',
-        params: {'p_limit': 50},
-      ),
-    );
-    final auditRows = await client
-        .from('storage_audit_logs')
-        .select(
-          'id, organization_id, actor_role, action, media_id, object_key, '
-          'details, created_at',
-        )
-        .order('created_at', ascending: false)
-        .limit(60);
+/// Loads the platform-wide R2 storage snapshot from injected read callbacks.
+/// Returns [StorageAdminSnapshot.unavailable] ONLY when the storage schema
+/// (tables/RPCs from migrations 33–39) does not exist. Authorization and
+/// network errors propagate unchanged.
+Future<StorageAdminSnapshot> loadStorageAdminSnapshot({
+  required Future<Map<String, dynamic>?> Function() readPlatformSettings,
+  required Future<dynamic> Function() readOrganizations,
+  required Future<dynamic> Function() readUsageRows,
+  required Future<dynamic> Function() readProviderRows,
+  required Future<dynamic> Function() readAggregateRows,
+  required Future<dynamic> Function() readFailedSummaryRows,
+  required Future<dynamic> Function() readAuditRows,
+}) async {
+  try {
+    final settingsRow = await readPlatformSettings();
+    final orgRows = await readOrganizations();
+    final usageRows = await readUsageRows();
+    final providerRows = await readProviderRows();
+    final aggregateRows = _rows(await readAggregateRows());
+    final sessionRows = _rows(await readFailedSummaryRows());
+    final auditRows = await readAuditRows();
 
     final orgs = _rows(orgRows);
     final usageByOrg = <String, Map<String, dynamic>>{};
@@ -565,53 +574,128 @@ class StorageAdminActions {
       failedUploads: failedUploads,
       activity: activity,
     );
+  } on sb.PostgrestException catch (error) {
+    if (isStorageSchemaUnavailableError(error)) {
+      return const StorageAdminSnapshot.unavailable();
+    }
+    rethrow;
+  }
+}
+
+/// Loads one shop's PostgreSQL-backed R2 storage tracker. Probes the usage
+/// table first so an unmigrated database short-circuits on a single 404 rather
+/// than issuing four parallel failing requests.
+Future<ShopStorageDetails> loadShopStorageDetails({
+  required String orgId,
+  required Future<dynamic> Function() readUsageRow,
+  required Future<dynamic> Function() readAggregateRows,
+  required Future<dynamic> Function() readSessionRows,
+  required Future<dynamic> Function() readAuditRows,
+}) async {
+  try {
+    final usage = await readUsageRow();
+    final usageRow = usage is Map ? Map<String, dynamic>.from(usage) : null;
+    if (usageRow == null) {
+      return ShopStorageDetails(orgId: orgId, hasUsageRecord: false);
+    }
+    final results = await Future.wait<dynamic>([
+      readAggregateRows(),
+      readSessionRows(),
+      readAuditRows(),
+    ]);
+    return ShopStorageDetails.fromAggregates(
+      orgId: orgId,
+      usageRow: usageRow,
+      categoryRows: _rows(results[0]),
+      pendingSessionRows: _rows(results[1]),
+      auditRows: _rows(results[2]),
+    );
+  } on sb.PostgrestException catch (error) {
+    if (isStorageSchemaUnavailableError(error)) {
+      return ShopStorageDetails.unavailable(orgId: orgId);
+    }
+    rethrow;
+  }
+}
+
+/// Platform-admin storage operations. Reads go through RLS (platform admins
+/// can select all rows); quota and upload-toggle changes call the audited SQL
+/// RPCs from migration 34; reconcile calls the `media-storage` Edge Function.
+class StorageAdminActions {
+  const StorageAdminActions();
+
+  Future<StorageAdminSnapshot> fetchSnapshot() async {
+    final client = sb.Supabase.instance.client;
+    return loadStorageAdminSnapshot(
+      readPlatformSettings: () async => await client
+          .from('platform_settings')
+          .select('max_active_shops, initial_storage_quota_bytes')
+          .eq('id', 1)
+          .maybeSingle(),
+      readOrganizations: () => client
+          .from('organizations')
+          .select('id, name')
+          .order('created_at', ascending: true),
+      readUsageRows: () => client
+          .from('organization_storage_usage')
+          .select(
+            'organization_id, storage_quota_bytes, storage_used_bytes, '
+            'storage_reserved_bytes, uploads_disabled, last_reconciled_at',
+          ),
+      readProviderRows: () => client
+          .from('storage_providers')
+          .select(
+            'id, organization_id, provider_type, storage_class, bucket_key, '
+            'is_active, allow_new_uploads',
+          ),
+      // PostgreSQL aggregates finalized media, private documents, and ID scans
+      // per shop/category (counts & bytes only — zero filenames/keys/PII).
+      readAggregateRows: () => client.rpc('platform_storage_aggregates'),
+      // Redacted summary RPC (replaces direct SELECT on media_upload_sessions).
+      readFailedSummaryRows: () => client.rpc(
+        'platform_storage_failed_summary',
+        params: {'p_limit': 50},
+      ),
+      readAuditRows: () => client
+          .from('storage_audit_logs')
+          .select(
+            'id, organization_id, actor_role, action, media_id, object_key, '
+            'details, created_at',
+          )
+          .order('created_at', ascending: false)
+          .limit(60),
+    );
   }
 
   /// Loads one shop's storage tracker from PostgreSQL only. No R2 request is
   /// made here; running [reconcile] is the only action that lists R2 objects.
   Future<ShopStorageDetails> fetchShopStorage(String orgId) async {
     final client = sb.Supabase.instance.client;
-    final usageFuture = client
-        .from('organization_storage_usage')
-        .select(
-          'organization_id, storage_quota_bytes, storage_used_bytes, '
-          'storage_reserved_bytes, uploads_disabled, last_reconciled_at',
-        )
-        .eq('organization_id', orgId)
-        .maybeSingle();
-    final aggregatesFuture = client.rpc(
-      'platform_storage_aggregates',
-      params: {'p_organization_id': orgId},
-    );
-    final sessionsFuture = client.rpc(
-      'platform_storage_session_summary',
-      params: {'p_organization_id': orgId},
-    );
-    final auditFuture = client
-        .from('storage_audit_logs')
-        .select('action, details, created_at')
-        .eq('organization_id', orgId)
-        .eq('action', 'reconcile_completed')
-        .order('created_at', ascending: false)
-        .limit(30);
-
-    final results = await Future.wait<dynamic>([
-      usageFuture,
-      aggregatesFuture,
-      sessionsFuture,
-      auditFuture,
-    ]);
-    final usage = results[0];
-    final usageRow = usage is Map ? Map<String, dynamic>.from(usage) : null;
-    if (usageRow == null) {
-      return ShopStorageDetails(orgId: orgId, hasUsageRecord: false);
-    }
-    return ShopStorageDetails.fromAggregates(
+    return loadShopStorageDetails(
       orgId: orgId,
-      usageRow: usageRow,
-      categoryRows: _rows(results[1]),
-      pendingSessionRows: _rows(results[2]),
-      auditRows: _rows(results[3]),
+      readUsageRow: () => client
+          .from('organization_storage_usage')
+          .select(
+            'organization_id, storage_quota_bytes, storage_used_bytes, '
+            'storage_reserved_bytes, uploads_disabled, last_reconciled_at',
+          )
+          .eq('organization_id', orgId)
+          .maybeSingle(),
+      readAggregateRows: () => client.rpc(
+        'platform_storage_aggregates',
+        params: {'p_organization_id': orgId},
+      ),
+      readSessionRows: () => client.rpc(
+        'platform_storage_session_summary',
+        params: {'p_organization_id': orgId},
+      ),
+      readAuditRows: () => client
+          .from('storage_audit_logs')
+          .select('action, details, created_at')
+          .eq('organization_id', orgId)
+          .eq('action', 'reconcile_completed')
+          .order('created_at', ascending: false)
+          .limit(30),
     );
   }
 

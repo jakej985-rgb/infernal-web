@@ -458,6 +458,8 @@ class ShopStorageCategoryRow {
 /// a platform admin explicitly runs reconciliation.
 class ShopStorageDetails {
   final String orgId;
+  final bool schemaAvailable;
+  final String? unavailableReason;
   final bool hasUsageRecord;
   final int quotaBytes;
   final int usedBytes;
@@ -471,6 +473,8 @@ class ShopStorageDetails {
 
   const ShopStorageDetails({
     required this.orgId,
+    this.schemaAvailable = true,
+    this.unavailableReason,
     this.hasUsageRecord = true,
     this.quotaBytes = 0,
     this.usedBytes = 0,
@@ -482,6 +486,24 @@ class ShopStorageDetails {
     this.lastVerifiedReport,
     this.lastSuccessfulReconcileAt,
   });
+
+  const ShopStorageDetails.unavailable({
+    required this.orgId,
+    String? reason,
+  }) : schemaAvailable = false,
+       unavailableReason =
+           reason ??
+           'R2 storage is not enabled in this environment yet (migrations 33–39 not applied).',
+       hasUsageRecord = false,
+       quotaBytes = 0,
+       usedBytes = 0,
+       reservedBytes = 0,
+       uploadsDisabled = false,
+       categories = const ShopStorageCategoryBreakdown(),
+       pendingUploadCount = 0,
+       lastReport = null,
+       lastVerifiedReport = null,
+       lastSuccessfulReconcileAt = null;
 
   factory ShopStorageDetails.fromRows({
     required String orgId,
