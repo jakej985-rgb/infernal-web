@@ -22,7 +22,10 @@ class UserService {
   String get _orgId => _ref.read(orgIdProvider);
 
   Stream<List<domain.User>> watchUsers({String? orgId}) {
-    final resolvedOrgId = orgId ?? _orgId;
+    final resolvedOrgId = (orgId ?? _orgId).trim();
+    if (isUnresolvedOrgId(resolvedOrgId)) {
+      return pendingOrgStream<List<domain.User>>();
+    }
     final client = sb.Supabase.instance.client;
     return client
         .from('users')

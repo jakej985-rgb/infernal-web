@@ -122,11 +122,15 @@ class ClientServiceSupabaseImpl implements ClientService {
 
   @override
   Stream<List<domain.Client>> watchClients() {
+    final resolvedOrgId = _orgId.trim();
+    if (isUnresolvedOrgId(resolvedOrgId)) {
+      return pendingOrgStream<List<domain.Client>>();
+    }
     final client = sb.Supabase.instance.client;
     return client
         .from('clients')
         .stream(primaryKey: ['id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .asyncMap((data) async {
           final clients = <domain.Client>[];
           for (final row in data) {

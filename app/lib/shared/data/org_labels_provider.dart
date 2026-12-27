@@ -4,6 +4,9 @@ import 'org_provider.dart';
 
 final orgLabelsProvider = StreamProvider<Map<String, String>>((ref) {
   final orgId = ref.watch(orgIdProvider);
+  if (isUnresolvedOrgId(orgId)) {
+    return Stream.value(const <String, String>{});
+  }
   final client = sb.Supabase.instance.client;
 
   return client

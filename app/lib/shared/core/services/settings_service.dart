@@ -26,7 +26,10 @@ class SettingsService {
   String get _orgId => _ref.read(orgIdProvider);
 
   Stream<SettingsSnapshot> watchSettings({String? orgId}) {
-    final resolvedOrgId = orgId ?? _orgId;
+    final resolvedOrgId = (orgId ?? _orgId).trim();
+    if (isUnresolvedOrgId(resolvedOrgId)) {
+      return pendingOrgStream<SettingsSnapshot>();
+    }
     final client = sb.Supabase.instance.client;
     return client
         .from('settings')
