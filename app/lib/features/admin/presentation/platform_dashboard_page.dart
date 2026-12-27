@@ -848,6 +848,28 @@ class _PlatformStorageSummary extends StatelessWidget {
         ],
       ),
       data: (snapshot) {
+        if (!snapshot.schemaAvailable) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                snapshot.unavailableReason ??
+                    defaultStorageSchemaUnavailableMessage,
+                style: const TextStyle(
+                  color: InfernalColors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: onRetry,
+                  child: const Text('RETRY'),
+                ),
+              ),
+            ],
+          );
+        }
         final approaching = snapshot.shopsWithWarnings;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PUBSPEC="${ROOT_DIR}/app/pubspec.yaml"
+PUBSPEC="${1:-${ROOT_DIR}/app/pubspec.yaml}"
 
 version=$(
   grep -E '^version:' "${PUBSPEC}" \

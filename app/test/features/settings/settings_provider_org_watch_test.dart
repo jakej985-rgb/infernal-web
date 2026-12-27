@@ -123,12 +123,12 @@ void main() {
       await _pump();
 
       expect(sub.read().shopName, 'Infernal Ink & Steel');
-      expect(calls.map((c) => c.orgId).toList(), ['tester']);
+      expect(calls, isEmpty);
 
       // Resolve staging-shop-a and emit custom settings.
       await _switchOrg(container, holder, 'staging-shop-a');
-      expect(calls[0].cancelled, isTrue);
-      calls[1].controller.add(_settingsSnapshot('Shop A Studio'));
+      expect(calls.map((c) => c.orgId).toList(), ['staging-shop-a']);
+      calls[0].controller.add(_settingsSnapshot('Shop A Studio'));
       await _pump();
       expect(sub.read().shopName, 'Shop A Studio');
       expect(
@@ -139,14 +139,14 @@ void main() {
 
       // Switch to staging-shop-b: must NOT expose Shop A Studio while loading or when absent.
       await _switchOrg(container, holder, 'staging-shop-b');
-      expect(calls[1].cancelled, isTrue);
+      expect(calls[0].cancelled, isTrue);
       expect(sub.read().shopName, 'Infernal Ink & Steel');
 
-      calls[2].controller.add(SettingsSnapshot(exists: false));
+      calls[1].controller.add(SettingsSnapshot(exists: false));
       await _pump();
       expect(sub.read().shopName, 'Infernal Ink & Steel');
 
-      calls[2].controller.add(_settingsSnapshot('Shop B Studio'));
+      calls[1].controller.add(_settingsSnapshot('Shop B Studio'));
       await _pump();
       expect(sub.read().shopName, 'Shop B Studio');
       expect(
@@ -156,14 +156,14 @@ void main() {
 
       // Switch back to staging-shop-a: restores only Shop A's scoped cache immediately.
       await _switchOrg(container, holder, 'staging-shop-a');
-      expect(calls[2].cancelled, isTrue);
+      expect(calls[1].cancelled, isTrue);
       expect(sub.read().shopName, 'Shop A Studio');
 
       // Switch to shop-less platform admin (''): cancels stream and returns defaults.
       await _switchOrg(container, holder, '');
-      expect(calls[3].cancelled, isTrue);
+      expect(calls[2].cancelled, isTrue);
       expect(sub.read().shopName, 'Infernal Ink & Steel');
-      expect(calls.length, 4);
+      expect(calls.length, 3);
 
       // Dispose and recreate on staging-shop-b.
       sub.close();
@@ -174,7 +174,7 @@ void main() {
       await _pump();
       expect(recreated.read().shopName, 'Shop B Studio');
       expect(calls.last.orgId, 'staging-shop-b');
-      expect(calls.length, 5);
+      expect(calls.length, 4);
     },
   );
 

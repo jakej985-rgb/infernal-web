@@ -8,7 +8,7 @@ echo "  Starting Vercel Build for Flutter Web      "
 echo "============================================="
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-APP_VERSION="$(bash "${SCRIPT_DIR}/scripts/read_app_version.sh")"
+APP_VERSION="$(bash "${SCRIPT_DIR}/scripts/resolve_build_version.sh")"
 
 # 1. Check build environment
 echo "Vercel environment: ${VERCEL_ENV:-local}"
@@ -117,6 +117,18 @@ flutter build web --release \
   --dart-define=SUPABASE_URL="$SUPABASE_URL" \
   --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
   --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+
+# Keep Flutter's generated version.json aligned with the resolved release version
+# (e.g. when main auto-increments patch without mutating app/pubspec.yaml).
+if [ -f "build/web/version.json" ]; then
+  APP_VERSION="$APP_VERSION" node -e '
+    const fs = require("fs");
+    const file = "build/web/version.json";
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    data.version = process.env.APP_VERSION;
+    fs.writeFileSync(file, JSON.stringify(data) + "\n");
+  '
+fi
 
 # 6. The Vercel project output directory is app/build/web.
 # Routing is owned by vercel.json, so no Build Output API files are needed.

@@ -80,7 +80,10 @@ class QuoteService {
   }
 
   Stream<List<domain.Quote>> watchQuotes({String? orgId}) {
-    final resolvedOrgId = orgId ?? _orgId;
+    final resolvedOrgId = (orgId ?? _orgId).trim();
+    if (isUnresolvedOrgId(resolvedOrgId)) {
+      return pendingOrgStream<List<domain.Quote>>();
+    }
     final client = sb.Supabase.instance.client;
     return client
         .from('quotes')

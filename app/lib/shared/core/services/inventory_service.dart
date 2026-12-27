@@ -22,7 +22,10 @@ class InventoryService {
   String get _orgId => _ref.read(orgIdProvider);
 
   Stream<List<domain.InventoryItem>> watchInventoryItems({String? orgId}) {
-    final resolvedOrgId = orgId ?? _orgId;
+    final resolvedOrgId = (orgId ?? _orgId).trim();
+    if (isUnresolvedOrgId(resolvedOrgId)) {
+      return pendingOrgStream<List<domain.InventoryItem>>();
+    }
     final client = sb.Supabase.instance.client;
     return client
         .from('inventory')
