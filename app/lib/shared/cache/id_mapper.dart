@@ -51,6 +51,11 @@ class IdMapper {
                 });
               }
             });
+            // Purge retired legacy 'document' namespace (documents now use UUIDs).
+            if (_uuidToId.remove('document') != null ||
+                _idToUuid.remove('document') != null) {
+              _saveMappings();
+            }
             debugPrint('[IdMapper] Successfully loaded nested mappings.');
           } else {
             // Legacy flat format: { "12345": "uuid" } -> Migrate to "client"
@@ -130,5 +135,14 @@ class IdMapper {
   /// Look up integer ID by UUID for a specific entity type
   int? getId(String entityType, String uuid) {
     return _uuidToId[entityType]?[uuid];
+  }
+
+  /// Clears all in-memory and persisted ID mappings on logout / account switch.
+  Future<void> clear() async {
+    _idToUuid.clear();
+    _uuidToId.clear();
+    try {
+      await _prefs.remove(_storageKey);
+    } catch (_) {}
   }
 }

@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/core/services/communication_service.dart';
+import '../../../shared/data/org_provider.dart';
 import '../../../../shared/domain/communication.dart';
 
 part 'communications_provider.g.dart';
 
 @riverpod
 Stream<List<CommunicationRitual>> communications(Ref ref) {
+  final orgId = ref.watch(orgIdProvider);
   final commsService = ref.watch(communicationServiceProvider);
-  return commsService.watchCommunications();
+  return commsService.watchCommunications(orgId: orgId);
 }
 
 @riverpod

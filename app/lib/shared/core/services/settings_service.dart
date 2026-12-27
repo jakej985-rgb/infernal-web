@@ -15,6 +15,7 @@ class SettingsSnapshot {
 
 @riverpod
 SettingsService settingsService(Ref ref) {
+  ref.watch(orgIdProvider);
   return SettingsService(ref);
 }
 
@@ -24,12 +25,13 @@ class SettingsService {
 
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<SettingsSnapshot> watchSettings() {
+  Stream<SettingsSnapshot> watchSettings({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('settings')
         .stream(primaryKey: ['org_id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .map((data) {
           if (data.isEmpty) {
             return SettingsSnapshot(exists: false);

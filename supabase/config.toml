@@ -52,3 +52,60 @@ verify_jwt = true
 # the function checks the password rule on the server before updating.
 [functions.update-recovery-password]
 verify_jwt = true
+
+# Media storage on Cloudflare R2. The caller must be signed in; the function
+# checks organization membership, quota and platform admin access itself.
+[functions.media-storage]
+verify_jwt = true
+
+# Private documents on dedicated private Cloudflare R2 bucket. Admin-only
+# until artist/client assignment authorization exists.
+[functions.private-documents]
+verify_jwt = true
+
+# Client ID scans on dedicated isolated private Cloudflare R2 bucket.
+# Shop admin only (no artist, no platform super-admin, no break-glass).
+[functions.id-scans]
+verify_jwt = true
+
+# Server-to-server durable audit writer for the V-12 Cloudflare Worker.
+# Gateway JWT is disabled ONLY because the Worker authenticates via the
+# dedicated CSPRNG bearer secret BROKER_AUDIT_WRITER_TOKEN (>= 32 bytes),
+# never a user JWT. Enforces HTTPS, strict JSON allowlist, canonical SHA-256
+# payloadHash verification, and append-only RPC semantics (503 if unset).
+[functions.broker-audit-writer]
+verify_jwt = false
+
+# Internal database webhook triggers via pg_net. Gateway JWT is disabled only
+# because pg_net sends x-webhook-secret instead of a user JWT; each function
+# enforces mandatory INTERNAL_WEBHOOK_SECRET (503 if unset, 401 if invalid).
+[functions.send-email]
+verify_jwt = false
+
+[functions.sync-appointment]
+verify_jwt = false
+
+[functions.sync-contact]
+verify_jwt = false
+
+# Google OAuth flow. Gateway JWT is disabled so Google's callback redirect can
+# reach Step 2; Step 1 enforces caller JWT + active shop admin in code, and
+# Step 2 enforces HMAC-SHA256 signed state + active initiator re-verification.
+[functions.auth-google]
+verify_jwt = false
+
+# Shop integration management endpoints (active shop admin only).
+[functions.save-smtp-config]
+verify_jwt = true
+
+[functions.disconnect-integration]
+verify_jwt = true
+
+[functions.get-google-contacts]
+verify_jwt = true
+
+[functions.sync-all-appointments]
+verify_jwt = true
+
+[functions.test-smtp-connection]
+verify_jwt = true

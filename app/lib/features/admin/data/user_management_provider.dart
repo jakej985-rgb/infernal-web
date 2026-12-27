@@ -4,14 +4,16 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/config/supabase_config.dart';
 import '../../../shared/core/services/user_service.dart';
+import '../../../shared/data/org_provider.dart';
 import '../../../shared/domain/user.dart' as domain;
 
 part 'user_management_provider.g.dart';
 
 @riverpod
 Stream<List<domain.User>> allUsers(Ref ref) {
+  final orgId = ref.watch(orgIdProvider);
   final userService = ref.watch(userServiceProvider);
-  return userService.watchUsers();
+  return userService.watchUsers(orgId: orgId);
 }
 
 @riverpod
@@ -27,15 +29,18 @@ UserManagementService userManagementService(Ref ref) {
 
 typedef ResetPasswordEmailSender =
     Future<void> Function(String email, {String? redirectTo});
+typedef AuthSignUpUser = Future<String> Function(String email, String password);
 
 class UserManagementService {
   UserManagementService(
     this._ref, {
     ResetPasswordEmailSender? resetPasswordEmailSender,
+    AuthSignUpUser? signUpUser,
     bool? isWeb,
     Uri? baseUri,
   }) : _resetPasswordEmailSender =
            resetPasswordEmailSender ?? _sendResetPasswordEmail,
+       _signUpUser = signUpUser ?? _defaultSignUpUser,
        _isWeb = isWeb ?? kIsWeb,
        _baseUri = baseUri ?? Uri.base;
 
@@ -49,8 +54,31 @@ class UserManagementService {
     );
   }
 
+  static Future<String> _defaultSignUpUser(
+    String email,
+    String password,
+  ) async {
+    // Instantiate a separate SupabaseClient to sign up the new user without affecting current admin session
+    final secondaryClient = SupabaseClient(
+      SupabaseConfig.url,
+      SupabaseConfig.key,
+    );
+
+    final response = await secondaryClient.auth.signUp(
+      email: email,
+      password: password,
+    );
+
+    final newUid = response.user?.id;
+    if (newUid == null) {
+      throw Exception('Failed to retrieve UID for created user');
+    }
+    return newUid;
+  }
+
   final Ref _ref;
   final ResetPasswordEmailSender _resetPasswordEmailSender;
+  final AuthSignUpUser _signUpUser;
   final bool _isWeb;
   final Uri _baseUri;
 
@@ -64,34 +92,28 @@ class UserManagementService {
     required String role,
     double? hourlyRate,
   }) async {
-    // Instantiate a separate SupabaseClient to sign up the new user without affecting current admin session
-    final secondaryClient = SupabaseClient(
-      SupabaseConfig.url,
-      SupabaseConfig.key,
-    );
-
-    try {
-      final response = await secondaryClient.auth.signUp(
-        email: email,
-        password: password,
-      );
-
-      final newUid = response.user?.id;
-      if (newUid == null) {
-        throw Exception('Failed to retrieve UID for created user');
-      }
-
-      await _userService.createUserWithUid(
-        uid: newUid,
-        email: email,
-        username: username,
-        displayName: displayName,
-        role: role,
-        hourlyRate: hourlyRate ?? 150.0,
-      );
-    } finally {
-      // SupabaseClient doesn't require explicit disposal on standard HTTP clients
+    final targetOrgId = _ref.read(orgIdProvider);
+    if (targetOrgId.isEmpty || targetOrgId == 'tester') {
+      throw Exception('No active organization selected for user creation.');
     }
+
+    final newUid = await _signUpUser(email, password);
+
+    if (_ref.read(orgIdProvider) != targetOrgId) {
+      throw Exception(
+        'Active organization changed while creating user. Please retry.',
+      );
+    }
+
+    await _userService.createUserWithUid(
+      uid: newUid,
+      email: email,
+      username: username,
+      displayName: displayName,
+      role: role,
+      hourlyRate: hourlyRate ?? 150.0,
+      orgId: targetOrgId,
+    );
   }
 
   Future<void> createPlatformAdmin({

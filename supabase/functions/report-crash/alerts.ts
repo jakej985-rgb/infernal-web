@@ -8,6 +8,8 @@
 //
 // Alerts are best effort. A failed alert must never stop crash report storage.
 
+import { redactSensitiveUrls } from "../shared/storage/security_utils.ts";
+
 export type CrashAlertReport = {
   id: string;
   errorMessage: string;
@@ -106,7 +108,7 @@ export function buildCrashAlertText(
   report: CrashAlertReport,
   link?: string | null,
 ): string {
-  const error = collapse(report.errorMessage);
+  const error = collapse(redactSensitiveUrls(report.errorMessage));
   const preview = error.length > MAX_ERROR_PREVIEW
     ? `${error.slice(0, MAX_ERROR_PREVIEW - 3)}...`
     : error;
@@ -119,7 +121,7 @@ export function buildCrashAlertText(
 
   const platform = clean(report.platform);
   const appVersion = clean(report.appVersion);
-  const route = clean(report.route);
+  const route = clean(redactSensitiveUrls(report.route ?? ""));
   const occurredAt = clean(report.occurredAt);
 
   if (platform) lines.push(`Platform: ${platform}`);
@@ -237,7 +239,7 @@ async function sendEmailAlert(
   report: CrashAlertReport,
   fetchImpl: FetchLike,
 ): Promise<void> {
-  const error = collapse(report.errorMessage);
+  const error = collapse(redactSensitiveUrls(report.errorMessage));
   const subjectPreview = error.length > 100
     ? `${error.slice(0, 97)}...`
     : error || "Unknown error";
@@ -277,7 +279,9 @@ async function runChannel(
       await send();
       return { channel, ok: true, error: null };
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
+      lastError = redactSensitiveUrls(
+        error instanceof Error ? error.message : String(error),
+      );
       if (attempt === 0 && retryDelayMs > 0) {
         await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       }

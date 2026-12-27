@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../storage/redacted_storage_errors.dart';
+
 typedef CrashReportSender = Future<void> Function(Map<String, dynamic> body);
 
 const int _maxDatabaseFieldLength = 600;
@@ -52,7 +54,7 @@ String formatDatabaseErrorMessage({
   final requestMethod = trimmedMethod.isEmpty
       ? 'REQUEST'
       : trimmedMethod.toUpperCase();
-  final trimmedPath = path.trim();
+  final trimmedPath = redactSensitiveUrls(path.trim());
   final requestPath = _truncateText(
     trimmedPath.isEmpty ? '/' : trimmedPath,
     200,
@@ -68,7 +70,7 @@ String formatDatabaseErrorMessage({
     if (parsed.hint.isNotEmpty) 'hint: ${parsed.hint}',
   ];
   if (parts.isEmpty) return base;
-  return '$base: ${parts.join('; ')}';
+  return redactSensitiveUrls('$base: ${parts.join('; ')}');
 }
 
 String _databaseField(Object? value) {
@@ -184,17 +186,19 @@ class CrashReporter {
   String _currentRoute() {
     try {
       final route = routeProvider?.call();
-      return route == null ? '' : _truncateText(route, 200);
+      return route == null
+          ? ''
+          : _truncateText(redactSensitiveUrls(route), 200);
     } catch (_) {
       return '';
     }
   }
 
   static String _format(Object error, String? context) {
-    final text = error.toString().trim();
+    final text = redactSensitiveUrls(error.toString().trim());
     if (text.isEmpty) return '';
     if (context == null || context.trim().isEmpty) return text;
-    return '${context.trim()}: $text';
+    return '${redactSensitiveUrls(context.trim())}: $text';
   }
 
   static String _platformName() {

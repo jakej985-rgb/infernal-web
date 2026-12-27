@@ -1,55 +1,83 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { getActiveGoogleToken, getOrCreateCalendar } from "../shared/google-client.ts";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  buildIntegrationCorsHeaders,
+  isAuthorizedShopCaller,
+  isOriginAllowed,
+  isSafeOrgId,
+  isValidGoogleCalendarId,
+  isValidGoogleEventId,
+  parseAllowedOrigins,
+  safeJsonResponse,
+  SECURITY_RESPONSE_HEADERS,
+} from "../shared/integration_security.ts";
 
 serve(async (req: Request) => {
+  const allowedOrigins = parseAllowedOrigins(Deno.env.get("ALLOWED_ORIGINS"));
+  const corsHeaders = buildIntegrationCorsHeaders(req, allowedOrigins, "POST, OPTIONS");
+
   if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+    if (!isOriginAllowed(req, allowedOrigins)) {
+      return safeJsonResponse(403, { error: "Origin not allowed." });
+    }
+    return new Response("ok", { headers: { ...corsHeaders, ...SECURITY_RESPONSE_HEADERS } });
+  }
+  if (req.method !== "POST") {
+    return safeJsonResponse(405, { error: "Method not allowed." }, corsHeaders);
+  }
+  if (!isOriginAllowed(req, allowedOrigins)) {
+    return safeJsonResponse(403, { error: "Origin not allowed." });
   }
 
   try {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
-      return new Response(JSON.stringify({ error: "Missing Authorization header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Missing Authorization header." }, corsHeaders);
     }
 
-    // Authenticate user
-    const supabaseClient = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
-      { global: { headers: { Authorization: authHeader } } }
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !supabaseAnonKey || !supabaseServiceKey) {
+      return safeJsonResponse(503, { error: "Service configuration is incomplete." }, corsHeaders);
+    }
+
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(401, { error: "Unauthorized." }, corsHeaders);
     }
 
-    const { orgId } = await req.json();
-    if (!orgId) {
-      return new Response(JSON.stringify({ error: "Missing orgId" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    let body: Record<string, unknown>;
+    try {
+      const parsed = await req.json();
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return safeJsonResponse(400, { error: "Invalid request body." }, corsHeaders);
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return safeJsonResponse(400, { error: "Invalid JSON body." }, corsHeaders);
     }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? ""
-    );
+    const orgId = body.orgId;
+    if (!isSafeOrgId(orgId)) {
+      return safeJsonResponse(400, { error: "Missing or invalid orgId." }, corsHeaders);
+    }
 
-    // Fetch active integration type
+    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const { data: callerProfile, error: profileError } = await supabaseAdmin
+      .from("users")
+      .select("org_id, role, is_deleted")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+      return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
+    }
+
     const { data: integration, error: integrationError } = await supabaseAdmin
       .from("integration_settings")
       .select("type")
@@ -57,17 +85,16 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (integrationError || !integration || integration.type !== "google") {
-      return new Response(JSON.stringify({ error: "Google integration is not active" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return safeJsonResponse(400, { error: "Google integration is not active." }, corsHeaders);
     }
 
-    // Load credentials and calendar ID
     const credentials = await getActiveGoogleToken(orgId);
     const calendarId = await getOrCreateCalendar(orgId, credentials.accessToken, credentials.calendarId);
+    if (!isValidGoogleCalendarId(calendarId)) {
+      throw new Error("invalid_calendar_id");
+    }
+    const encodedCal = encodeURIComponent(calendarId);
 
-    // Fetch active appointments
     const { data: appointments, error: apptError } = await supabaseAdmin
       .from("appointments")
       .select("id, title, notes, start_time, end_time, google_event_id")
@@ -75,33 +102,36 @@ serve(async (req: Request) => {
       .eq("is_deleted", false);
 
     if (apptError) {
-      throw new Error(`Failed to load appointments: ${apptError.message}`);
+      throw new Error("appointments_load_failed");
     }
 
     let successCount = 0;
     let failureCount = 0;
 
     for (const appt of appointments || []) {
-      if (!appt.start_time || !appt.end_time) {
+      if (!appt.start_time || !appt.end_time) continue;
+      const startDate = new Date(appt.start_time);
+      const endDate = new Date(appt.end_time);
+      if (!Number.isFinite(startDate.getTime()) || !Number.isFinite(endDate.getTime())) {
+        failureCount++;
         continue;
       }
 
       const event = {
         summary: appt.title || "Tattoo Appointment",
         description: appt.notes || "",
-        start: {
-          dateTime: new Date(appt.start_time).toISOString(),
-        },
-        end: {
-          dateTime: new Date(appt.end_time).toISOString(),
-        },
+        start: { dateTime: startDate.toISOString() },
+        end: { dateTime: endDate.toISOString() },
       };
 
       try {
         if (appt.google_event_id) {
-          // Update event on Google Calendar
+          if (!isValidGoogleEventId(appt.google_event_id)) {
+            failureCount++;
+            continue;
+          }
           const updateRes = await fetch(
-            `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events/${appt.google_event_id}`,
+            `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events/${encodeURIComponent(appt.google_event_id)}`,
             {
               method: "PUT",
               headers: {
@@ -109,79 +139,58 @@ serve(async (req: Request) => {
                 "Content-Type": "application/json",
               },
               body: JSON.stringify(event),
-            }
+            },
           );
 
           if (updateRes.ok) {
             successCount++;
-          } else if (updateRes.status === 404 || updateRes.status === 410) {
-            // Recreate if deleted on Google Calendar
-            const createRes = await fetch(
-              `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events`,
-              {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${credentials.accessToken}`,
-                  "Content-Type": "application/json",
-                },
-                body: JSON.stringify(event),
-              }
-            );
-
-            if (createRes.ok) {
-              const createData = await createRes.json();
-              await supabaseAdmin
-                .from("appointments")
-                .update({ google_event_id: createData.id })
-                .eq("id", appt.id);
-              successCount++;
-            } else {
-              failureCount++;
-            }
-          } else {
-            console.error(`Google update event failed with status ${updateRes.status}:`, await updateRes.text());
-            failureCount++;
+            continue;
           }
-        } else {
-          // Insert new event on Google Calendar
-          const createRes = await fetch(
-            `https://www.googleapis.com/calendar/v3/calendars/${calendarId}/events`,
-            {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${credentials.accessToken}`,
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(event),
-            }
-          );
+          if (updateRes.status !== 404 && updateRes.status !== 410) {
+            console.error(`sync-all-appointments update status=${updateRes.status}`);
+            failureCount++;
+            continue;
+          }
+        }
 
-          if (createRes.ok) {
-            const createData = await createRes.json();
+        const createRes = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${credentials.accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(event),
+          },
+        );
+
+        if (createRes.ok) {
+          const createData = await createRes.json();
+          if (isValidGoogleEventId(createData?.id)) {
             await supabaseAdmin
               .from("appointments")
               .update({ google_event_id: createData.id })
-              .eq("id", appt.id);
-            successCount++;
-          } else {
-            console.error(`Google create event failed:`, await createRes.text());
-            failureCount++;
+              .eq("id", appt.id)
+              .eq("org_id", orgId);
           }
+          successCount++;
+        } else {
+          console.error(`sync-all-appointments create status=${createRes.status}`);
+          failureCount++;
         }
-      } catch (err) {
-        console.error(`Failed to sync appointment ${appt.id}:`, err);
+      } catch {
         failureCount++;
       }
     }
 
-    return new Response(JSON.stringify({ success: true, synced: successCount, failed: failureCount }), {
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
-  } catch (error: any) {
-    console.error("sync-all-appointments error:", error);
-    return new Response(JSON.stringify({ error: error.message }), {
-      status: 500,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    });
+    return safeJsonResponse(
+      200,
+      { success: true, synced: successCount, failed: failureCount },
+      corsHeaders,
+    );
+  } catch (error) {
+    console.error("sync-all-appointments failed:", error instanceof Error ? error.name : "unknown_error");
+    return safeJsonResponse(500, { error: "Failed to sync appointments." }, corsHeaders);
   }
 });
