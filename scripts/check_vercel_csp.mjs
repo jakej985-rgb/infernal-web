@@ -85,6 +85,10 @@ function checkDirectives(errors, label, csp, expectStagingBroker) {
       }
     }
   }
+  const connectSrc = (directives.get("connect-src") || "").split(/\s+/);
+  if (!connectSrc.includes("blob:")) {
+    errors.push(`${label}: connect-src must include blob: for Flutter Web media uploads`);
+  }
   if (!expectStagingBroker) {
     if (csp.toLowerCase().includes("staging") || csp.includes(STAGING_BROKER_HOST)) {
       errors.push(`${label}: production/default CSP must not reference the staging broker`);

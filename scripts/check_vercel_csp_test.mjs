@@ -92,6 +92,19 @@ test("rejects wildcard origin and weakened object-src in production CSP", () => 
   }
 });
 
+test("rejects connect-src missing blob: for Flutter Web media uploads", () => {
+  const { dir, file } = writeTempConfig({
+    headers: [{ source: "/(.*)", headers: [...nonCspHeaders(), { key: "Content-Security-Policy", value: BASE_CSP }] }],
+  });
+  try {
+    const result = runChecker(file);
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes("connect-src must include blob:"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("rejects duplicate matching CSP headers when missing guard is omitted", () => {
   const { dir, file } = writeTempConfig({
     headers: [
