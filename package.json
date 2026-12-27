@@ -8,6 +8,8 @@
         "test:supabase:local": "bash scripts/test_supabase_local.sh",
         "test:password-reset:local": "bash scripts/test_password_reset_e2e.sh",
         "test:auth-redirects": "node scripts/check_auth_redirect_allowlist.mjs && node --test scripts/check_auth_redirect_allowlist_test.mjs",
+        "test:csp": "node scripts/check_vercel_csp.mjs && node --test scripts/check_vercel_csp_test.mjs",
+        "test:version": "node --test scripts/resolve_build_version_test.mjs",
         "test:direct-paths": "node scripts/test_direct_paths.mjs",
         "test:alerts": "deno test --no-lock supabase/functions/report-crash/alerts_test.ts",
         "test:media-storage": "deno test --no-lock supabase/functions/media-storage/",

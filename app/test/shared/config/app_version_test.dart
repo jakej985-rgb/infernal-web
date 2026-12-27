@@ -27,9 +27,25 @@ void main() {
     expect((result.stdout as String).trim(), expected);
   });
 
-  test('deploy build scripts inject APP_VERSION from pubspec', () {
+  test('deploy build scripts inject resolved APP_VERSION', () {
+    final vercelScript = File(_repoPath('build-vercel.sh')).readAsStringSync();
+    expect(
+      vercelScript,
+      contains('resolve_build_version.sh'),
+      reason: 'build-vercel.sh must resolve the release version',
+    );
+    expect(
+      vercelScript,
+      contains('--dart-define=APP_VERSION'),
+      reason: 'build-vercel.sh must pass APP_VERSION to flutter build web',
+    );
+    expect(
+      vercelScript,
+      contains('build/web/version.json'),
+      reason: 'build-vercel.sh must align version.json with APP_VERSION',
+    );
+
     for (final script in [
-      'build-vercel.sh',
       'scripts/build_web_release.sh',
       'scripts/test_password_reset_e2e.sh',
     ]) {
