@@ -23,13 +23,23 @@ enum StorageProviderType {
 }
 
 /// Where a media object belongs in the shop.
+///
+/// Legacy wire values (`artist_portfolio`, `client_photo`) remain parsable so
+/// older rows never crash, while the UI offers only [activeCategories]:
+/// `Portfolio` and `Stencils`.
 enum MediaCategory {
   portfolio('portfolio', 'Portfolio'),
   artistPortfolio('artist_portfolio', 'Artist portfolio'),
   clientPhoto('client_photo', 'Client photo'),
-  appointmentImage('appointment_image', 'Appointment image');
+  appointmentImage('appointment_image', 'Stencils');
 
   const MediaCategory(this.wireValue, this.label);
+
+  /// Categories shown in gallery filters and new-upload forms.
+  static const List<MediaCategory> activeCategories = [
+    MediaCategory.portfolio,
+    MediaCategory.appointmentImage,
+  ];
 
   final String wireValue;
   final String label;

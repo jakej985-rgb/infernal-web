@@ -159,7 +159,7 @@ void main() {
         'Portfolio images',
         'Artist images',
         'Client photos',
-        'Appointment photos',
+        'Stencils',
         'Private documents',
         'Client ID scans',
         'Other media',
