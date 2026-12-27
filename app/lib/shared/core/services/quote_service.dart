@@ -10,6 +10,7 @@ part 'quote_service.g.dart';
 
 @riverpod
 QuoteService quoteService(Ref ref) {
+  ref.watch(orgIdProvider);
   return QuoteService(ref);
 }
 
@@ -20,12 +21,13 @@ class QuoteService {
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<List<domain.Quote>> watchQuotes() {
+  Stream<List<domain.Quote>> watchQuotes({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('quotes')
         .stream(primaryKey: ['id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .asyncMap((data) async {
           final list = <domain.Quote>[];
           for (final row in data) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import '../../../shared/core/services/quote_service.dart' as srv;
+import '../../../shared/data/org_provider.dart';
 import '../../../../shared/domain/quote.dart' as domain;
 
 part 'quotes_provider.g.dart';
@@ -14,10 +15,11 @@ class QuoteSearchQuery extends _$QuoteSearchQuery {
 
 @riverpod
 Stream<List<domain.Quote>> filteredQuotes(Ref ref) {
+  final orgId = ref.watch(orgIdProvider);
   final query = ref.watch(quoteSearchQueryProvider);
   final quoteService = ref.watch(srv.quoteServiceProvider);
 
-  return quoteService.watchQuotes().map((quotes) {
+  return quoteService.watchQuotes(orgId: orgId).map((quotes) {
     if (query.isEmpty) return quotes;
     final lowerQ = query.toLowerCase();
     return quotes.where((q) {
