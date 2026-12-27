@@ -162,15 +162,15 @@ try {
   const mediaId1 = "40000000-0000-4000-8000-000000000001";
   const futureExp = new Date(Date.now() + 900_000).toISOString();
   const res1 = (await client.query(
-    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'a.webp','portfolio',NULL,'image/webp','image/webp',100,20,10,10,'idem-sql-1',$7,NULL,'fp-1') AS r`,
-    [ORG_A, ARTIST_A, provByClass.get("portfolio")!.id, mediaId1, `shops/${ORG_A}/portfolio/${mediaId1}/original.webp`, `shops/${ORG_A}/portfolio/${mediaId1}/thumbnail.webp`, futureExp],
+    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'a.webp','client_photo','client-1','image/webp','image/webp',100,20,10,10,'idem-sql-1',$7,NULL,'fp-1') AS r`,
+    [ORG_A, ARTIST_A, provByClass.get("private_media")!.id, mediaId1, `shops/${ORG_A}/clients/client-1/${mediaId1}.webp`, `shops/${ORG_A}/clients/client-1/${mediaId1}_thumb.webp`, futureExp],
   )).rows[0].r;
   assert(res1.status === "ok", "media_reserve_upload succeeds", res1);
 
   // V-07 idempotency conflict when fingerprint differs.
   const idemConflict = (await client.query(
-    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'a.webp','portfolio',NULL,'image/webp','image/webp',100,20,10,10,'idem-sql-1',$7,NULL,'fp-DIFFERENT') AS r`,
-    [ORG_A, ARTIST_A, provByClass.get("portfolio")!.id, "40000000-0000-4000-8000-000000000099", `shops/${ORG_A}/portfolio/40000000-0000-4000-8000-000000000099/original.webp`, `shops/${ORG_A}/portfolio/40000000-0000-4000-8000-000000000099/thumbnail.webp`, futureExp],
+    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'a.webp','client_photo','client-1','image/webp','image/webp',100,20,10,10,'idem-sql-1',$7,NULL,'fp-DIFFERENT') AS r`,
+    [ORG_A, ARTIST_A, provByClass.get("private_media")!.id, "40000000-0000-4000-8000-000000000099", `shops/${ORG_A}/clients/client-1/40000000-0000-4000-8000-000000000099.webp`, `shops/${ORG_A}/clients/client-1/40000000-0000-4000-8000-000000000099_thumb.webp`, futureExp],
   )).rows[0].r;
   assert(idemConflict.status === "idempotency_conflict", "V-07 idempotency conflict detected", idemConflict);
 
@@ -188,8 +188,8 @@ try {
 
   // 6. V-04 replacement authorization bypass blocked in SQL.
   const unauthReplace = (await client.query(
-    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'b.webp','portfolio',NULL,'image/webp','image/webp',100,20,10,10,'idem-sql-2',$7,$8,'fp-2') AS r`,
-    [ORG_A, ARTIST_A2, provByClass.get("portfolio")!.id, "40000000-0000-4000-8000-000000000002", `shops/${ORG_A}/portfolio/40000000-0000-4000-8000-000000000002/original.webp`, `shops/${ORG_A}/portfolio/40000000-0000-4000-8000-000000000002/thumbnail.webp`, futureExp, mediaId1],
+    `SELECT public.media_reserve_upload($1,$2,$3,$4,$5,$6,'b.webp','client_photo','client-1','image/webp','image/webp',100,20,10,10,'idem-sql-2',$7,$8,'fp-2') AS r`,
+    [ORG_A, ARTIST_A2, provByClass.get("private_media")!.id, "40000000-0000-4000-8000-000000000002", `shops/${ORG_A}/clients/client-1/40000000-0000-4000-8000-000000000002.webp`, `shops/${ORG_A}/clients/client-1/40000000-0000-4000-8000-000000000002_thumb.webp`, futureExp, mediaId1],
   )).rows[0].r;
   assert(unauthReplace.status === "replacement_not_allowed", "V-04 non-owner artist cannot replace media", unauthReplace);
 

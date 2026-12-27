@@ -45,15 +45,25 @@ export type RouteErrorCode =
   | "provider_unavailable"
   | "provider_unsupported"
   | "provider_decommissioned"
-  | "provider_class_mismatch";
+  | "provider_class_mismatch"
+  | "external_provider_required";
 
 export type ResolveResult =
   | { ok: true; provider: StorageProvider; row?: StorageProviderRowLike; providerType: string; bucketKey: string; storageClass: StorageClass }
   | { ok: false; status: number; code: RouteErrorCode; message: string };
 
 const R2_LIKE = new Set(["cloudflare_r2", "s3_compatible"]);
+const EXTERNAL_PORTFOLIO_PROVIDERS = new Set(["google_drive", "onedrive", "s3_compatible"]);
 
-/** Hard allowlist preventing sensitive classes from routing to wrong buckets/CDNs. */
+function isExternalPortfolioKey(key: string): boolean {
+  return key === "portfolio_external" || /^ext_portfolio_[a-z0-9_]+$/.test(key);
+}
+
+/**
+ * Hard allowlist preventing sensitive classes from routing to wrong buckets/CDNs.
+ * Existing legacy portfolio objects on platform R2 stay readable; use
+ * `isAllowedNewUploadBinding` for new uploads (portfolio requires external providers).
+ */
 export function isAllowedClassBinding(
   storageClass: StorageClass,
   providerType: string,
@@ -64,9 +74,10 @@ export function isAllowedClassBinding(
 
   switch (storageClass) {
     case "portfolio":
-      return key === "private_media" ||
-        key === "portfolio_external" ||
-        /^(r2_media_|ext_portfolio_)[a-z0-9_]+$/.test(key);
+      return (
+        (EXTERNAL_PORTFOLIO_PROVIDERS.has(type) && isExternalPortfolioKey(key)) ||
+        (type === "cloudflare_r2" && (key === "private_media" || /^r2_media_[a-z0-9_]+$/.test(key)))
+      );
     case "private_media":
       return R2_LIKE.has(type) &&
         (key === "private_media" || /^r2_media_[a-z0-9_]+$/.test(key));
@@ -81,12 +92,37 @@ export function isAllowedClassBinding(
   }
 }
 
+/**
+ * Strict allowlist for NEW uploads. Portfolio and artist_portfolio images may
+ * never be written to platform Cloudflare R2 — they require an external provider.
+ */
+export function isAllowedNewUploadBinding(
+  storageClass: StorageClass,
+  providerType: string,
+  bucketKey: string,
+): boolean {
+  const type = providerType.trim().toLowerCase();
+  const key = bucketKey.trim();
+  if (storageClass === "portfolio") {
+    return EXTERNAL_PORTFOLIO_PROVIDERS.has(type) && isExternalPortfolioKey(key);
+  }
+  return isAllowedClassBinding(storageClass, type, key);
+}
+
 export function resolveProviderForNewUpload(
   registry: BucketRegistry,
   row: StorageProviderRowLike | null,
   expectedStorageClass: StorageClass,
 ): ResolveResult {
   if (!row) {
+    if (expectedStorageClass === "portfolio") {
+      return {
+        ok: false,
+        status: 403,
+        code: "external_provider_required",
+        message: "Portfolio images require an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage). Platform R2 storage is disabled for portfolio images.",
+      };
+    }
     return {
       ok: false,
       status: 409,
@@ -103,6 +139,14 @@ export function resolveProviderForNewUpload(
     };
   }
   if (!row.isActive || !row.allowNewUploads) {
+    if (expectedStorageClass === "portfolio") {
+      return {
+        ok: false,
+        status: 403,
+        code: "external_provider_required",
+        message: "Portfolio images require an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage). Platform R2 storage is disabled for portfolio images.",
+      };
+    }
     return {
       ok: false,
       status: 409,
@@ -110,8 +154,17 @@ export function resolveProviderForNewUpload(
       message: "This storage provider is not accepting new uploads.",
     };
   }
+  if (row.storageClass === expectedStorageClass && expectedStorageClass === "portfolio" &&
+    !isAllowedNewUploadBinding(expectedStorageClass, row.providerType, row.bucketKey)) {
+    return {
+      ok: false,
+      status: 403,
+      code: "external_provider_required",
+      message: "Portfolio images require an external storage provider (Google Drive, OneDrive, or shop-owned S3-compatible storage). Platform R2 storage is disabled for portfolio images.",
+    };
+  }
   if (row.storageClass !== expectedStorageClass ||
-    !isAllowedClassBinding(expectedStorageClass, row.providerType, row.bucketKey)) {
+    !isAllowedNewUploadBinding(expectedStorageClass, row.providerType, row.bucketKey)) {
     return {
       ok: false,
       status: 409,
