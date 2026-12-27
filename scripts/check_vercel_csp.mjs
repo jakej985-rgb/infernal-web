@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const configPath = process.argv[2] || path.join(ROOT_DIR, "vercel.json");
 
+const PROD_BROKER_HOST = "infernal-r2-signing-broker-prod.jakej985.workers.dev";
 const STAGING_BROKER_HOST = "infernal-r2-signing-broker-staging.jakej985.workers.dev";
 const PREVIEW_ONLY_HOSTS = [
   "infernal-web-git-nightly-m3tal-creates.vercel.app",
@@ -84,11 +85,21 @@ function checkDirectives(errors, label, csp, expectStagingBroker) {
       }
     }
   }
-  const hasStagingRef = csp.toLowerCase().includes("staging") || csp.toLowerCase().includes("workers.dev");
-  if (!expectStagingBroker && hasStagingRef) {
-    errors.push(`${label}: production/default CSP must not reference staging or workers.dev origins`);
+  if (!expectStagingBroker) {
+    if (csp.toLowerCase().includes("staging") || csp.includes(STAGING_BROKER_HOST)) {
+      errors.push(`${label}: production/default CSP must not reference the staging broker`);
+    }
+    for (const dir of ["img-src", "connect-src"]) {
+      const value = directives.get(dir) || "";
+      if (!value.includes(`https://${PROD_BROKER_HOST}`)) {
+        errors.push(`${label}: production/default CSP missing https://${PROD_BROKER_HOST} in ${dir}`);
+      }
+    }
   }
   if (expectStagingBroker) {
+    if (csp.includes(PROD_BROKER_HOST)) {
+      errors.push(`${label}: preview CSP must not reference the production broker`);
+    }
     for (const dir of ["img-src", "connect-src"]) {
       const value = directives.get(dir) || "";
       if (!value.includes(`https://${STAGING_BROKER_HOST}`)) {
@@ -149,7 +160,7 @@ for (const host of [...PRODUCTION_AND_UNTRUSTED_HOSTS, ...PREVIEW_ONLY_HOSTS]) {
   cspByHost.set(host, matchedCsp[0]);
 }
 
-// Verify preview CSP adds ONLY the staging broker origin to img-src and connect-src.
+// Verify preview and production CSP differ ONLY by staging vs production broker origin in img-src and connect-src.
 const prodCsp = cspByHost.get("www.inkandsteel.xyz");
 const previewCsp = cspByHost.get(PREVIEW_ONLY_HOSTS[0]);
 if (prodCsp && previewCsp) {
@@ -160,9 +171,10 @@ if (prodCsp && previewCsp) {
     const pVal = prodDirs.get(name) || "";
     const rVal = prevDirs.get(name) || "";
     if (name === "img-src" || name === "connect-src") {
-      const normalized = rVal.replace(`https://${STAGING_BROKER_HOST}`, "").replace(/\s+/g, " ").trim();
-      if (normalized !== pVal) {
-        errors.push(`directive ${name} differs between preview and production beyond the staging broker origin`);
+      const pNorm = pVal.replace(`https://${PROD_BROKER_HOST}`, "").replace(/\s+/g, " ").trim();
+      const rNorm = rVal.replace(`https://${STAGING_BROKER_HOST}`, "").replace(/\s+/g, " ").trim();
+      if (rNorm !== pNorm) {
+        errors.push(`directive ${name} differs between preview and production beyond the broker origin`);
       }
     } else if (pVal !== rVal) {
       errors.push(`directive ${name} differs between preview and production`);
