@@ -518,14 +518,14 @@ void main() {
         case 'storage-status':
           return _statusJson();
         case 'list-media':
-          if (body['category'] == 'client_photo') {
+          if (body['category'] == 'appointment_image') {
             return {
               'status': 'ok',
               'media': [
                 _mediaJson(
-                  id: 'c1',
-                  name: 'client-ref.webp',
-                  category: 'client_photo',
+                  id: 's1',
+                  name: 'stencil-ref.webp',
+                  category: 'appointment_image',
                 ),
               ],
             };
@@ -548,12 +548,14 @@ void main() {
 
     expect(find.text('shop-flash.webp'), findsOneWidget);
     expect(api.bodiesFor('list-media').single.containsKey('category'), isFalse);
+    expect(find.text('Artist portfolio'), findsNothing);
+    expect(find.text('Client photo'), findsNothing);
 
-    await tester.tap(find.text('Client photo'));
+    await tester.tap(find.text('Stencils'));
     await tester.pumpAndSettle();
 
-    expect(api.lastBodyFor('list-media')['category'], 'client_photo');
-    expect(find.text('client-ref.webp'), findsOneWidget);
+    expect(api.lastBodyFor('list-media')['category'], 'appointment_image');
+    expect(find.text('stencil-ref.webp'), findsOneWidget);
     expect(find.text('shop-flash.webp'), findsNothing);
 
     await tester.tap(find.text('All'));
@@ -796,23 +798,28 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      // Client photo requires an entity ID and sends it trimmed.
+      // Stencils require an appointment ID and send it trimmed.
       await tester.tap(find.byKey(const ValueKey('media-upload-button')));
       await tester.pumpAndSettle();
       expect(find.text('UPLOAD IMAGE'), findsOneWidget);
-      await chooseCategory('Client photo');
+      await tester.tap(find.byKey(const ValueKey('upload-category')));
+      await tester.pumpAndSettle();
+      expect(find.text('Artist portfolio'), findsNothing);
+      expect(find.text('Client photo'), findsNothing);
+      await tester.tap(find.text('Stencils').last);
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('upload-entity-id')),
-        '  client-123  ',
+        '  appt-123  ',
       );
       await tester.tap(find.byKey(const ValueKey('upload-pick-button')));
       await tester.pumpAndSettle();
-      final clientRequest = api.lastBodyFor('request-upload');
-      expect(clientRequest['category'], 'client_photo');
-      expect(clientRequest.containsKey('mediaCategory'), isFalse);
-      expect(clientRequest['entityId'], 'client-123');
+      final stencilRequest = api.lastBodyFor('request-upload');
+      expect(stencilRequest['category'], 'appointment_image');
+      expect(stencilRequest.containsKey('mediaCategory'), isFalse);
+      expect(stencilRequest['entityId'], 'appt-123');
 
-      // Portfolio and artist portfolio require an external provider and disable upload.
+      // Portfolio requires an external provider and disables upload.
       await tester.tap(find.byKey(const ValueKey('media-upload-button')));
       await tester.pumpAndSettle();
       await chooseCategory('Portfolio');
@@ -825,15 +832,6 @@ void main() {
         find.byKey(const ValueKey('upload-pick-button')),
       );
       expect(pickButton.onPressed, isNull);
-      await chooseCategory('Artist portfolio');
-      expect(
-        find.byKey(const ValueKey('portfolio-external-required-notice')),
-        findsOneWidget,
-      );
-      final artistPickButton = tester.widget<ElevatedButton>(
-        find.byKey(const ValueKey('upload-pick-button')),
-      );
-      expect(artistPickButton.onPressed, isNull);
     },
   );
 

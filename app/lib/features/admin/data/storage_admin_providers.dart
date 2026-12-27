@@ -792,7 +792,7 @@ String _categoryLabel(Object? category) => switch (category) {
   'portfolio' => 'Portfolio',
   'artist_portfolio' => 'Artist portfolio',
   'client_photo' => 'Client photo',
-  'appointment_image' => 'Appointment image',
+  'appointment_image' => 'Stencil',
   _ => 'Media',
 };
 
