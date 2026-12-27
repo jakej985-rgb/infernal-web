@@ -16,10 +16,68 @@ QuoteService quoteService(Ref ref) {
 
 class QuoteService {
   final Ref _ref;
-  QuoteService(this._ref);
+  final String? Function()? _authUserIdProvider;
+
+  static final RegExp _uuidPattern = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
+  QuoteService(this._ref, {String? Function()? authUserIdProvider})
+    : _authUserIdProvider = authUserIdProvider;
 
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
+
+  String _requireUuid(String? candidate, String label) {
+    final trimmed = candidate?.trim() ?? '';
+    if (trimmed.isEmpty || !_uuidPattern.hasMatch(trimmed)) {
+      throw StateError('Cannot resolve valid UUID for $label.');
+    }
+    return trimmed;
+  }
+
+  /// Resolves an optional client ID to a validated UUID, failing closed if the
+  /// ID is present without a valid mapping.
+  String? resolveClientUuid(int? clientId) {
+    if (clientId == null) return null;
+    return _requireUuid(
+      _idMapper.getUuid('client', clientId),
+      'client $clientId',
+    );
+  }
+
+  /// Resolves tenant and FK UUIDs for quote creation, failing closed rather
+  /// than falling back to sentinel org or artist identifiers.
+  ({String orgId, String? clientUuid, String artistUuid}) resolveCreateIdentity(
+    domain.Quote quote, {
+    String? artistUuid,
+  }) {
+    final orgId = _orgId.trim();
+    if (orgId.isEmpty || orgId == 'tester') {
+      throw StateError(
+        'Cannot create quote without an active shop organization.',
+      );
+    }
+
+    final clientUuid = resolveClientUuid(quote.clientId);
+
+    String? resolvedArtist;
+    if (artistUuid != null && artistUuid.trim().isNotEmpty) {
+      resolvedArtist = artistUuid;
+    } else if (quote.artistId > 0) {
+      resolvedArtist = _idMapper.getUuid('user', quote.artistId);
+    } else {
+      resolvedArtist = _authUserIdProvider != null
+          ? _authUserIdProvider()
+          : sb.Supabase.instance.client.auth.currentUser?.id;
+    }
+
+    return (
+      orgId: orgId,
+      clientUuid: clientUuid,
+      artistUuid: _requireUuid(resolvedArtist, 'artist ${quote.artistId}'),
+    );
+  }
 
   Stream<List<domain.Quote>> watchQuotes({String? orgId}) {
     final resolvedOrgId = orgId ?? _orgId;
@@ -54,24 +112,16 @@ class QuoteService {
         });
   }
 
-  Future<void> createQuote(domain.Quote quote) async {
+  Future<void> createQuote(domain.Quote quote, {String? artistUuid}) async {
+    final identity = resolveCreateIdentity(quote, artistUuid: artistUuid);
     final uuidVal = const uuid.Uuid().v4();
     final client = sb.Supabase.instance.client;
 
-    String? clientUuid;
-    if (quote.clientId != null) {
-      clientUuid = _idMapper.getUuid('client', quote.clientId!);
-    }
-
-    String? artistUuid;
-    artistUuid = _idMapper.getUuid('user', quote.artistId);
-    artistUuid ??= 'default-artist-uuid';
-
     await client.from('quotes').insert({
       'id': uuidVal,
-      'org_id': _orgId,
-      'client_id': clientUuid,
-      'artist_id': artistUuid,
+      'org_id': identity.orgId,
+      'client_id': identity.clientUuid,
+      'artist_id': identity.artistUuid,
       'placement': quote.placement,
       'style': quote.style,
       'is_cover_up': quote.isCoverUp,
@@ -103,10 +153,7 @@ class QuoteService {
     final uuidVal = _idMapper.getUuid('quote', quote.id);
     if (uuidVal == null) throw Exception('Cannot resolve ID for quote.');
 
-    String? clientUuid;
-    if (quote.clientId != null) {
-      clientUuid = _idMapper.getUuid('client', quote.clientId!);
-    }
+    final clientUuid = resolveClientUuid(quote.clientId);
 
     final client = sb.Supabase.instance.client;
     await client.from('quotes').update({
@@ -157,10 +204,11 @@ class QuoteService {
       clientId = await idMapper.registerUuid('client', clientUuid);
     }
 
-    final artistUuid = row['artist_id'] as String? ?? '';
-    final artistId = artistUuid.isNotEmpty
-        ? await idMapper.registerUuid('user', artistUuid)
-        : 1;
+    final artistUuid = _requireUuid(
+      row['artist_id'] as String?,
+      'quote $uuidVal artist_id',
+    );
+    final artistId = await idMapper.registerUuid('user', artistUuid);
 
     final createdAtStr = row['created_at'] as String;
     final createdAt = DateTime.parse(createdAtStr).toLocal();

@@ -7,6 +7,9 @@ import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../data/inventory_provider.dart';
 import 'inventory_form_page.dart';
 import '../../../../shared/domain/inventory.dart' as domain;
+import '../../../../shared/domain/role_permissions.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
 
 class InventoryHubPage extends ConsumerWidget {
   const InventoryHubPage({super.key});
@@ -14,6 +17,11 @@ class InventoryHubPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final inventoryItemsAsync = ref.watch(inventoryItemsProvider);
+    final authUser = ref.watch(authServiceProvider).value?.maybeWhen(
+      authenticated: (u) => u,
+      orElse: () => null,
+    );
+    final isShopAdmin = RolePermissions.isShopAdmin(authUser);
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -29,7 +37,7 @@ class InventoryHubPage extends ConsumerWidget {
       body: inventoryItemsAsync.when(
         data: (items) => items.isEmpty
             ? _buildEmptyState(context)
-            : _buildSupplyGrid(context, items, ref),
+            : _buildSupplyGrid(context, items, ref, isShopAdmin: isShopAdmin),
         loading: () => const Center(
           child: CircularProgressIndicator(color: InfernalColors.blood),
         ),
@@ -40,14 +48,18 @@ class InventoryHubPage extends ConsumerWidget {
           ),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => const InventoryFormPage()),
-        ),
-        backgroundColor: InfernalColors.blood,
-        child: const Icon(Icons.add),
-      ),
+      floatingActionButton: isShopAdmin
+          ? FloatingActionButton(
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const InventoryFormPage(),
+                ),
+              ),
+              backgroundColor: InfernalColors.blood,
+              child: const Icon(Icons.add),
+            )
+          : null,
     );
   }
 
@@ -83,8 +95,9 @@ class InventoryHubPage extends ConsumerWidget {
   Widget _buildSupplyGrid(
     BuildContext context,
     List<domain.InventoryItem> items,
-    WidgetRef ref,
-  ) {
+    WidgetRef ref, {
+    required bool isShopAdmin,
+  }) {
     return GridView.builder(
       padding: const EdgeInsets.all(InfernalSpacing.lg),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -101,13 +114,16 @@ class InventoryHubPage extends ConsumerWidget {
         return NeonPlate(
           color: isLow ? InfernalColors.error : InfernalColors.arcane,
           child: InkWell(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => InventoryFormPage(item: item),
-              ),
-            ),
-            onLongPress: () => _confirmDeletion(context, item, ref),
+            onTap: isShopAdmin
+                ? () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => InventoryFormPage(item: item),
+                      ),
+                    )
+                : null,
+            onLongPress:
+                isShopAdmin ? () => _confirmDeletion(context, item, ref) : null,
             child: Padding(
               padding: const EdgeInsets.all(InfernalSpacing.sm),
               child: Column(
