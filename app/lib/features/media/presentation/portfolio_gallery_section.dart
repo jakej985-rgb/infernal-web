@@ -102,12 +102,18 @@ class PortfolioGallerySection extends ConsumerWidget {
   }
 }
 
-class _PortfolioItemTile extends ConsumerWidget {
+class _PortfolioItemTile extends ConsumerStatefulWidget {
   const _PortfolioItemTile({required this.item});
 
   final PortfolioItem item;
 
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
+  @override
+  ConsumerState<_PortfolioItemTile> createState() => _PortfolioItemTileState();
+}
+
+class _PortfolioItemTileState extends ConsumerState<_PortfolioItemTile> {
+  Future<void> _confirmDelete() async {
+    final item = widget.item;
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -134,13 +140,15 @@ class _PortfolioItemTile extends ConsumerWidget {
       ),
     );
     if (confirm != true) return;
-    if (!context.mounted) return;
+    if (!mounted) return;
     await ref.read(portfolioStorageServiceProvider).deleteItem(item.id);
+    if (!mounted) return;
     ref.invalidate(portfolioItemsProvider);
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
+    final item = widget.item;
     final bytesAsync = ref.watch(portfolioImageBytesProvider(item.id));
     return Container(
       key: ValueKey('portfolio-tile-${item.id}'),
@@ -201,7 +209,7 @@ class _PortfolioItemTile extends ConsumerWidget {
                     size: 18,
                     color: InfernalColors.error,
                   ),
-                  onPressed: () => _confirmDelete(context, ref),
+                  onPressed: _confirmDelete,
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                 ),
