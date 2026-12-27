@@ -49,7 +49,7 @@ test("rejects staging broker origin in unconditional production CSP", () => {
   try {
     const result = runChecker(file);
     assert.notEqual(result.status, 0);
-    assert.ok(result.stderr.includes("must not reference staging or workers.dev origins"));
+    assert.ok(result.stderr.includes("must not reference the staging broker"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
