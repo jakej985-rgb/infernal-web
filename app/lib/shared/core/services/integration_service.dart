@@ -98,13 +98,15 @@ class GoogleContact {
 
 @riverpod
 IntegrationService integrationService(Ref ref) {
+  ref.watch(orgIdProvider);
   return IntegrationService(ref);
 }
 
 @riverpod
 Stream<IntegrationConfig> watchIntegrationConfig(Ref ref) {
+  final orgId = ref.watch(orgIdProvider);
   final service = ref.watch(integrationServiceProvider);
-  return service.watchConfig();
+  return service.watchConfig(orgId: orgId);
 }
 
 class IntegrationService {
@@ -113,12 +115,13 @@ class IntegrationService {
 
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<IntegrationConfig> watchConfig() {
+  Stream<IntegrationConfig> watchConfig({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('integration_settings')
         .stream(primaryKey: ['org_id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .map((data) {
           if (data.isEmpty) {
             return IntegrationConfig.empty();

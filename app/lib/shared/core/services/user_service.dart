@@ -21,12 +21,13 @@ class UserService {
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<List<domain.User>> watchUsers() {
+  Stream<List<domain.User>> watchUsers({String? orgId}) {
+    final resolvedOrgId = orgId ?? _orgId;
     final client = sb.Supabase.instance.client;
     return client
         .from('users')
         .stream(primaryKey: ['id'])
-        .eq('org_id', _orgId)
+        .eq('org_id', resolvedOrgId)
         .asyncMap((data) async {
           final list = <domain.User>[];
           for (final row in data) {
