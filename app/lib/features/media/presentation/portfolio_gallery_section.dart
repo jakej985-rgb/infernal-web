@@ -133,7 +133,8 @@ class _PortfolioItemTile extends ConsumerWidget {
         ],
       ),
     );
-    if (confirm != true || !context.mounted) return;
+    if (confirm != true) return;
+    if (!context.mounted) return;
     await ref.read(portfolioStorageServiceProvider).deleteItem(item.id);
     ref.invalidate(portfolioItemsProvider);
   }

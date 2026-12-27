@@ -202,8 +202,8 @@ export function decodeBase64Image(raw: unknown): {
       normalized = normalized.slice(idx + marker.length);
     }
   }
-  // Quick upper bound check before decoding (base64 expands bytes by 4 to 3).
-  if (normalized.length > Math.ceil(MAX_PORTFOLIO_UPLOAD_BYTES * 4 / 3) + 64) {
+  // Quick upper bound check before decoding (base64 expands bytes by ~1.34x).
+  if (normalized.length > Math.ceil(MAX_PORTFOLIO_UPLOAD_BYTES * 1.34) + 64) {
     throw new PortfolioAdapterError(
       "Portfolio image exceeds the 8 MB limit.",
       413,

@@ -145,7 +145,8 @@ class _PortfolioStorageSectionState
         ],
       ),
     );
-    if (confirm != true || !mounted) return;
+    if (confirm != true) return;
+    if (!mounted) return;
     setState(() => _busy = true);
     try {
       await ref.read(portfolioStorageServiceProvider).disconnect();
