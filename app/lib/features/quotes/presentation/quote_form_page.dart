@@ -195,17 +195,18 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
     setState(() => _isLoading = true);
     try {
       final authState = ref.read(authServiceProvider);
-      final userId =
-          authState.value?.maybeMap(
-            authenticated: (s) => s.user.id,
-            orElse: () => 1,
-          ) ??
-          1;
+      final user = authState.value?.maybeWhen(
+        authenticated: (u) => u,
+        orElse: () => null,
+      );
+      if (user == null) {
+        throw StateError('You must be signed in to save a quote.');
+      }
 
       final q = Quote(
         id: widget.quoteId == null ? 0 : int.parse(widget.quoteId!),
         clientId: _selectedClient?.id,
-        artistId: userId,
+        artistId: widget.quoteId == null ? 0 : user.id,
         placement: _placementCtrl.text,
         style: _styleCtrl.text,
         isCoverUp: _isCoverUp,
