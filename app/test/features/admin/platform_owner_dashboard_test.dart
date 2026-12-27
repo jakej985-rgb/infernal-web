@@ -8,13 +8,17 @@ import 'package:infernal_ink_steel/features/admin/data/shop_storage_models.dart'
 import 'package:infernal_ink_steel/features/admin/data/storage_admin_providers.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/platform_dashboard_page.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/storage_management_page.dart';
+import 'package:infernal_ink_steel/features/admin/presentation/system_status_page.dart';
 import 'package:infernal_ink_steel/features/admin/presentation/widgets/shop_storage_usage_section.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_service.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:infernal_ink_steel/features/dashboard/data/stats_repository.dart';
 import 'package:infernal_ink_steel/features/dashboard/presentation/dashboard_page.dart';
+import 'package:infernal_ink_steel/shared/data/org_labels_provider.dart';
 import 'package:infernal_ink_steel/shared/domain/enums.dart';
 import 'package:infernal_ink_steel/shared/domain/user.dart';
+import 'package:infernal_ink_steel/shared/util/shared_prefs_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 class _FakeAuthService extends AuthService {
@@ -66,6 +70,39 @@ void main() {
         isFalse,
       );
     });
+
+    test('matches postgrest-2.7.2 maybeSingle wrapped 404 PGRST205 body only', () {
+      const wrappedMissing = sb.PostgrestException(
+        message:
+            '{"code":"PGRST205","details":null,"hint":null,"message":"Could not find the table \'public.platform_settings\' in the schema cache"}',
+        code: '404',
+        details: '',
+      );
+      expect(isStorageSchemaUnavailableError(wrappedMissing), isTrue);
+
+      const wrappedMissingRpc = sb.PostgrestException(
+        message: '{"code":"PGRST202","message":"Could not find the function"}',
+        code: '404',
+      );
+      expect(isStorageSchemaUnavailableError(wrappedMissingRpc), isTrue);
+
+      // Wrapped 404 with non-schema code or permission error must NOT match.
+      const wrappedDenied = sb.PostgrestException(
+        message: '{"code":"42501","message":"permission denied"}',
+        code: '404',
+      );
+      const wrappedOther404 = sb.PostgrestException(
+        message: '{"code":"PGRST116","message":"row not found"}',
+        code: '404',
+      );
+      const plain404 = sb.PostgrestException(
+        message: 'Not Found',
+        code: '404',
+      );
+      expect(isStorageSchemaUnavailableError(wrappedDenied), isFalse);
+      expect(isStorageSchemaUnavailableError(wrappedOther404), isFalse);
+      expect(isStorageSchemaUnavailableError(plain404), isFalse);
+    });
   });
 
   group('loadStorageAdminSnapshot', () {
@@ -112,6 +149,31 @@ void main() {
         );
         expect(snapshot.schemaAvailable, isFalse);
       }
+    });
+
+    test('short-circuits on postgrest-2.7.2 wrapped platform_settings 404', () async {
+      final calls = <String>[];
+      final snapshot = await loadStorageAdminSnapshot(
+        readPlatformSettings: () async {
+          calls.add('platform_settings');
+          throw const sb.PostgrestException(
+            message:
+                '{"code":"PGRST205","details":null,"hint":null,"message":"Could not find the table \'public.platform_settings\' in the schema cache"}',
+            code: '404',
+            details: '',
+          );
+        },
+        readOrganizations: () async => calls.add('organizations'),
+        readUsageRows: () async => calls.add('organization_storage_usage'),
+        readProviderRows: () async => calls.add('storage_providers'),
+        readAggregateRows: () async => calls.add('platform_storage_aggregates'),
+        readFailedSummaryRows: () async =>
+            calls.add('platform_storage_failed_summary'),
+        readAuditRows: () async => calls.add('storage_audit_logs'),
+      );
+
+      expect(snapshot.schemaAvailable, isFalse);
+      expect(calls, ['platform_settings']);
     });
 
     test('rethrows 42501 permission denied without masking', () async {
@@ -195,6 +257,30 @@ void main() {
             message:
                 "Could not find the table 'public.organization_storage_usage' in the schema cache",
             code: 'PGRST205',
+          );
+        },
+        readAggregateRows: () async => calls.add('platform_storage_aggregates'),
+        readSessionRows: () async =>
+            calls.add('platform_storage_session_summary'),
+        readAuditRows: () async => calls.add('storage_audit_logs'),
+      );
+
+      expect(details.schemaAvailable, isFalse);
+      expect(details.hasUsageRecord, isFalse);
+      expect(calls, ['organization_storage_usage']);
+    });
+
+    test('short-circuits on postgrest-2.7.2 wrapped 404 PGRST205', () async {
+      final calls = <String>[];
+      final details = await loadShopStorageDetails(
+        orgId: 'shop-a',
+        readUsageRow: () async {
+          calls.add('organization_storage_usage');
+          throw const sb.PostgrestException(
+            message:
+                '{"code":"PGRST205","details":null,"hint":null,"message":"Could not find the table \'public.organization_storage_usage\' in the schema cache"}',
+            code: '404',
+            details: '',
           );
         },
         readAggregateRows: () async => calls.add('platform_storage_aggregates'),
@@ -404,6 +490,32 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('R2 STORAGE NOT ENABLED'), findsOneWidget);
         expect(find.text('COULD NOT LOAD STORAGE DATA'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'SystemStatusPage resolves RECENT LOGS instead of spinning forever',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        SharedPreferences.setMockInitialValues({});
+        final prefs = await SharedPreferences.getInstance();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              orgLabelsProvider.overrideWith((ref) => const Stream.empty()),
+            ],
+            child: const MaterialApp(home: SystemStatusPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('The chronicles are empty.'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
       },
     );
 

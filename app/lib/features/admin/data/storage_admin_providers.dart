@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
@@ -230,9 +232,30 @@ const String defaultStorageSchemaUnavailableMessage =
     'R2 storage is not enabled in this environment yet (migrations 33–39 not applied).';
 
 bool isStorageSchemaUnavailableError(Object error) {
-  if (error is sb.PostgrestException) {
-    final code = error.code?.trim().toUpperCase();
-    return code != null && storageSchemaUnavailableCodes.contains(code);
+  if (error is! sb.PostgrestException) return false;
+
+  final code = error.code?.trim().toUpperCase();
+  if (code != null && storageSchemaUnavailableCodes.contains(code)) {
+    return true;
+  }
+
+  // Workaround for postgrest-2.7.2 maybeSingle() clobbering `error.code` to
+  // the HTTP status string ('404') and storing the original PostgREST JSON
+  // error body inside `error.message`.
+  if (code == '404' || code == null || code.isEmpty) {
+    final rawMessage = error.message.trim();
+    if (rawMessage.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(rawMessage);
+        if (decoded is Map) {
+          final embeddedCode = decoded['code']?.toString().trim().toUpperCase();
+          return embeddedCode != null &&
+              storageSchemaUnavailableCodes.contains(embeddedCode);
+        }
+      } on FormatException {
+        return false;
+      }
+    }
   }
   return false;
 }
