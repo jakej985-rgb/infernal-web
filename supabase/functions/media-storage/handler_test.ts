@@ -760,9 +760,9 @@ function createHarness(options: HarnessOptions = {}) {
     {
       id: "provider-one-portfolio",
       organizationId: orgOne,
-      providerType: pType,
+      providerType: options.providerType ?? "google_drive",
       storageClass: "portfolio",
-      bucketKey: "private_media",
+      bucketKey: "portfolio_external",
       isActive: true,
       allowNewUploads: true,
       configuration: {},
@@ -782,9 +782,9 @@ function createHarness(options: HarnessOptions = {}) {
     {
       id: "provider-two-portfolio",
       organizationId: orgTwo,
-      providerType: "cloudflare_r2",
+      providerType: "google_drive",
       storageClass: "portfolio",
-      bucketKey: "private_media",
+      bucketKey: "portfolio_external",
       isActive: true,
       allowNewUploads: true,
       configuration: {},
@@ -854,9 +854,17 @@ function createHarness(options: HarnessOptions = {}) {
     userId: string,
     overrides: Record<string, unknown> = {},
   ) {
+    const category = overrides.category ?? "client_photo";
+    const entityDefault =
+      category === "client_photo"
+        ? { entityId: "client-1" }
+        : category === "appointment_image"
+          ? { entityId: "appointment-1" }
+          : {};
     return await call(userId, {
       action: "request-upload",
-      category: "portfolio",
+      category,
+      ...entityDefault,
       contentType: "image/webp",
       fileSizeBytes: 120,
       thumbnailSizeBytes: 40,
@@ -934,8 +942,8 @@ Deno.test("upload request returns signed PUT authorizations with server-built ke
   assertEquals(response.status, 200);
   assertEquals(response.body.status, "ok");
   const mediaId = String(response.body.mediaId);
-  assertEquals(response.body.objectKey, `shops/shop-one/portfolio/${mediaId}/original.webp`);
-  assertEquals(response.body.thumbnailObjectKey, `shops/shop-one/portfolio/${mediaId}/thumbnail.webp`);
+  assertEquals(response.body.objectKey, `shops/shop-one/clients/client-1/${mediaId}.webp`);
+  assertEquals(response.body.thumbnailObjectKey, `shops/shop-one/clients/client-1/${mediaId}_thumb.webp`);
   assertEquals(String(response.body.objectKey).includes("Portfolio Piece"), false);
   assertEquals(String(response.body.uploadUrl).startsWith("https://r2.fake/upload/"), true);
   assertEquals(String(response.body.uploadUrl).includes("X-Amz-Signature=put-sig"), true);
@@ -957,7 +965,7 @@ Deno.test("upload request returns signed PUT authorizations with server-built ke
 
 Deno.test("client photo and appointment uploads require and use an entity id", async () => {
   const h = createHarness();
-  const missing = await h.requestUpload("artist-a", { category: "client_photo" });
+  const missing = await h.requestUpload("artist-a", { category: "client_photo", entityId: undefined });
   assertEquals(missing.status, 400);
   assertEquals(missing.body.code, "entity_id_required");
 
@@ -1818,15 +1826,42 @@ Deno.test("reconcile reports stored size mismatches without deleting finalized m
   assertEquals((await h.store.getUsage(h.orgOne))?.usedBytes, 160);
 });
 
+Deno.test("portfolio and artist_portfolio uploads are rejected on platform R2", async () => {
+  const h = createHarness();
+  // Force a legacy cloudflare_r2 portfolio route with allowNewUploads=true.
+  const orgOneProviders = h.store.providers.get(h.orgOne)!;
+  orgOneProviders[0] = {
+    ...orgOneProviders[0],
+    providerType: "cloudflare_r2",
+    bucketKey: "private_media",
+    isActive: true,
+    allowNewUploads: true,
+  };
+  const portRes = await h.requestUpload("artist-a", { category: "portfolio" });
+  assertEquals(portRes.status, 403);
+  assertEquals(portRes.body.code, "external_provider_required");
+  const artistRes = await h.requestUpload("artist-a", { category: "artist_portfolio" });
+  assertEquals(artistRes.status, 403);
+  assertEquals(artistRes.body.code, "external_provider_required");
+  assertEquals((await h.store.getUsage(h.orgOne))?.reservedBytes, 0);
+
+  const status = await h.call("artist-a", { action: "storage-status" });
+  assertEquals(status.status, 200);
+  assertEquals(status.body.portfolioExternalRequired, true);
+  assertEquals(status.body.portfolioProviderConfigured, false);
+});
+
 Deno.test("unsupported future providers fail with a clear error", async () => {
   const h = createHarness({ providerType: "google_drive" });
-  const request = await h.requestUpload("artist-a");
+  const request = await h.requestUpload("artist-a", { category: "portfolio" });
   assertEquals(request.status, 501);
   assertEquals(request.body.code, "provider_unsupported");
   const status = await h.call("artist-a", { action: "storage-status" });
   assertEquals(status.status, 200);
   assertEquals(status.body.providerType, "google_drive");
   assertEquals(status.body.providerConfigured, false);
+  assertEquals(status.body.portfolioExternalRequired, true);
+  assertEquals(status.body.portfolioProviderConfigured, false);
 });
 
 Deno.test("unconfigured R2 returns provider_unavailable without reserving", async () => {

@@ -4272,21 +4272,37 @@ async function main() {
     "storage_providers",
     `organization_id=eq.${enc(orgB)}&is_active=eq.true&allow_new_uploads=eq.true&select=id,provider_type,storage_class,bucket_key`,
   );
-  const expectedClasses = "id_scan,portfolio,private_document,private_media";
+  const expectedClasses = "id_scan,private_document,private_media";
   const classesA = providersA.map((p) => p.storage_class).sort().join(",");
   const classesB = providersB.map((p) => p.storage_class).sort().join(",");
   check(
-    "new shop gets 4 active Cloudflare R2 storage-class routes",
-    providersA.length === 4 &&
+    "new shop gets 3 active Cloudflare R2 storage-class routes (no portfolio R2 route)",
+    providersA.length === 3 &&
       classesA === expectedClasses &&
       providersA.every((p) => p.provider_type === "cloudflare_r2") &&
-      providersB.length === 4 &&
+      providersB.length === 3 &&
       classesB === expectedClasses &&
       providersB.every((p) => p.provider_type === "cloudflare_r2"),
     { providersA, providersB },
   );
-  const providerA = providersA.find((p) => p.storage_class === "portfolio").id;
-  const providerB = providersB.find((p) => p.storage_class === "portfolio").id;
+  const portfolioR2Insert = await serviceRest("POST", "storage_providers", {
+    body: {
+      organization_id: orgA,
+      provider_type: "cloudflare_r2",
+      storage_class: "portfolio",
+      bucket_key: "private_media",
+      is_active: true,
+      allow_new_uploads: true,
+      configuration: {},
+    },
+  });
+  check(
+    "storage_providers rejects active Cloudflare R2 portfolio uploads",
+    portfolioR2Insert.status >= 400,
+    portfolioR2Insert,
+  );
+  const providerA = providersA.find((p) => p.storage_class === "private_media").id;
+  const providerB = providersB.find((p) => p.storage_class === "private_media").id;
 
   const usageAInitial = await serviceRows(
     "organization_storage_usage",
@@ -4343,14 +4359,14 @@ async function main() {
     uploaded_by: users.adminA.id,
     provider_id: providerA,
     provider_type: "cloudflare_r2",
-    storage_class: "portfolio",
+    storage_class: "private_media",
     bucket_key: "private_media",
-    object_key: `shops/${orgA}/portfolio/${mediaIdA}/original.webp`,
+    object_key: `shops/${orgA}/clients/client-1/${mediaIdA}.webp`,
     original_filename: "tattoo.webp",
     content_type: "image/webp",
     file_size_bytes: 800,
-    media_category: "portfolio",
-    thumbnail_object_key: `shops/${orgA}/portfolio/${mediaIdA}/thumbnail.webp`,
+    media_category: "client_photo",
+    thumbnail_object_key: `shops/${orgA}/clients/client-1/${mediaIdA}_thumb.webp`,
     thumbnail_size_bytes: 200,
   });
   const mediaRowB = await insertService("media_objects", {
@@ -4359,13 +4375,13 @@ async function main() {
     uploaded_by: users.adminB.id,
     provider_id: providerB,
     provider_type: "cloudflare_r2",
-    storage_class: "portfolio",
+    storage_class: "private_media",
     bucket_key: "private_media",
-    object_key: `shops/${orgB}/portfolio/${mediaIdB}/original.webp`,
+    object_key: `shops/${orgB}/clients/client-2/${mediaIdB}.webp`,
     original_filename: "org-b.webp",
     content_type: "image/webp",
     file_size_bytes: 500,
-    media_category: "portfolio",
+    media_category: "client_photo",
     thumbnail_object_key: null,
     thumbnail_size_bytes: 0,
   });
@@ -4584,11 +4600,11 @@ async function main() {
     body: {
       organization_id: orgA,
       provider_id: providerA,
-      object_key: `shops/${orgA}/portfolio/${crypto.randomUUID()}/original.webp`,
+      object_key: `shops/${orgA}/clients/client-1/${crypto.randomUUID()}.webp`,
       original_filename: "direct.webp",
       content_type: "image/webp",
       file_size_bytes: 10,
-      media_category: "portfolio",
+      media_category: "client_photo",
     },
     prefer: "return=representation",
   });
@@ -4618,7 +4634,7 @@ async function main() {
         user_id: users.adminA.id,
         provider_id: providerA,
         media_id: crypto.randomUUID(),
-        object_key: `shops/${orgA}/portfolio/${crypto.randomUUID()}/original.webp`,
+        object_key: `shops/${orgA}/clients/client-1/${crypto.randomUUID()}.webp`,
         content_type: "image/webp",
         expected_size_bytes: 100,
         idempotency_key: `direct-${runId}`,
@@ -4652,8 +4668,8 @@ async function main() {
         p_object_key: null,
         p_thumbnail_object_key: null,
         p_original_filename: "upload.webp",
-        p_media_category: "portfolio",
-        p_entity_id: null,
+        p_media_category: "client_photo",
+        p_entity_id: "client-1",
         p_content_type: "image/webp",
         p_thumbnail_content_type: "image/webp",
         p_expected_size_bytes: 1000,
@@ -4672,8 +4688,8 @@ async function main() {
     const key = `idem-${id}`;
     return {
       p_media_id: id,
-      p_object_key: `shops/${orgId}/portfolio/${id}/original.webp`,
-      p_thumbnail_object_key: `shops/${orgId}/portfolio/${id}/thumbnail.webp`,
+      p_object_key: `shops/${orgId}/clients/client-1/${id}.webp`,
+      p_thumbnail_object_key: `shops/${orgId}/clients/client-1/${id}_thumb.webp`,
       p_idempotency_key: key,
     };
   };

@@ -323,6 +323,14 @@ export function createFeatureFlaggedBucketRegistry(
       if (normalized !== "cloudflare_r2" && normalized !== "s3_compatible") {
         return null;
       }
+      if (
+        context.storageClass === "portfolio" &&
+        !options.isExistingObject &&
+        normalized === "cloudflare_r2"
+      ) {
+        // Portfolio uploads must never write to platform Cloudflare R2.
+        return null;
+      }
       const mode = modeByBucket(bucketKey);
       if (mode === "legacy") {
         return legacyRegistry.get(providerType, bucketKey);
