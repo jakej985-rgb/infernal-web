@@ -133,7 +133,13 @@ serve(async (req: Request) => {
     const claimData = claimRes as {
       status?: string;
       claim_token?: string;
-      comm?: { id?: string; org_id?: string; client_id?: string | null; content?: string | null };
+      comm?: {
+        id?: string;
+        org_id?: string;
+        client_id?: string | null;
+        subject?: string | null;
+        content?: string | null;
+      };
     };
     if (claimData.status === "not_found") {
       return safeTextResponse(404, "Communication record not found.");
@@ -156,7 +162,10 @@ serve(async (req: Request) => {
     const clientId = isUuid(claimData.comm.client_id)
       ? claimData.comm.client_id.trim().toLowerCase()
       : null;
-    const subject = "Ritual Confirmation";
+    const rawSubject = typeof claimData.comm.subject === "string"
+      ? claimData.comm.subject.replace(/[\r\n\0]+/g, " ").trim().slice(0, 200)
+      : "";
+    const subject = rawSubject || "Ritual Confirmation";
 
     // Strictly scope client lookup by organization ID to prevent cross-tenant lookup.
     let toEmail = "";

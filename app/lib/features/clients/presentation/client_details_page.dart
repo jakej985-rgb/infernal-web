@@ -10,6 +10,8 @@ import '../../../app/router.dart';
 import '../../../shared/domain/role_permissions.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../../../shared/domain/communication.dart';
+import '../../communications/data/communications_provider.dart';
 import '../../id_scans/presentation/id_scans_section.dart';
 import '../../private_documents/presentation/private_documents_section.dart';
 
@@ -109,6 +111,20 @@ class ClientDetailsPage extends ConsumerWidget {
                     client.email.isEmpty ? 'No email' : client.email,
                     style: const TextStyle(color: InfernalColors.textPrimary),
                   ),
+                  trailing: client.email.trim().isEmpty
+                      ? null
+                      : OutlinedButton.icon(
+                          key: const ValueKey('client-quick-email-button'),
+                          icon: const Icon(Icons.send_outlined, size: 16),
+                          label: const Text('EMAIL'),
+                          onPressed: () => _showQuickEmailSheet(
+                            context,
+                            ref,
+                            clientId: client.id,
+                            clientName: client.fullName,
+                            clientEmail: client.email.trim(),
+                          ),
+                        ),
                 ),
                 const Divider(color: InfernalColors.divider, height: 1),
                 ListTile(
@@ -211,6 +227,170 @@ class ClientDetailsPage extends ConsumerWidget {
               UiLabels.get('delete_client_action', useInfernal, ref.read(orgLabelsProvider).value),
               style: const TextStyle(color: InfernalColors.error),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<void> _showQuickEmailSheet(
+  BuildContext context,
+  WidgetRef ref, {
+  required int clientId,
+  required String clientName,
+  required String clientEmail,
+}) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: InfernalColors.surface,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (_) => _QuickEmailSheet(
+      parentContext: context,
+      clientId: clientId,
+      clientName: clientName,
+      clientEmail: clientEmail,
+    ),
+  );
+}
+
+class _QuickEmailSheet extends ConsumerStatefulWidget {
+  const _QuickEmailSheet({
+    required this.parentContext,
+    required this.clientId,
+    required this.clientName,
+    required this.clientEmail,
+  });
+
+  final BuildContext parentContext;
+  final int clientId;
+  final String clientName;
+  final String clientEmail;
+
+  @override
+  ConsumerState<_QuickEmailSheet> createState() => _QuickEmailSheetState();
+}
+
+class _QuickEmailSheetState extends ConsumerState<_QuickEmailSheet> {
+  final _subjectCtrl = TextEditingController();
+  final _bodyCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void dispose() {
+    _subjectCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final message = _bodyCtrl.text.trim();
+    if (message.isEmpty) return;
+    setState(() => _sending = true);
+    final messenger = ScaffoldMessenger.of(widget.parentContext);
+    final navigator = Navigator.of(context);
+    try {
+      await ref
+          .read(communicationsServiceProvider.notifier)
+          .sendCommunication(
+            CommunicationRitual(
+              id: 0,
+              clientId: widget.clientId,
+              clientName: widget.clientName,
+              type: 'Email',
+              direction: 'OUTBOUND',
+              subject: _subjectCtrl.text.trim(),
+              content: message,
+              sentAt: DateTime.now(),
+              status: 'PENDING',
+            ),
+          );
+      if (!mounted) return;
+      navigator.pop();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Email queued for delivery.')),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() => _sending = false);
+      }
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not send email: $error')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: InfernalSpacing.md,
+        right: InfernalSpacing.md,
+        top: InfernalSpacing.md,
+        bottom: MediaQuery.viewInsetsOf(context).bottom + InfernalSpacing.md,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'EMAIL ${widget.clientName.toUpperCase()}',
+            style: const TextStyle(
+              color: InfernalColors.blood,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 2,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            widget.clientEmail,
+            style: const TextStyle(
+              color: InfernalColors.textMuted,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: InfernalSpacing.md),
+          TextField(
+            key: const ValueKey('quick-email-subject'),
+            controller: _subjectCtrl,
+            maxLength: 200,
+            decoration: const InputDecoration(
+              labelText: 'Subject (optional)',
+              counterText: '',
+            ),
+          ),
+          const SizedBox(height: InfernalSpacing.sm),
+          TextField(
+            key: const ValueKey('quick-email-body'),
+            controller: _bodyCtrl,
+            maxLines: 4,
+            decoration: const InputDecoration(labelText: 'Message'),
+          ),
+          const SizedBox(height: InfernalSpacing.md),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: _sending ? null : () => Navigator.pop(context),
+                child: const Text('CANCEL'),
+              ),
+              const SizedBox(width: InfernalSpacing.sm),
+              ElevatedButton.icon(
+                key: const ValueKey('quick-email-send'),
+                onPressed: _sending ? null : _send,
+                icon: _sending
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.send),
+                label: const Text('SEND'),
+              ),
+            ],
           ),
         ],
       ),

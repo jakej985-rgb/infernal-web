@@ -376,6 +376,22 @@ export function createSupabaseMediaStore(client: SupabaseClient): MediaStore {
       return (data ?? []).map((row) => mapMedia(row as Record<string, unknown>));
     },
 
+    async updateMediaEntity(
+      mediaId: string,
+      orgId: string,
+      entityId: string | null,
+    ): Promise<MediaRow | null> {
+      const { data, error } = await client
+        .from("media_objects")
+        .update({ entity_id: entityId })
+        .eq("id", mediaId)
+        .eq("organization_id", orgId)
+        .select("*")
+        .maybeSingle();
+      if (error) throw new Error(`Failed to update media tag: ${error.message}`);
+      return data ? mapMedia(data as Record<string, unknown>) : null;
+    },
+
     async deleteRecord(
       mediaId: string,
       orgId: string,

@@ -61,6 +61,15 @@ Deno.test("object keys follow the recommended organization-scoped layout", () =>
     entityId: "appt-42",
   });
   assertEquals(appointment.objectKey, `shops/${ORG}/appointments/appt-42/${MEDIA}.webp`);
+
+  const untaggedStencil = buildObjectKeys({
+    category: "appointment_image",
+    organizationId: ORG,
+    mediaId: MEDIA,
+  });
+  assertEquals(untaggedStencil.objectKey, `shops/${ORG}/stencils/${MEDIA}.webp`);
+  assertEquals(untaggedStencil.thumbnailObjectKey, `shops/${ORG}/stencils/${MEDIA}_thumb.webp`);
+  assertEquals(untaggedStencil.entityId, null);
 });
 
 Deno.test("object keys never use user filenames and reject traversal", () => {
@@ -78,7 +87,8 @@ Deno.test("object keys never use user filenames and reject traversal", () => {
 
 Deno.test("client and appointment photos require an entity id", () => {
   assertThrows(() => parseRequestUploadPayload(basePayload({ category: "client_photo" })), ApiError);
-  assertThrows(() => parseRequestUploadPayload(basePayload({ category: "appointment_image" })), ApiError);
+  const stencil = parseRequestUploadPayload(basePayload({ category: "appointment_image" }));
+  assertEquals(stencil.entityId, null);
   const ok = parseRequestUploadPayload(basePayload({ category: "client_photo", entityId: "client-9" }));
   assertEquals(ok.entityId, "client-9");
 });

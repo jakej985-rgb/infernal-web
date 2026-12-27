@@ -129,6 +129,9 @@ class _FakeProvider implements MediaStorageProvider {
   Future<void> deleteMedia(String mediaId) async {
     deleteCalls++;
   }
+
+  @override
+  Future<void> tagMedia(String mediaId, {String? entityId}) async {}
 }
 
 void main() {
