@@ -122,6 +122,32 @@ test("fetches tags from remote even in a shallow clone", () => {
   }
 });
 
+test("resolves tags via ls-remote when .git is absent (Vercel build)", () => {
+  const origin = makeRepo("1.0.18", ["v1.0.19"], { tagHead: true });
+  const taggedSha = runGit(origin, ["rev-parse", "HEAD"]);
+  const gitlessDir = fs.mkdtempSync(path.join(os.tmpdir(), "infernal-ver-gitless-"));
+  try {
+    fs.mkdirSync(path.join(gitlessDir, "app"), { recursive: true });
+    fs.writeFileSync(path.join(gitlessDir, "app/pubspec.yaml"), "name: infernal_ink_steel\nversion: 1.0.18+18\n");
+    const remoteEnv = {
+      RESOLVE_VERSION_FETCH_TAGS: "1",
+      RESOLVE_VERSION_REMOTE_URL: `file://${origin}`,
+    };
+    assert.equal(resolve(gitlessDir, { ...remoteEnv, VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "nightly" }), "1.0.19");
+    assert.equal(
+      resolve(gitlessDir, { ...remoteEnv, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main", VERCEL_GIT_COMMIT_SHA: "0".repeat(40) }),
+      "1.0.20",
+    );
+    assert.equal(
+      resolve(gitlessDir, { ...remoteEnv, VERCEL_ENV: "production", VERCEL_GIT_COMMIT_REF: "main", VERCEL_GIT_COMMIT_SHA: taggedSha }),
+      "1.0.19",
+    );
+  } finally {
+    fs.rmSync(origin, { recursive: true, force: true });
+    fs.rmSync(gitlessDir, { recursive: true, force: true });
+  }
+});
+
 test("build-vercel.sh uses resolve_build_version.sh and updates version.json", () => {
   const script = fs.readFileSync(path.join(ROOT_DIR, "build-vercel.sh"), "utf8");
   assert.ok(script.includes("resolve_build_version.sh"));
