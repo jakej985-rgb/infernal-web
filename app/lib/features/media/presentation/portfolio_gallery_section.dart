@@ -133,7 +133,7 @@ class _PortfolioItemTile extends ConsumerWidget {
         ],
       ),
     );
-    if (confirm != true) return;
+    if (confirm != true || !context.mounted) return;
     await ref.read(portfolioStorageServiceProvider).deleteItem(item.id);
     ref.invalidate(portfolioItemsProvider);
   }
@@ -194,6 +194,7 @@ class _PortfolioItemTile extends ConsumerWidget {
                 ),
                 IconButton(
                   key: ValueKey('portfolio-delete-${item.id}'),
+                  tooltip: 'Delete portfolio image',
                   icon: const Icon(
                     Icons.delete_outline,
                     size: 18,

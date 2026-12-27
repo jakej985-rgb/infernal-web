@@ -193,8 +193,16 @@ export function decodeBase64Image(raw: unknown): {
   if (typeof raw !== "string" || !raw.trim()) {
     throw new PortfolioAdapterError("Image data is required.", 400, "invalid_image");
   }
-  const normalized = raw.trim().replace(/^data:image\/[a-z0-9.+-]+;base64,/i, "");
-  // Quick upper bound check before decoding (~4/3 expansion).
+  let normalized = raw.trim();
+  const marker = ";base64,";
+  const lower = normalized.toLowerCase();
+  if (lower.startsWith("data:image/")) {
+    const idx = lower.indexOf(marker);
+    if (idx > 11 && idx < 64) {
+      normalized = normalized.slice(idx + marker.length);
+    }
+  }
+  // Quick upper bound check before decoding (base64 expands bytes by 4 to 3).
   if (normalized.length > Math.ceil(MAX_PORTFOLIO_UPLOAD_BYTES * 4 / 3) + 64) {
     throw new PortfolioAdapterError(
       "Portfolio image exceeds the 8 MB limit.",
