@@ -1,6 +1,7 @@
-# Release Notes & Operator Runbook — `v1.0.19` (RC)
+# Release Notes & Operator Runbook — `v1.0.18` RC Cycle (Target Production: `v1.0.19`)
 
-**App Version:** `1.0.19+19` (`app/pubspec.yaml`, superseding `v1.0.18` on `origin/main`)  
+**Current Development / RC Version:** `1.0.18+18` (`app/pubspec.yaml` — prerelease tags stay in `v1.0.18-nightly.*` / `v1.0.18-rc.*`)  
+**Target Production Version (`main` only):** `1.0.19+19` *(base version advances **only** as part of the final explicitly authorized `rc → main` promotion; corrected in B2.25)*  
 **Release Channel:** Coordinated Release Candidate (`nightly → rc`; **`rc → main` held for separate authorization**)  
 **Production Target (NOT MUTATED BY THIS RELEASE):** `Ink N Steel` (`nmrnbwnyivxktbjukspu`, `us-east-2`, PostgreSQL `17.12.0.002`)  
 **Staging Reference:** `infernal-web-preview` (`lciosyezfsmbyyxhbonn`, `us-east-2`, PostgreSQL `17.12.0.010`)
@@ -9,7 +10,7 @@
 
 ---
 
-## 1. Release Changelog (`v1.0.18` → `v1.0.19`)
+## 1. Release Changelog (`v1.0.18` on `main` → `v1.0.18` RC Cycle / Future `v1.0.19`)
 
 ### Security, Storage & Backend Hardening (PRs #172–#175, #177, #180, #181)
 - **Private Documents, ID Scans & Brokered R2 Storage:** Migrations `36`–`39` and `45`, hardened `media-storage`, `private-documents`, `id-scans`, and `broker-audit-writer` Edge Functions, Cloudflare R2 signing broker Worker (`workers/r2-signing-broker/`) with durable audit fail-closed semantics, and `media-reconciler` tooling.
@@ -26,7 +27,7 @@
 - **Inventory Admin UI Authorization:** Aligned UI controls with Model I-B (shop admins write; non-admin members read-only).
 
 ### Production Remediation Artifacts & Release Documentation (B2.24)
-- **Version Bump:** `app/pubspec.yaml` bumped `1.0.18+18` → `1.0.19+19` to satisfy `Version guard (rc -> main)` against existing tag `v1.0.18`.
+- **Versioning Policy (Corrected in B2.25):** `app/pubspec.yaml` remains **`1.0.18+18`** throughout `nightly` and `rc` development (`v1.0.18-nightly.11`, `v1.0.18-rc.3`, etc.); B2.24 prematurely bumped to `1.0.19+19`, which B2.25 reverted. Advance the base version to `1.0.19+19` **only** in the final approved `rc → main` promotion to satisfy `Version guard (rc -> main)` against existing tag `v1.0.18`.
 - **Unmodified Proposed Production SQL Packages (36 files):** Full set under `docs/sql/proposed-production-rls/` including execution scripts (`A`, `B`, `B1`, `C`, `D1`–`D7`, `D6B`, `E`, `E1`, `F`), aggregate audit (`AUDIT-B221H`), and read-only preflight/postflight/verify scripts.
 - **Audit Trail & Readiness Reports:** Added `docs/stage-b2-117`–`140` (excluding already-tracked `124` and `129`) and updated `docs/stage-b2-final-readiness-report.md` through entry `134.`.
 
@@ -36,8 +37,8 @@
 
 1. **D2 `su`-owned quotes:** Preserve both existing `su`-owned production quotes (`1` active, `1` soft-deleted) unchanged (contents and `org_id` intact; no deletion or reassignment). Under Q-B they become `service_role`-only.
 2. **SMTP credential migration (Option 1):** Deploy AES-256-GCM (`gcm:v1:...`) code and require an authorized shop admin to re-enter the SMTP password **once**. Do **not** build or execute an offline CBC-to-GCM migration script. Keep the old `SMTP_ENCRYPTION_KEY` offline for rollback until the new GCM credential is verified.
-3. **Legacy `documents` storage bucket (D6B):** Flip `storage.buckets.public = false` only after compatible client code (`>= v1.0.19`) is live and the empty-bucket guard passes (`0` objects).
-4. **Legacy `documents` Realtime (E1):** Drop retired `public.documents` from `supabase_realtime` only after compatible client code (`>= v1.0.19`) and D6 RLS are live.
+3. **Legacy `documents` storage bucket (D6B):** Flip `storage.buckets.public = false` only after compatible client code (`>= v1.0.18-rc.3` / future `v1.0.19` on `main`) is live and the empty-bucket guard passes (`0` objects).
+4. **Legacy `documents` Realtime (E1):** Drop retired `public.documents` from `supabase_realtime` only after compatible client code (`>= v1.0.18-rc.3` / future `v1.0.19` on `main`) and D6 RLS are live.
 5. **`integration_secrets` grants (B1):** Revoke `PUBLIC`, `anon`, and `authenticated` privileges while preserving `service_role`.
 6. **Production `pg_net 0.20.3`:** Interim acceptance of `PUBLIC` grants with API-gateway isolation as compensating control; do not upgrade the extension without separate approval; track upgrade / Supabase Support separately.
 
@@ -54,7 +55,7 @@ Live on Production Today (Packages A, C, D1, D3, D4)
   └─ D4: public.appointments RLS (Model A-1)
 
 Required Ordering for Remaining Gates
-  [Gate 1] Release compatibility v1.0.19 (nightly → rc → main)
+  [Gate 1] Release compatibility (current RC: 1.0.18+18; bump to 1.0.19+19 only on rc → main)
      ├─ [Gate 2] D2:  public.quotes RLS (Model Q-B, interim ::text cast)
      ├─ [Gate 3] B1:  public.integration_secrets REVOKE PUBLIC/anon/authenticated
      ├─ [Gate 4] B+D5: public.integration_settings column-level SELECT (keeps smtp_password col) + RLS
@@ -89,7 +90,7 @@ Required Ordering for Remaining Gates
 
 | Gate | Scope | Primary RC Artifacts & SHA-256 | Read-Only Preflight / Postflight | Preconditions & Rollback |
 |---|---|---|---|---|
-| **1** | Release compatibility & versioning | `app/pubspec.yaml` (`1.0.19+19`), `app/lib/`, `supabase/functions/`, `workers/r2-signing-broker/` | 4 required CI checks + RC preview smoke | Hold `rc → main` for separate approval. Rollback: instant Vercel rollback to `3abd3c62`. |
+| **1** | Release compatibility & versioning | `app/pubspec.yaml` (`1.0.18+18` on `nightly`/`rc`; `1.0.19+19` on final `rc → main`), `app/lib/`, `supabase/functions/`, `workers/r2-signing-broker/` | 4 required CI checks + RC preview smoke | Hold `rc → main` for separate approval. Rollback: instant Vercel rollback to `3abd3c62`. |
 | **2** | D2 — `public.quotes` RLS (Model Q-B) | `docs/sql/proposed-production-rls/D2-quotes-rls.sql` (`7500eeca609c22d237e55d9269dd739f4bfd96d1fb6b91fcca651e6976c1431f`) | `PACKAGE-D2-preflight-readonly.sql` (`47463ce3...`) / `PACKAGE-D2-postflight-readonly.sql` (`69b8f398...`) | Gate 1 live; 2 `su` quotes stay unchanged (`service_role`-only). Never disable RLS. |
 | **3** | B1 — `integration_secrets` grants | `docs/sql/proposed-production-rls/PACKAGE-B1-integration-secrets-revoke.sql` (`71aab81059c9364831ba88626feff29bfd8ed6b623d986c98b5c4dc6ff3a09d9`) | Metadata check (`rls=true`, `anon`/`auth` zero privs, `service_role` all 8) | Standalone-safe (RLS already on). Never re-grant `anon`/`auth`. |
 | **4** | B + D5 — `integration_settings` credential protection | `B-integration-credential-column-protection.sql` (`f14114f9ba43ff0663968dc83391c2689666418c3e9fbe2ff6019719e0304127`), `D5-integration-settings-rls.sql` (`52e9a9d4a05f247329b87e75c07e06ccc347f0eb60a06c3030f5ee11c644f0b9`) | `PACKAGE-B-D5-preflight-readonly.sql` (`b39e64c7...`) / `PACKAGE-B-D5-postflight-readonly.sql` (`59fec878...`) | Gate 1 live (10-col projection). Keep `smtp_password` column until compatible `disconnect-integration` is live. Never re-grant `smtp_password`. |
