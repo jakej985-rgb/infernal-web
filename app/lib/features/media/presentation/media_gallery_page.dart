@@ -1777,9 +1777,13 @@ class _TagAppointmentDialog extends StatefulWidget {
 }
 
 class _TagAppointmentDialogState extends State<_TagAppointmentDialog> {
-  late final TextEditingController _ctrl = TextEditingController(
-    text: widget.initialValue,
-  );
+  final _ctrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl.text = widget.initialValue;
+  }
 
   @override
   void dispose() {

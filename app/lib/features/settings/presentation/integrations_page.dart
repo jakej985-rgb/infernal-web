@@ -335,7 +335,8 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
               const SizedBox(height: InfernalSpacing.md),
               if (activeType == 'smtp' && _showSmtpForm) ...[
                 const Text(
-                  'Re-enter the SMTP password to test or update settings. Stored passwords are never sent back to the browser.',
+                  'Re-enter the SMTP password to test or update settings. '
+                  'Stored passwords are never sent back to the browser.',
                   style: TextStyle(color: InfernalColors.textMuted, fontSize: 11, height: 1.35),
                 ),
                 const SizedBox(height: InfernalSpacing.sm),
