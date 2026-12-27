@@ -136,7 +136,7 @@ async function usage(org: string) {
 
 async function providerId(
   org: string,
-  storageClass = "portfolio",
+  storageClass = "private_media",
 ): Promise<string> {
   const result = await db.query(
     `SELECT id FROM public.storage_providers
@@ -181,7 +181,7 @@ async function reserve(options: ReserveOptions) {
   const client = options.client ?? svc;
   const org = options.org ?? "org-a";
   const user = options.user ?? ARTIST_A;
-  const provider = options.provider ?? await providerId(org, "portfolio");
+  const provider = options.provider ?? await providerId(org, "private_media");
   const mediaId = options.mediaId;
   const expiresAt = options.expiresAt ?? new Date(Date.now() + 15 * 60 * 1000).toISOString();
   const result = await client.query(
@@ -197,11 +197,11 @@ async function reserve(options: ReserveOptions) {
       user,
       provider,
       mediaId,
-      `shops/${org}/portfolio/${mediaId}/original.webp`,
-      `shops/${org}/portfolio/${mediaId}/thumbnail.webp`,
+      `shops/${org}/clients/client-1/${mediaId}.webp`,
+      `shops/${org}/clients/client-1/${mediaId}_thumb.webp`,
       "test.webp",
-      "portfolio",
-      null,
+      "client_photo",
+      "client-1",
       "image/webp",
       "image/webp",
       options.size,
@@ -374,9 +374,9 @@ try {
     `${r.storage_class}:${r.bucket_key}:${r.provider_type}:${r.is_active}:${r.allow_new_uploads}:${JSON.stringify(r.configuration)}`
   ).join("|");
   check(
-    "new shop gets 4 active class routes with empty non-secret configuration",
+    "new shop gets 3 active class routes (no portfolio R2 route) with empty non-secret configuration",
     routeSummary ===
-      "id_scan:id_scan:cloudflare_r2:true:true:{}|portfolio:private_media:cloudflare_r2:true:true:{}|private_document:private_document:cloudflare_r2:true:true:{}|private_media:private_media:cloudflare_r2:true:true:{}",
+      "id_scan:id_scan:cloudflare_r2:true:true:{}|private_document:private_document:cloudflare_r2:true:true:{}|private_media:private_media:cloudflare_r2:true:true:{}",
     routeSummary,
   );
   const shopLimit = await errorCode(() => db.query("INSERT INTO public.organizations (id, name) VALUES ('org-b', 'Shop B')"));
@@ -415,14 +415,14 @@ try {
   // -------------------------------------------------------------------------
   // 1. RLS and grants
   // -------------------------------------------------------------------------
-  const providerA = await providerId("org-a", "portfolio");
-  const providerB = await providerId("org-b", "portfolio");
+  const providerA = await providerId("org-a", "private_media");
+  const providerB = await providerId("org-b", "private_media");
   const rlsMediaA = mediaIdFor(1);
   const rlsMediaB = mediaIdFor(2);
   await db.query(
     `INSERT INTO public.media_objects (id, organization_id, uploaded_by, provider_id, provider_type, storage_class, bucket_key, object_key, original_filename, content_type, file_size_bytes, media_category, thumbnail_object_key, thumbnail_size_bytes, width, height) VALUES
-     ($1, 'org-a', $3, $4, 'cloudflare_r2', 'portfolio', 'private_media', 'shops/org-a/portfolio/${rlsMediaA}/original.webp', 'a.webp', 'image/webp', 1000, 'portfolio', 'shops/org-a/portfolio/${rlsMediaA}/thumbnail.webp', 100, 100, 100),
-     ($2, 'org-b', $5, $6, 'cloudflare_r2', 'portfolio', 'private_media', 'shops/org-b/portfolio/${rlsMediaB}/original.webp', 'b.webp', 'image/webp', 2000, 'portfolio', 'shops/org-b/portfolio/${rlsMediaB}/thumbnail.webp', 200, 100, 100)`,
+     ($1, 'org-a', $3, $4, 'cloudflare_r2', 'private_media', 'private_media', 'shops/org-a/clients/client-1/${rlsMediaA}.webp', 'a.webp', 'image/webp', 1000, 'client_photo', 'shops/org-a/clients/client-1/${rlsMediaA}_thumb.webp', 100, 100, 100),
+     ($2, 'org-b', $5, $6, 'cloudflare_r2', 'private_media', 'private_media', 'shops/org-b/clients/client-2/${rlsMediaB}.webp', 'b.webp', 'image/webp', 2000, 'client_photo', 'shops/org-b/clients/client-2/${rlsMediaB}_thumb.webp', 200, 100, 100)`,
     [rlsMediaA, rlsMediaB, ARTIST_A, providerA, ARTIST_B, providerB],
   );
   await db.query(
@@ -431,8 +431,8 @@ try {
   );
   await db.query(
     `INSERT INTO public.media_upload_sessions (id, organization_id, user_id, provider_id, provider_type, storage_class, bucket_key, media_id, object_key, original_filename, media_category, content_type, expected_size_bytes, status, expires_at) VALUES
-     ($1, 'org-a', $3, $7, 'cloudflare_r2', 'portfolio', 'private_media', $5, 'shops/org-a/portfolio/${rlsMediaA}/original.webp', 'a.webp', 'portfolio', 'image/webp', 100, 'pending', now() + interval '15 minutes'),
-     ($2, 'org-b', $4, $8, 'cloudflare_r2', 'portfolio', 'private_media', $6, 'shops/org-b/portfolio/${rlsMediaB}/original.webp', 'b.webp', 'portfolio', 'image/webp', 100, 'pending', now() + interval '15 minutes')`,
+     ($1, 'org-a', $3, $7, 'cloudflare_r2', 'private_media', 'private_media', $5, 'shops/org-a/clients/client-1/${rlsMediaA}.webp', 'a.webp', 'client_photo', 'image/webp', 100, 'pending', now() + interval '15 minutes'),
+     ($2, 'org-b', $4, $8, 'cloudflare_r2', 'private_media', 'private_media', $6, 'shops/org-b/clients/client-2/${rlsMediaB}.webp', 'b.webp', 'client_photo', 'image/webp', 100, 'pending', now() + interval '15 minutes')`,
     [mediaIdFor(3), mediaIdFor(4), ARTIST_A, ARTIST_B, rlsMediaA, rlsMediaB, providerA, providerB],
   );
 
@@ -869,7 +869,7 @@ try {
   check(
     "finalizing a larger replacement deletes the old record and accounts the new size",
     fNew1.status === "ok" && afterReplace1.used === 5500 && afterReplace1.reserved === 0 && oldRow.rows[0].n === 0 &&
-      oldKeys.length === 2 && oldKeys[0].includes(`/portfolio/${oldMedia}/original.webp`),
+      oldKeys.length === 2 && oldKeys[0].includes(`/clients/client-1/${oldMedia}.webp`),
     JSON.stringify({ fNew1, afterReplace1, oldRow: oldRow.rows[0] }),
   );
   const newMedia2 = mediaIdFor(32);

@@ -54,6 +54,7 @@ Map<String, dynamic> _mediaJson({
   String id = 'm1',
   String name = 'cached-flash.webp',
   String category = 'portfolio',
+  String? entityId,
 }) => {
   'id': id,
   'organizationId': 'shop-a',
@@ -63,6 +64,7 @@ Map<String, dynamic> _mediaJson({
   'contentType': 'image/webp',
   'fileSizeBytes': 1200,
   'mediaCategory': category,
+  'entityId': ?entityId,
   'thumbnailObjectKey': 'shops/shop-a/portfolio/$id/thumbnail.webp',
   'thumbnailSizeBytes': 200,
   'totalSizeBytes': 1400,
@@ -578,7 +580,9 @@ void main() {
           case 'list-media':
             return {
               'status': 'ok',
-              'media': [_mediaJson()],
+              'media': [
+                _mediaJson(category: 'client_photo', entityId: 'client-1'),
+              ],
             };
           case 'get-download-url':
             throw const StorageException(
@@ -595,7 +599,7 @@ void main() {
               'thumbnailUploadUrl':
                   'https://r2.test/put/session-replace/thumbnail',
               'thumbnailUploadHeaders': {'Content-Type': 'image/webp'},
-              'mediaCategory': 'portfolio',
+              'mediaCategory': 'client_photo',
               'replacesMediaId': body['replacesMediaId'],
             };
           case 'finalize-upload':
@@ -639,7 +643,7 @@ void main() {
       final requestBody = api.lastBodyFor('request-upload');
       expect(requestBody['replacesMediaId'], 'm1');
       expect(requestBody['originalFilename'], 'replacement.png');
-      expect(requestBody['category'], 'portfolio');
+      expect(requestBody['category'], 'client_photo');
       expect(requestBody.containsKey('mediaCategory'), isFalse);
       expect(transport.puts, [
         'https://r2.test/put/session-replace/original',
@@ -808,22 +812,28 @@ void main() {
       expect(clientRequest.containsKey('mediaCategory'), isFalse);
       expect(clientRequest['entityId'], 'client-123');
 
-      // A stale entity ID typed under Client photo is not sent for Portfolio.
+      // Portfolio and artist portfolio require an external provider and disable upload.
       await tester.tap(find.byKey(const ValueKey('media-upload-button')));
       await tester.pumpAndSettle();
-      await chooseCategory('Client photo');
-      await tester.enterText(
-        find.byKey(const ValueKey('upload-entity-id')),
-        'client-stale',
-      );
       await chooseCategory('Portfolio');
       expect(find.byKey(const ValueKey('upload-entity-id')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('upload-pick-button')));
-      await tester.pumpAndSettle();
-      final portfolioRequest = api.bodiesFor('request-upload').last;
-      expect(portfolioRequest['category'], 'portfolio');
-      expect(portfolioRequest.containsKey('mediaCategory'), isFalse);
-      expect(portfolioRequest.containsKey('entityId'), isFalse);
+      expect(
+        find.byKey(const ValueKey('portfolio-external-required-notice')),
+        findsOneWidget,
+      );
+      final pickButton = tester.widget<ElevatedButton>(
+        find.byKey(const ValueKey('upload-pick-button')),
+      );
+      expect(pickButton.onPressed, isNull);
+      await chooseCategory('Artist portfolio');
+      expect(
+        find.byKey(const ValueKey('portfolio-external-required-notice')),
+        findsOneWidget,
+      );
+      final artistPickButton = tester.widget<ElevatedButton>(
+        find.byKey(const ValueKey('upload-pick-button')),
+      );
+      expect(artistPickButton.onPressed, isNull);
     },
   );
 

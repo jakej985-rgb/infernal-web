@@ -39,6 +39,12 @@ enum MediaCategory {
       this == MediaCategory.clientPhoto ||
       this == MediaCategory.appointmentImage;
 
+  /// Portfolio images must be stored in a connected external provider, never
+  /// on platform Cloudflare R2.
+  bool get requiresExternalProvider =>
+      this == MediaCategory.portfolio ||
+      this == MediaCategory.artistPortfolio;
+
   String get entityLabel => switch (this) {
     MediaCategory.clientPhoto => 'Client ID',
     MediaCategory.appointmentImage => 'Appointment ID',
@@ -140,6 +146,8 @@ class StorageStatus {
   final int objectCount;
   final StorageProviderType providerType;
   final bool providerConfigured;
+  final bool portfolioExternalRequired;
+  final bool portfolioProviderConfigured;
 
   const StorageStatus({
     required this.organizationId,
@@ -154,6 +162,8 @@ class StorageStatus {
     required this.objectCount,
     required this.providerType,
     required this.providerConfigured,
+    this.portfolioExternalRequired = true,
+    this.portfolioProviderConfigured = false,
   });
 
   factory StorageStatus.fromJson(Map<String, dynamic> json) {
@@ -193,6 +203,15 @@ class StorageStatus {
       ),
       providerConfigured:
           (json['providerConfigured'] ?? json['provider_configured']) == true,
+      portfolioExternalRequired:
+          (json['portfolioExternalRequired'] ??
+              json['portfolio_external_required'] ??
+              true) ==
+          true,
+      portfolioProviderConfigured:
+          (json['portfolioProviderConfigured'] ??
+              json['portfolio_provider_configured']) ==
+          true,
     );
   }
 
