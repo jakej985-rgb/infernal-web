@@ -62,6 +62,13 @@ function providerStateSecret(baseSecret: string, provider: OAuthPortfolioProvide
   return `${baseSecret}:${provider}`;
 }
 
+function parseProviderFromPath(pathname: string): OAuthPortfolioProvider | null {
+  const clean = pathname.replace(/\/+$/, "");
+  if (clean.endsWith("/portfolio-oauth/google_drive")) return "google_drive";
+  if (clean.endsWith("/portfolio-oauth/onedrive")) return "onedrive";
+  return null;
+}
+
 function buildCallbackUri(supabaseUrl: string, provider: OAuthPortfolioProvider): string {
   const override = (Deno.env.get("PORTFOLIO_OAUTH_CALLBACK_BASE_URL") ?? "").trim();
   const base = (override || supabaseUrl).replace(/\/+$/, "");
@@ -69,6 +76,12 @@ function buildCallbackUri(supabaseUrl: string, provider: OAuthPortfolioProvider)
   const isLocal = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost";
   if (parsed.protocol !== "https:" && !isLocal) {
     throw new Error("OAuth callback base URL must use HTTPS.");
+  }
+  // Microsoft Entra ID forbids query strings in Web Redirect URIs, so OneDrive
+  // uses a clean path segment while Google Drive keeps ?provider=google_drive
+  // for backward compatibility with already-registered OAuth clients.
+  if (provider === "onedrive") {
+    return `${parsed.origin}/functions/v1/portfolio-oauth/onedrive`;
   }
   return `${parsed.origin}/functions/v1/portfolio-oauth?provider=${provider}`;
 }
@@ -225,7 +238,9 @@ serve(async (req: Request) => {
   if (req.method !== "GET") {
     return safeTextResponse(405, "Method not allowed.");
   }
-  const provider = parseProvider(url.searchParams.get("provider"));
+  const provider =
+    parseProvider(url.searchParams.get("provider")) ??
+    parseProviderFromPath(url.pathname);
   if (!provider || !stateStr) {
     return safeTextResponse(400, "Missing OAuth provider or state parameter.");
   }
