@@ -79,6 +79,11 @@ class _FakeShopActions extends PlatformShopActions {
     if (failAuthHelp) throw Exception('help failed');
     authHelpCalls.add((userId: userId, action: action));
   }
+
+  @override
+  Future<List<OrganizationLifecycleEvent>> fetchLifecycleEvents(
+    String shopId,
+  ) async => const [];
 }
 
 Finder _inUserCard(String name, String text) => find.descendant(
