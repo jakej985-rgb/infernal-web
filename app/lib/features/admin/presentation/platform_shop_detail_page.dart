@@ -32,14 +32,24 @@ class PlatformShopDetailPage extends ConsumerStatefulWidget {
 
 class _PlatformShopDetailPageState
     extends ConsumerState<PlatformShopDetailPage> {
+  late PlatformShop _shop;
   String? _busyUserId;
+  bool _lifecycleBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _shop = widget.shop;
+  }
 
   Future<void> _refresh() async {
-    final shopId = widget.shop.id;
+    final shopId = _shop.id;
+    ref.invalidate(platformShopsProvider);
     ref.invalidate(platformShopSettingsProvider(shopId));
     ref.invalidate(platformShopUsersProvider(shopId));
     ref.invalidate(platformShopDbStatsProvider(shopId));
     ref.invalidate(platformShopStorageProvider(shopId));
+    ref.invalidate(platformShopLifecycleEventsProvider(shopId));
     ref.invalidate(storageAdminSnapshotProvider);
     try {
       await Future.wait([
@@ -50,6 +60,105 @@ class _PlatformShopDetailPageState
       ]);
     } catch (_) {
       // The providers keep their error state and the page shows it with RETRY.
+    }
+  }
+
+  Future<void> _runLifecycleAction(String action) async {
+    String? reason;
+    if (action == 'suspend') {
+      final result = await showDialog<String?>(
+        context: context,
+        builder: (_) => const _SuspendShopDialog(),
+      );
+      if (result == null) return;
+      if (!mounted) return;
+      reason = result;
+    } else if (action == 'schedule-delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (_) => _ScheduleDeleteShopDialog(shopId: _shop.id),
+      );
+      if (confirmed != true) return;
+      if (!mounted) return;
+    } else {
+      final label = switch (action) {
+        'reactivate' => 'REACTIVATE SHOP?',
+        'cancel-delete' => 'CANCEL SCHEDULED DELETION?',
+        'restore' => 'RESTORE & REACTIVATE SHOP?',
+        _ => 'CONFIRM ACTION',
+      };
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: InfernalColors.surface,
+          title: Text(label),
+          content: Text(
+            action == 'cancel-delete'
+                ? 'Cancels the 30-day deletion countdown. The shop will remain suspended.'
+                : 'Restores full access for active members of "${_shop.name.isEmpty ? _shop.id : _shop.name}".',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('CANCEL'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('CONFIRM'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      if (!mounted) return;
+    }
+
+    setState(() => _lifecycleBusy = true);
+    try {
+      final res = await ref
+          .read(platformShopActionsProvider)
+          .manageShopLifecycle(
+            shopId: _shop.id,
+            action: action,
+            reason: reason,
+          );
+      if (!mounted) return;
+      final nextStatus = res['org_status'] as String? ?? _shop.status;
+      final nextSuspendedAt = res['suspended_at'] is String
+          ? DateTime.tryParse(res['suspended_at'] as String)?.toLocal()
+          : null;
+      final nextDeleteAt = res['scheduled_delete_at'] is String
+          ? DateTime.tryParse(res['scheduled_delete_at'] as String)?.toLocal()
+          : null;
+      setState(() {
+        _shop = _shop.copyWith(
+          status: nextStatus,
+          suspendedAt: nextSuspendedAt,
+          clearSuspendedAt: nextSuspendedAt == null,
+          suspendReason: res['suspend_reason'] as String?,
+          clearSuspendReason: res['suspend_reason'] == null,
+          scheduledDeleteAt: nextDeleteAt,
+          clearScheduledDeleteAt: nextDeleteAt == null,
+        );
+      });
+      await _refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Shop status updated to ${nextStatus.toUpperCase()}.'),
+          backgroundColor: InfernalColors.success,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update shop status: $error'),
+          backgroundColor: InfernalColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _lifecycleBusy = false);
     }
   }
 
@@ -156,7 +265,18 @@ class _PlatformShopDetailPageState
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(InfernalSpacing.md),
           children: [
-            _ShopHeader(shop: widget.shop),
+            _ShopHeader(shop: _shop),
+            if (_shop.id.toUpperCase() != 'ADMIN') ...[
+              const SizedBox(height: InfernalSpacing.md),
+              _ShopLifecycleSection(
+                shop: _shop,
+                busy: _lifecycleBusy,
+                eventsAsync: ref.watch(
+                  platformShopLifecycleEventsProvider(shopId),
+                ),
+                onAction: _runLifecycleAction,
+              ),
+            ],
             const SizedBox(height: InfernalSpacing.md),
             ...usersAsync.when(
               data: (users) {
@@ -266,6 +386,259 @@ class _ShopHeader extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ShopLifecycleSection extends StatelessWidget {
+  const _ShopLifecycleSection({
+    required this.shop,
+    required this.busy,
+    required this.eventsAsync,
+    required this.onAction,
+  });
+
+  final PlatformShop shop;
+  final bool busy;
+  final AsyncValue<List<OrganizationLifecycleEvent>> eventsAsync;
+  final ValueChanged<String> onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = shop.isPendingDelete
+        ? InfernalColors.error
+        : shop.isSuspended
+            ? InfernalColors.warning
+            : InfernalColors.gold;
+    final events = eventsAsync.value ?? const <OrganizationLifecycleEvent>[];
+
+    return NeonPlate(
+      key: const ValueKey('shop-lifecycle-section'),
+      color: accent,
+      padding: const EdgeInsets.all(InfernalSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(child: _SectionTitle('SHOP LIFECYCLE')),
+              _Pill(
+                label: shop.isPendingDelete
+                    ? 'DELETING IN ${shop.daysUntilDelete ?? 0}d'
+                    : shop.status.toUpperCase(),
+                color: accent,
+              ),
+            ],
+          ),
+          if (shop.isPendingDelete && shop.scheduledDeleteAt != null) ...[
+            const SizedBox(height: InfernalSpacing.xs),
+            Text(
+              'Scheduled permanent deletion: '
+              '${DateFormat('MMM d, yyyy').format(shop.scheduledDeleteAt!)}. '
+              'External portfolio files (Google Drive, OneDrive, BYO S3/R2) are never deleted.',
+              style: const TextStyle(color: InfernalColors.error, fontSize: 12),
+            ),
+          ] else if (shop.isSuspended) ...[
+            const SizedBox(height: InfernalSpacing.xs),
+            Text(
+              shop.suspendReason != null && shop.suspendReason!.isNotEmpty
+                  ? 'Suspended: ${shop.suspendReason}'
+                  : 'Shop is inactive until reactivated or scheduled for deletion.',
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ],
+          const SizedBox(height: InfernalSpacing.sm),
+          Wrap(
+            spacing: InfernalSpacing.sm,
+            runSpacing: InfernalSpacing.xs,
+            children: [
+              if (shop.isActive) ...[
+                OutlinedButton.icon(
+                  key: const ValueKey('shop-suspend-button'),
+                  onPressed: busy ? null : () => onAction('suspend'),
+                  icon: const Icon(Icons.pause_circle_outline, size: 16),
+                  label: const Text('SUSPEND SHOP'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('shop-schedule-delete-button'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: InfernalColors.error,
+                    side: const BorderSide(color: InfernalColors.error),
+                  ),
+                  onPressed: busy ? null : () => onAction('schedule-delete'),
+                  icon: const Icon(Icons.delete_outline, size: 16),
+                  label: const Text('SCHEDULE DELETE (30 DAYS)'),
+                ),
+              ] else if (shop.isSuspended) ...[
+                ElevatedButton.icon(
+                  key: const ValueKey('shop-reactivate-button'),
+                  onPressed: busy ? null : () => onAction('reactivate'),
+                  icon: const Icon(Icons.play_arrow, size: 16),
+                  label: const Text('REACTIVATE SHOP'),
+                ),
+                OutlinedButton.icon(
+                  key: const ValueKey('shop-schedule-delete-button'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: InfernalColors.error,
+                    side: const BorderSide(color: InfernalColors.error),
+                  ),
+                  onPressed: busy ? null : () => onAction('schedule-delete'),
+                  icon: const Icon(Icons.delete_outline, size: 16),
+                  label: const Text('SCHEDULE DELETE (30 DAYS)'),
+                ),
+              ] else if (shop.isPendingDelete) ...[
+                OutlinedButton.icon(
+                  key: const ValueKey('shop-cancel-delete-button'),
+                  onPressed: busy ? null : () => onAction('cancel-delete'),
+                  icon: const Icon(Icons.cancel_outlined, size: 16),
+                  label: const Text('CANCEL DELETE'),
+                ),
+                ElevatedButton.icon(
+                  key: const ValueKey('shop-restore-button'),
+                  onPressed: busy ? null : () => onAction('restore'),
+                  icon: const Icon(Icons.restore, size: 16),
+                  label: const Text('RESTORE & REACTIVATE'),
+                ),
+              ],
+            ],
+          ),
+          if (events.isNotEmpty) ...[
+            const SizedBox(height: InfernalSpacing.md),
+            const Text(
+              'RECENT LIFECYCLE EVENTS',
+              style: TextStyle(
+                color: InfernalColors.textMuted,
+                fontSize: 10,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const SizedBox(height: 4),
+            for (final ev in events.take(5))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Text(
+                  '${ev.action} (${ev.previousStatus} → ${ev.nextStatus})'
+                  '${ev.reason != null && ev.reason!.isNotEmpty ? ' · ${ev.reason}' : ''}'
+                  '${ev.createdAt != null ? ' · ${DateFormat('MMM d, HH:mm').format(ev.createdAt!)}' : ''}',
+                  style: const TextStyle(
+                    color: InfernalColors.textSecondary,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SuspendShopDialog extends StatefulWidget {
+  const _SuspendShopDialog();
+
+  @override
+  State<_SuspendShopDialog> createState() => _SuspendShopDialogState();
+}
+
+class _SuspendShopDialogState extends State<_SuspendShopDialog> {
+  final _reasonCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text('SUSPEND SHOP?'),
+      content: TextField(
+        key: const ValueKey('suspend-reason-input'),
+        controller: _reasonCtrl,
+        decoration: const InputDecoration(
+          labelText: 'Reason (optional)',
+          helperText: 'Data stays preserved until reactivated or deleted.',
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('confirm-suspend-shop'),
+          onPressed: () => Navigator.pop(context, _reasonCtrl.text.trim()),
+          child: const Text('SUSPEND'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ScheduleDeleteShopDialog extends StatefulWidget {
+  const _ScheduleDeleteShopDialog({required this.shopId});
+
+  final String shopId;
+
+  @override
+  State<_ScheduleDeleteShopDialog> createState() =>
+      _ScheduleDeleteShopDialogState();
+}
+
+class _ScheduleDeleteShopDialogState extends State<_ScheduleDeleteShopDialog> {
+  final _confirmCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _confirmCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final matches = _confirmCtrl.text.trim() == widget.shopId;
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'SCHEDULE DELETE (30 DAYS)?',
+        style: TextStyle(color: InfernalColors.error),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'This immediately suspends the shop and schedules permanent deletion '
+            'in 30 days. Type "${widget.shopId}" to confirm.',
+            style: const TextStyle(color: InfernalColors.textSecondary),
+          ),
+          const SizedBox(height: InfernalSpacing.sm),
+          TextField(
+            key: const ValueKey('schedule-delete-confirm-input'),
+            controller: _confirmCtrl,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(labelText: widget.shopId),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('confirm-schedule-delete-shop'),
+          style: ElevatedButton.styleFrom(backgroundColor: InfernalColors.error),
+          onPressed: matches ? () => Navigator.pop(context, true) : null,
+          child: const Text('SCHEDULE DELETE'),
+        ),
+      ],
     );
   }
 }
