@@ -257,8 +257,8 @@ void main() {
       final sub = container.listen(allUsersProvider, (_, _) {});
 
       await _pump();
-      expect(container.read(orgIdProvider), 'tester');
-      expect(calls.map((c) => c.orgId).toList(), ['tester']);
+      expect(container.read(orgIdProvider), '');
+      expect(calls.map((c) => c.orgId).toList(), ['']);
 
       // Auth resolves to staging-shop-a.
       holder.value = 'staging-shop-a';
@@ -267,7 +267,7 @@ void main() {
 
       expect(container.read(orgIdProvider), 'staging-shop-a');
       expect(calls[0].cancelled, isTrue);
-      expect(calls.map((c) => c.orgId).toList(), ['tester', 'staging-shop-a']);
+      expect(calls.map((c) => c.orgId).toList(), ['', 'staging-shop-a']);
 
       calls[1].controller.add([_shopUser('staging-shop-a')]);
       await _pump();
@@ -281,7 +281,7 @@ void main() {
       expect(container.read(orgIdProvider), 'staging-shop-b');
       expect(calls[1].cancelled, isTrue);
       expect(calls.map((c) => c.orgId).toList(), [
-        'tester',
+        '',
         'staging-shop-a',
         'staging-shop-b',
       ]);

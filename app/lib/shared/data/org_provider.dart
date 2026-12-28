@@ -32,6 +32,6 @@ String orgId(Ref ref) {
   final authState = ref.watch(authServiceProvider);
   return authState.value?.maybeMap(
     authenticated: (s) => s.user.orgId,
-    orElse: () => 'tester',
-  ) ?? 'tester';
+    orElse: () => '',
+  ) ?? '';
 }
