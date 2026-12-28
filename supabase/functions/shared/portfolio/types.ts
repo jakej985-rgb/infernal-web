@@ -71,9 +71,16 @@ export type PortfolioDownloadedImage = {
   contentType: string;
 };
 
+export type PortfolioQuota = {
+  totalBytes: number | null;
+  usedBytes: number | null;
+  remainingBytes: number | null;
+};
+
 export type PortfolioTestResult = {
   accountLabel: string;
   folderId?: string;
+  quota?: PortfolioQuota;
 };
 
 export interface ExternalPortfolioProvider {

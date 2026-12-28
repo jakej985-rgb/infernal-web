@@ -112,7 +112,7 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
   async testConnection(): Promise<PortfolioTestResult> {
     const token = await this.accessToken();
     const res = await this.fetchFn(
-      "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+      "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress),storageQuota(limit,usage,usageInDrive)",
       { headers: { Authorization: `Bearer ${token}` } },
     );
     if (!res.ok) {
@@ -126,9 +126,18 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
     const email = typeof data?.user?.emailAddress === "string"
       ? data.user.emailAddress
       : this.config.accountEmail || "Google Drive";
+    const sq = data?.storageQuota;
+    const rawLimit = sq?.limit !== undefined ? Number(sq.limit) : NaN;
+    const rawUsage = sq?.usage !== undefined ? Number(sq.usage) : NaN;
+    const totalBytes = Number.isFinite(rawLimit) && rawLimit >= 0 ? Math.trunc(rawLimit) : null;
+    const usedBytes = Number.isFinite(rawUsage) && rawUsage >= 0 ? Math.trunc(rawUsage) : null;
+    const remainingBytes = totalBytes !== null && usedBytes !== null
+      ? Math.max(0, totalBytes - usedBytes)
+      : null;
     return {
       accountLabel: email,
       folderId: this.config.folderId,
+      quota: { totalBytes, usedBytes, remainingBytes },
     };
   }
 

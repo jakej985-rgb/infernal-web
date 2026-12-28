@@ -357,6 +357,7 @@ serve(async (req: Request) => {
         p_configuration: {
           account_label: accountEmail || provider,
         },
+        p_set_default: false,
       },
     );
     if (saveErr || !saveRes || (saveRes as { status?: string }).status !== "ok") {
