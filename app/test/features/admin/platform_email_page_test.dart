@@ -241,4 +241,81 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('UPDATE / TEST SMTP pre-fills fields and keeps password blank', (
+    tester,
+  ) async {
+    final actions = await _pumpPage(
+      tester,
+      config: const PlatformEmailConfig(
+        type: 'smtp',
+        smtpConnected: true,
+        smtpHost: 'smtp.example.test',
+        smtpPort: 465,
+        smtpUser: 'admin@example.test',
+      ),
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey('platform-smtp-update-test-button')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Stored passwords are never sent back to the browser.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.widgetWithText(
+              TextFormField,
+              'Host Server (e.g. smtp.example.com)',
+            ),
+          )
+          .controller
+          ?.text,
+      'smtp.example.test',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.widgetWithText(TextFormField, 'Port (e.g. 587 or 465)'),
+          )
+          .controller
+          ?.text,
+      '465',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.widgetWithText(TextFormField, 'Authentication User / Email'),
+          )
+          .controller
+          ?.text,
+      'admin@example.test',
+    );
+    expect(
+      tester
+          .widget<TextFormField>(
+            find.widgetWithText(TextFormField, 'Authentication Password'),
+          )
+          .controller
+          ?.text,
+      isEmpty,
+    );
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Authentication Password'),
+      'NewSecret123!',
+    );
+    await tester.tap(find.text('SAVE SMTP'));
+    await tester.pumpAndSettle();
+
+    expect(actions.saved, hasLength(1));
+    expect(actions.saved.single.host, 'smtp.example.test');
+    expect(actions.saved.single.port, 465);
+    expect(actions.saved.single.user, 'admin@example.test');
+    expect(actions.saved.single.password, 'NewSecret123!');
+  });
 }
