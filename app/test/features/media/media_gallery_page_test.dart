@@ -134,12 +134,27 @@ class _FakeImagePicker implements MediaImagePicker {
 class _FakePortfolioEdgeApi implements PortfolioEdgeApi {
   _FakePortfolioEdgeApi({
     this.connected = false,
+    List<Map<String, dynamic>>? providers,
     List<Map<String, dynamic>>? items,
     Uint8List? imageBytes,
-  }) : items = items ?? [],
+  }) : providers = providers ??
+           (connected
+               ? [
+                   {
+                     'id': 'conn-s3',
+                     'providerType': 's3_compatible',
+                     'accountLabel': 'shop-bucket (acct.r2.cloudflarestorage.com)',
+                     'isDefault': true,
+                     'portfolioBytesUsed': 0,
+                     'portfolioItemCount': 0,
+                   },
+                 ]
+               : []),
+       items = items ?? [],
        imageBytes = imageBytes ?? _sampleWebP();
 
   bool connected;
+  final List<Map<String, dynamic>> providers;
   final List<Map<String, dynamic>> items;
   final Uint8List imageBytes;
   final List<String> actions = [];
@@ -154,21 +169,46 @@ class _FakePortfolioEdgeApi implements PortfolioEdgeApi {
     bodies.add(body);
     switch (action) {
       case 'status':
+        final active = providers.isNotEmpty || connected;
+        final totalBytes = items.fold<int>(
+          0,
+          (sum, e) => sum + ((e['fileSizeBytes'] as num?)?.toInt() ?? 0),
+        );
+        final primary = providers.isEmpty
+            ? null
+            : providers.firstWhere(
+                (p) => p['isDefault'] == true,
+                orElse: () => providers.first,
+              );
         return {
           'status': 'ok',
-          'connected': connected,
-          'providerType': connected ? 's3_compatible' : null,
-          'accountLabel': connected ? 'shop-bucket (acct.r2.cloudflarestorage.com)' : null,
+          'connected': active,
+          'providerType': primary?['providerType'],
+          'accountLabel': primary?['accountLabel'],
+          'providers': providers,
+          'totals': {
+            'connectedCount': providers.length,
+            'portfolioBytesUsed': totalBytes,
+            'portfolioItemCount': items.length,
+          },
           'availableOAuth': {'googleDrive': false, 'onedrive': false},
         };
+      case 'refresh-quota':
+        return invoke('status', const {});
       case 'list':
         return {'status': 'ok', 'items': items};
       case 'upload':
+        final targetId = body['connectionId'] as String? ?? 'conn-s3';
+        final target = providers.firstWhere(
+          (p) => p['id'] == targetId,
+          orElse: () => {'providerType': 's3_compatible'},
+        );
         final item = {
           'id': 'p-new',
           'organizationId': 'shop-a',
           'uploadedBy': 'user-1',
-          'providerType': 's3_compatible',
+          'providerConnectionId': targetId,
+          'providerType': target['providerType'],
           'originalFilename': body['filename'],
           'contentType': 'image/webp',
           'fileSizeBytes': 123,
@@ -222,6 +262,7 @@ Future<void> _pumpGallery(
         portfolioEdgeApiProvider.overrideWithValue(
           portfolioApi ?? _FakePortfolioEdgeApi(),
         ),
+        portfolioIsSuperAdminProvider.overrideWithValue(false),
         uploadTransportProvider.overrideWithValue(transport),
         uploadQueueStoreProvider.overrideWithValue(
           store ?? MemoryUploadQueueStore(),
@@ -1113,6 +1154,92 @@ void main() {
       expect(portfolioApi.actions.contains('upload'), isTrue);
       expect(api.actions.contains('request-upload'), isFalse);
       expect(find.text('dragon'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'multi-provider portfolio shows storage tracker and lets user pick upload target',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final picker = _FakeImagePicker()
+        ..result = PickedMediaImage(name: 'phoenix.png', bytes: _samplePng());
+      final api = _FakeEdgeApi((action, body) {
+        switch (action) {
+          case 'storage-status':
+            return _statusJson();
+          case 'list-media':
+            return {'status': 'ok', 'media': []};
+          default:
+            return {'status': 'ok'};
+        }
+      });
+      final portfolioApi = _FakePortfolioEdgeApi(
+        connected: true,
+        providers: [
+          {
+            'id': 'conn-gd',
+            'providerType': 'google_drive',
+            'accountLabel': 'studio@example.com',
+            'isDefault': true,
+            'portfolioBytesUsed': 2048,
+            'portfolioItemCount': 2,
+            'quotaTotalBytes': 10000,
+            'quotaUsedBytes': 2500,
+            'quotaRemainingBytes': 7500,
+          },
+          {
+            'id': 'conn-od',
+            'providerType': 'onedrive',
+            'accountLabel': 'backup@example.com',
+            'isDefault': false,
+            'portfolioBytesUsed': 1024,
+            'portfolioItemCount': 1,
+            'quotaTotalBytes': 5000,
+            'quotaUsedBytes': 1000,
+            'quotaRemainingBytes': 4000,
+          },
+        ],
+      );
+
+      await _pumpGallery(
+        tester,
+        prefs: prefs,
+        api: api,
+        portfolioApi: portfolioApi,
+        transport: _FakeTransport(),
+        picker: picker,
+      );
+
+      expect(
+        find.byKey(const ValueKey('external-portfolio-storage-tracker')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Google Drive (studio@example.com)'), findsOneWidget);
+      expect(find.textContaining('OneDrive (backup@example.com)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('media-upload-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('upload-category')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Portfolio').last);
+      await tester.pumpAndSettle();
+
+      final selector = find.byKey(const ValueKey('upload-portfolio-provider'));
+      expect(selector, findsOneWidget);
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('OneDrive (backup@example.com)').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('upload-pick-button')));
+      await tester.pumpAndSettle();
+
+      final uploadIdx = portfolioApi.actions.lastIndexOf('upload');
+      expect(uploadIdx, isNonNegative);
+      expect(portfolioApi.bodies[uploadIdx]['connectionId'], 'conn-od');
+      expect(find.text('phoenix'), findsOneWidget);
+      expect(api.actions.contains('request-upload'), isFalse);
     },
   );
 }

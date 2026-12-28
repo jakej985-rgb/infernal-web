@@ -109,6 +109,7 @@ export class S3PortfolioAdapter implements ExternalPortfolioProvider {
     return {
       accountLabel: `${this.bucket} (${new URL(this.endpoint).hostname})`,
       folderId: this.prefix || undefined,
+      quota: { totalBytes: null, usedBytes: null, remainingBytes: null },
     };
   }
 
