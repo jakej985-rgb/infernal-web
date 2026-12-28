@@ -82,30 +82,53 @@ export class OneDrivePortfolioAdapter implements ExternalPortfolioProvider {
 
   async testConnection(): Promise<PortfolioTestResult> {
     const token = await this.accessToken();
-    const [meRes, appRootRes] = await Promise.all([
+    const [meRes, driveRes] = await Promise.all([
       this.fetchFn("https://graph.microsoft.com/v1.0/me?$select=mail,userPrincipalName", {
         headers: { Authorization: `Bearer ${token}` },
       }),
-      this.fetchFn("https://graph.microsoft.com/v1.0/me/drive/special/approot?$select=id,name", {
+      this.fetchFn("https://graph.microsoft.com/v1.0/me/drive?$select=id,quota", {
         headers: { Authorization: `Bearer ${token}` },
       }),
     ]);
-    if (!appRootRes.ok) {
-      throw new PortfolioAdapterError(
-        `OneDrive AppFolder probe failed (${appRootRes.status}).`,
-        appRootRes.status === 401 ? 401 : 502,
-        "external_probe_failed",
+    let quota = {
+      totalBytes: null as number | null,
+      usedBytes: null as number | null,
+      remainingBytes: null as number | null,
+    };
+    if (driveRes.ok) {
+      const drive = await driveRes.json();
+      const q = drive?.quota;
+      const rawTotal = q?.total !== undefined ? Number(q.total) : NaN;
+      const rawUsed = q?.used !== undefined ? Number(q.used) : NaN;
+      const rawRemaining = q?.remaining !== undefined ? Number(q.remaining) : NaN;
+      const totalBytes = Number.isFinite(rawTotal) && rawTotal >= 0 ? Math.trunc(rawTotal) : null;
+      const usedBytes = Number.isFinite(rawUsed) && rawUsed >= 0 ? Math.trunc(rawUsed) : null;
+      const remainingBytes = Number.isFinite(rawRemaining) && rawRemaining >= 0
+        ? Math.trunc(rawRemaining)
+        : (totalBytes !== null && usedBytes !== null ? Math.max(0, totalBytes - usedBytes) : null);
+      quota = { totalBytes, usedBytes, remainingBytes };
+    } else {
+      const appRootRes = await this.fetchFn(
+        "https://graph.microsoft.com/v1.0/me/drive/special/approot?$select=id,name",
+        { headers: { Authorization: `Bearer ${token}` } },
       );
+      if (!appRootRes.ok) {
+        throw new PortfolioAdapterError(
+          `OneDrive AppFolder probe failed (${appRootRes.status}).`,
+          appRootRes.status === 401 ? 401 : 502,
+          "external_probe_failed",
+        );
+      }
     }
     const me = meRes.ok ? await meRes.json() : {};
-    const root = await appRootRes.json();
     const email = (typeof me?.mail === "string" && me.mail) ||
       (typeof me?.userPrincipalName === "string" && me.userPrincipalName) ||
       this.config.accountEmail ||
       "Microsoft OneDrive";
     return {
       accountLabel: email,
-      folderId: typeof root?.id === "string" ? root.id : this.config.folderName,
+      folderId: this.config.folderName,
+      quota,
     };
   }
 

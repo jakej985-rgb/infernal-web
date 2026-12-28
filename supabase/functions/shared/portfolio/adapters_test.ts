@@ -128,7 +128,10 @@ Deno.test("GoogleDrivePortfolioAdapter refreshes token, creates folder, uploads,
         return Promise.resolve(Response.json({ access_token: "tok-g" }));
       }
       if (url.includes("/about")) {
-        return Promise.resolve(Response.json({ user: { emailAddress: "shop@example.com" } }));
+        return Promise.resolve(Response.json({
+          user: { emailAddress: "shop@example.com" },
+          storageQuota: { limit: "16106127360", usage: "1073741824" },
+        }));
       }
       if (url.includes("/drive/v3/files?fields=id")) {
         return Promise.resolve(Response.json({ id: "folder_12345" }));
@@ -145,7 +148,11 @@ Deno.test("GoogleDrivePortfolioAdapter refreshes token, creates folder, uploads,
     },
   );
 
-  assertEquals((await adapter.testConnection()).accountLabel, "shop@example.com");
+  const probe = await adapter.testConnection();
+  assertEquals(probe.accountLabel, "shop@example.com");
+  assertEquals(probe.quota?.totalBytes, 16106127360);
+  assertEquals(probe.quota?.usedBytes, 1073741824);
+  assertEquals(probe.quota?.remainingBytes, 15032385536);
   const up = await adapter.upload({
     id: "00000000-0000-4000-8000-000000000001",
     orgId: "shop-a",
@@ -172,8 +179,11 @@ Deno.test("OneDrivePortfolioAdapter uses AppFolder and rejects malformed IDs", a
       if (url.includes("/v1.0/me?")) {
         return Promise.resolve(Response.json({ mail: "studio@example.com" }));
       }
-      if (url.includes("special/approot?")) {
-        return Promise.resolve(Response.json({ id: "root_12345", name: "AppFolder" }));
+      if (url.includes("/v1.0/me/drive?")) {
+        return Promise.resolve(Response.json({
+          id: "drv_1",
+          quota: { total: 5368709120, used: 536870912, remaining: 4831838208 },
+        }));
       }
       if (init?.method === "PUT") {
         return Promise.resolve(Response.json({ id: "01ITEMID12345" }));
@@ -189,6 +199,9 @@ Deno.test("OneDrivePortfolioAdapter uses AppFolder and rejects malformed IDs", a
 
   const probe = await adapter.testConnection();
   assertEquals(probe.accountLabel, "studio@example.com");
+  assertEquals(probe.quota?.totalBytes, 5368709120);
+  assertEquals(probe.quota?.usedBytes, 536870912);
+  assertEquals(probe.quota?.remainingBytes, 4831838208);
   const up = await adapter.upload({
     id: "item-2",
     orgId: "shop-a",
