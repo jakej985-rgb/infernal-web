@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
+import '../../../shared/domain/enums.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
 import '../domain/shop_invite.dart';
 
 /// Data shown on the platform admin dashboard and crash reports screen.
@@ -8,9 +11,126 @@ import '../domain/shop_invite.dart';
 class PlatformShop {
   final String id;
   final String name;
+  final String status;
+  final DateTime? suspendedAt;
+  final String? suspendReason;
+  final DateTime? deleteRequestedAt;
+  final DateTime? scheduledDeleteAt;
   final DateTime? createdAt;
 
-  const PlatformShop({required this.id, required this.name, this.createdAt});
+  const PlatformShop({
+    required this.id,
+    required this.name,
+    this.status = 'active',
+    this.suspendedAt,
+    this.suspendReason,
+    this.deleteRequestedAt,
+    this.scheduledDeleteAt,
+    this.createdAt,
+  });
+
+  bool get isActive => status == 'active';
+  bool get isSuspended => status == 'suspended';
+  bool get isPendingDelete => status == 'pending_delete';
+
+  int? get daysUntilDelete {
+    final target = scheduledDeleteAt;
+    if (target == null) return null;
+    final diff = target.difference(DateTime.now()).inHours;
+    if (diff <= 0) return 0;
+    return (diff + 23) ~/ 24;
+  }
+
+  PlatformShop copyWith({
+    String? status,
+    DateTime? suspendedAt,
+    bool clearSuspendedAt = false,
+    String? suspendReason,
+    bool clearSuspendReason = false,
+    DateTime? deleteRequestedAt,
+    bool clearDeleteRequestedAt = false,
+    DateTime? scheduledDeleteAt,
+    bool clearScheduledDeleteAt = false,
+  }) => PlatformShop(
+    id: id,
+    name: name,
+    status: status ?? this.status,
+    suspendedAt: clearSuspendedAt ? null : (suspendedAt ?? this.suspendedAt),
+    suspendReason: clearSuspendReason
+        ? null
+        : (suspendReason ?? this.suspendReason),
+    deleteRequestedAt: clearDeleteRequestedAt
+        ? null
+        : (deleteRequestedAt ?? this.deleteRequestedAt),
+    scheduledDeleteAt: clearScheduledDeleteAt
+        ? null
+        : (scheduledDeleteAt ?? this.scheduledDeleteAt),
+    createdAt: createdAt,
+  );
+}
+
+class OrganizationLifecycleEvent {
+  final String id;
+  final String action;
+  final String previousStatus;
+  final String nextStatus;
+  final String? reason;
+  final DateTime? scheduledDeleteAt;
+  final DateTime? createdAt;
+
+  const OrganizationLifecycleEvent({
+    required this.id,
+    required this.action,
+    required this.previousStatus,
+    required this.nextStatus,
+    this.reason,
+    this.scheduledDeleteAt,
+    this.createdAt,
+  });
+
+  factory OrganizationLifecycleEvent.fromRow(Map<String, dynamic> row) {
+    return OrganizationLifecycleEvent(
+      id: row['id']?.toString() ?? '',
+      action: row['action'] as String? ?? '',
+      previousStatus: row['previous_status'] as String? ?? '',
+      nextStatus: row['next_status'] as String? ?? '',
+      reason: row['reason'] as String?,
+      scheduledDeleteAt: _parseTime(row['scheduled_delete_at']),
+      createdAt: _parseTime(row['created_at']),
+    );
+  }
+}
+
+class MyOrgStatus {
+  final String orgId;
+  final String name;
+  final String status;
+  final String? suspendReason;
+  final DateTime? suspendedAt;
+  final DateTime? scheduledDeleteAt;
+
+  const MyOrgStatus({
+    required this.orgId,
+    required this.name,
+    required this.status,
+    this.suspendReason,
+    this.suspendedAt,
+    this.scheduledDeleteAt,
+  });
+
+  bool get isInactive => status != 'active';
+  bool get isPendingDelete => status == 'pending_delete';
+
+  factory MyOrgStatus.fromJson(Map<String, dynamic> json) {
+    return MyOrgStatus(
+      orgId: json['org_id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      status: json['status'] as String? ?? 'active',
+      suspendReason: json['suspend_reason'] as String?,
+      suspendedAt: _parseTime(json['suspended_at']),
+      scheduledDeleteAt: _parseTime(json['scheduled_delete_at']),
+    );
+  }
 }
 
 /// Editable shop settings shown on the platform admin Shops page.
@@ -309,16 +429,41 @@ DateTime? _parseTime(Object? value) =>
 final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
   final rows = await sb.Supabase.instance.client
       .from('organizations')
-      .select('id, name, created_at')
+      .select(
+        'id, name, status, suspended_at, suspend_reason, '
+        'delete_requested_at, scheduled_delete_at, created_at',
+      )
       .order('created_at', ascending: false);
   return rows.map((row) {
     final data = Map<String, dynamic>.from(row);
     return PlatformShop(
       id: data['id'] as String? ?? '',
       name: data['name'] as String? ?? '',
+      status: data['status'] as String? ?? 'active',
+      suspendedAt: _parseTime(data['suspended_at']),
+      suspendReason: data['suspend_reason'] as String?,
+      deleteRequestedAt: _parseTime(data['delete_requested_at']),
+      scheduledDeleteAt: _parseTime(data['scheduled_delete_at']),
       createdAt: _parseTime(data['created_at']),
     );
   }).toList();
+});
+
+/// Caller-scoped shop status for the Shop Inactive screen (Migration 53).
+/// Returns `null` when unauthenticated or signed in as platform admin (`su`)
+/// so `/login` never issues unauthenticated RPC calls.
+final myOrgStatusProvider = FutureProvider<MyOrgStatus?>((ref) async {
+  final auth = ref.watch(authServiceProvider).value;
+  final user = auth?.maybeWhen(
+    authenticated: (u) => u,
+    orElse: () => null,
+  );
+  if (user == null || user.role == UserRole.su) return null;
+  final res = await sb.Supabase.instance.client.rpc('get_my_org_status');
+  if (res is Map) {
+    return MyOrgStatus.fromJson(Map<String, dynamic>.from(res));
+  }
+  return null;
 });
 
 /// Reads shop settings and updates shop users for the platform admin shop
@@ -376,7 +521,61 @@ class PlatformShopActions {
       throw Exception(_functionErrorMessage(e));
     }
   }
+
+  /// Updates an organization's lifecycle status through the
+  /// `manage-shop-lifecycle` Edge Function (suspend, reactivate,
+  /// schedule-delete, cancel-delete, restore).
+  Future<Map<String, dynamic>> manageShopLifecycle({
+    required String shopId,
+    required String action,
+    String? reason,
+  }) async {
+    try {
+      final res = await sb.Supabase.instance.client.functions.invoke(
+        'manage-shop-lifecycle',
+        body: {
+          'orgId': shopId,
+          'action': action,
+          if (reason != null && reason.trim().isNotEmpty)
+            'reason': reason.trim(),
+        },
+      );
+      if (res.data is Map) {
+        return Map<String, dynamic>.from(res.data as Map);
+      }
+      return const {};
+    } catch (e) {
+      throw Exception(_functionErrorMessage(e));
+    }
+  }
+
+  /// Fetches recent lifecycle events for one shop.
+  Future<List<OrganizationLifecycleEvent>> fetchLifecycleEvents(
+    String shopId,
+  ) async {
+    try {
+      final res = await sb.Supabase.instance.client.functions.invoke(
+        'manage-shop-lifecycle',
+        body: {'orgId': shopId, 'action': 'list-events'},
+      );
+      final raw = res.data is Map ? (res.data as Map)['events'] : null;
+      if (raw is! List) return const [];
+      return raw
+          .whereType<Map>()
+          .map((r) => OrganizationLifecycleEvent.fromRow(Map<String, dynamic>.from(r)))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
 }
+
+/// Lifecycle audit events for one shop, newest first.
+final platformShopLifecycleEventsProvider =
+    FutureProvider.family<List<OrganizationLifecycleEvent>, String>(
+      (ref, shopId) =>
+          ref.read(platformShopActionsProvider).fetchLifecycleEvents(shopId),
+    );
 
 String _functionErrorMessage(Object error) {
   try {
