@@ -9,7 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../features/auth/presentation/login_page.dart';
 import '../features/auth/presentation/register_page.dart';
 import '../features/auth/presentation/reset_password_page.dart';
+import '../features/auth/presentation/shop_inactive_page.dart';
 import '../features/auth/domain/auth_service.dart';
+import '../features/admin/data/platform_admin_providers.dart';
 import '../features/admin/presentation/admin_requests_page.dart';
 import '../features/admin/presentation/platform_email_page.dart';
 import '../features/admin/presentation/platform_shops_page.dart';
@@ -18,6 +20,7 @@ import '../features/admin/presentation/crash_reports_page.dart';
 import '../features/admin/presentation/storage_management_page.dart';
 import '../features/media/presentation/media_gallery_page.dart';
 import '../features/auth/domain/auth_state.dart';
+import '../shared/domain/enums.dart';
 import '../shared/domain/role_permissions.dart';
 import '../features/dashboard/presentation/dashboard_page.dart';
 import '../features/appointments/presentation/appointments_list_page.dart';
@@ -51,6 +54,7 @@ abstract final class AppRoutes {
   static const String register = '/register';
   static const String registerClaim = '/register/claim';
   static const String resetPassword = '/reset-password';
+  static const String shopInactive = '/shop-inactive';
   static const String adminRequests = '/admin/requests';
   static const String adminShops = '/admin/shops';
   static const String platformAdmins = '/admin/platform-admins';
@@ -152,6 +156,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.resetPassword,
         name: 'resetPassword',
         builder: (context, state) => const ResetPasswordPage(),
+      ),
+
+      // Suspended / pending-deletion shop lockout screen (outside shell)
+      GoRoute(
+        path: AppRoutes.shopInactive,
+        name: 'shopInactive',
+        builder: (context, state) => const ShopInactivePage(),
       ),
 
       // Main app shell with navigation
@@ -433,6 +444,19 @@ final routerProvider = Provider<GoRouter>((ref) {
         authenticated: (user) => user,
         orElse: () => null,
       );
+      final isShopInactiveRoute =
+          state.matchedLocation == AppRoutes.shopInactive;
+      if (isLoggedIn && currentUser != null && currentUser.role != UserRole.su) {
+        final orgStatus = ref.read(myOrgStatusProvider).value;
+        if (orgStatus != null && orgStatus.isInactive) {
+          return isShopInactiveRoute ? null : AppRoutes.shopInactive;
+        }
+        if (isShopInactiveRoute) {
+          return AppRoutes.dashboard;
+        }
+      } else if (isLoggedIn && isShopInactiveRoute) {
+        return AppRoutes.dashboard;
+      }
       final isDocumentsRoute =
           state.matchedLocation == AppRoutes.documents ||
           state.matchedLocation.startsWith('${AppRoutes.documents}/');
@@ -452,6 +476,10 @@ class _GoRouterRefreshNotifier extends ChangeNotifier {
   _GoRouterRefreshNotifier(Ref ref) {
     ref.listen<AsyncValue<AuthState>>(
       authServiceProvider,
+      (_, _) => notifyListeners(),
+    );
+    ref.listen<AsyncValue<MyOrgStatus?>>(
+      myOrgStatusProvider,
       (_, _) => notifyListeners(),
     );
   }

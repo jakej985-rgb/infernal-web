@@ -21,6 +21,17 @@ enum _ShopSort {
   final String label;
 }
 
+enum _ShopStatusFilter {
+  all('All'),
+  active('Active'),
+  suspended('Suspended'),
+  pendingDelete('Pending Delete');
+
+  const _ShopStatusFilter(this.label);
+
+  final String label;
+}
+
 /// Existing shops for platform admins (role su). New and pending shop requests
 /// stay on the separate Shop Requests page. Tapping a shop opens the read-only
 /// shop detail page. The list can be sorted by total database size.
@@ -34,6 +45,7 @@ class PlatformShopsPage extends ConsumerStatefulWidget {
 class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
   final ScrollController _scrollController = ScrollController();
   _ShopSort _sort = _ShopSort.newestFirst;
+  _ShopStatusFilter _statusFilter = _ShopStatusFilter.all;
 
   @override
   void dispose() {
@@ -159,12 +171,33 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
             );
           }
 
-          final orderedShops = _orderedShops(shops, statsByShop);
+          final filteredShops = shops.where((shop) => switch (_statusFilter) {
+            _ShopStatusFilter.all => true,
+            _ShopStatusFilter.active => shop.isActive,
+            _ShopStatusFilter.suspended => shop.isSuspended,
+            _ShopStatusFilter.pendingDelete => shop.isPendingDelete,
+          }).toList();
+          final orderedShops = _orderedShops(filteredShops, statsByShop);
           return Column(
             children: [
+              _ShopFilterBar(
+                filter: _statusFilter,
+                onFilterChanged: (value) =>
+                    setState(() => _statusFilter = value),
+              ),
               if (orderedShops.length > 1)
                 _ShopSortBar(sort: _sort, onChanged: _setSort),
-              Expanded(
+              if (orderedShops.isEmpty)
+                const Expanded(
+                  child: Center(
+                    child: Text(
+                      'No shops match this status filter.',
+                      style: TextStyle(color: InfernalColors.textMuted),
+                    ),
+                  ),
+                )
+              else
+                Expanded(
                 child: RefreshIndicator(
                   color: InfernalColors.blood,
                   backgroundColor: InfernalColors.surface,
@@ -230,6 +263,44 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShopFilterBar extends StatelessWidget {
+  const _ShopFilterBar({
+    required this.filter,
+    required this.onFilterChanged,
+  });
+
+  final _ShopStatusFilter filter;
+  final ValueChanged<_ShopStatusFilter> onFilterChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        0,
+      ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Wrap(
+          spacing: InfernalSpacing.xs,
+          runSpacing: InfernalSpacing.xs,
+          children: [
+            for (final option in _ShopStatusFilter.values)
+              ChoiceChip(
+                key: ValueKey('shops-filter-${option.name}'),
+                label: Text(option.label),
+                selected: filter == option,
+                onSelected: (_) => onFilterChanged(option),
+              ),
+          ],
         ),
       ),
     );
@@ -321,16 +392,21 @@ class _ShopCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final created = shop.createdAt;
     final dbStatsAsync = ref.watch(platformShopDbStatsProvider(shop.id));
+    final accent = shop.isPendingDelete
+        ? InfernalColors.error
+        : shop.isSuspended
+            ? InfernalColors.warning
+            : InfernalColors.blood;
     return NeonPlate(
-      color: InfernalColors.blood,
+      color: accent,
       onTap: onTap,
       padding: const EdgeInsets.all(InfernalSpacing.md),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(
+          Icon(
             Icons.storefront_outlined,
-            color: InfernalColors.blood,
+            color: accent,
             size: InfernalIconSize.md,
           ),
           const SizedBox(width: InfernalSpacing.md),
@@ -338,13 +414,42 @@ class _ShopCard extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  shop.name.isEmpty ? shop.id : shop.name,
-                  style: const TextStyle(
-                    color: InfernalColors.textPrimary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 16,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        shop.name.isEmpty ? shop.id : shop.name,
+                        style: const TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
+                    if (shop.isSuspended || shop.isPendingDelete)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: accent),
+                        ),
+                        child: Text(
+                          shop.isPendingDelete
+                              ? 'DELETING IN ${shop.daysUntilDelete ?? 0}d'
+                              : 'SUSPENDED',
+                          style: TextStyle(
+                            color: accent,
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.8,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: InfernalSpacing.xs),
                 Text(
