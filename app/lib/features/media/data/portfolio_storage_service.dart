@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 
 import '../../../shared/data/org_provider.dart';
+import '../../../shared/domain/enums.dart';
+import '../../auth/domain/auth_service.dart';
+import '../../auth/domain/auth_state.dart';
 import '../domain/portfolio_models.dart';
 
 /// Injectable Edge Function bridge for `portfolio-storage` and `portfolio-oauth`.
@@ -83,6 +86,13 @@ class PortfolioStorageService {
     return PortfolioStatus.fromJson(json);
   }
 
+  Future<PortfolioStatus> refreshQuota({String? connectionId}) async {
+    final json = await api.invoke('refresh-quota', {
+      'connectionId': ?connectionId,
+    });
+    return PortfolioStatus.fromJson(json);
+  }
+
   Future<String> testS3({
     required String endpoint,
     required String region,
@@ -102,38 +112,58 @@ class PortfolioStorageService {
     return json['accountLabel'] as String? ?? bucket.trim();
   }
 
-  Future<void> connectS3({
+  Future<PortfolioStatus> connectS3({
     required String endpoint,
     required String region,
     required String bucket,
     required String prefix,
     required String accessKeyId,
     required String secretAccessKey,
+    bool setDefault = false,
   }) async {
-    await api.invoke('connect-s3', {
+    final json = await api.invoke('connect-s3', {
       'endpoint': endpoint.trim(),
       'region': region.trim(),
       'bucket': bucket.trim(),
       'prefix': prefix.trim(),
       'accessKeyId': accessKeyId.trim(),
       'secretAccessKey': secretAccessKey.trim(),
+      'setDefault': setDefault,
     });
+    return PortfolioStatus.fromJson(json);
   }
 
-  Future<String> testConnection() async {
-    final json = await api.invoke('test-connection', const {});
+  Future<PortfolioStatus> setDefault(String connectionId) async {
+    final json = await api.invoke('set-default', {
+      'connectionId': connectionId,
+    });
+    return PortfolioStatus.fromJson(json);
+  }
+
+  Future<String> testConnection({String? connectionId}) async {
+    final json = await api.invoke('test-connection', {
+      'connectionId': ?connectionId,
+    });
     return json['accountLabel'] as String? ?? 'Connected provider';
   }
 
-  Future<void> disconnect() async {
-    await api.invoke('disconnect', const {});
+  Future<PortfolioStatus> disconnect({String? connectionId}) async {
+    final json = await api.invoke('disconnect', {
+      'connectionId': ?connectionId,
+    });
+    return PortfolioStatus.fromJson(json);
   }
 
   Future<List<PortfolioItem>> listItems({
     int limit = 100,
     int offset = 0,
+    String? connectionId,
   }) async {
-    final json = await api.invoke('list', {'limit': limit, 'offset': offset});
+    final json = await api.invoke('list', {
+      'limit': limit,
+      'offset': offset,
+      'connectionId': ?connectionId,
+    });
     final raw = json['items'];
     if (raw is! List) return const [];
     return raw
@@ -146,10 +176,12 @@ class PortfolioStorageService {
     required Uint8List bytes,
     required String filename,
     String? title,
+    String? connectionId,
   }) async {
     final json = await api.invoke('upload', {
       'filename': filename,
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
+      'connectionId': ?connectionId,
       'dataBase64': base64Encode(bytes),
     });
     return PortfolioItem.fromJson(json['item'] as Map<String, dynamic>);
@@ -187,18 +219,34 @@ final portfolioStorageServiceProvider = Provider<PortfolioStorageService>((
   return PortfolioStorageService(api: ref.watch(portfolioEdgeApiProvider));
 });
 
+/// True only for active platform super-admins (`su`), who are blocked from
+/// shop-level external portfolio storage to enforce tenant boundaries.
+final portfolioIsSuperAdminProvider = Provider<bool>((ref) {
+  final auth = ref.watch(authServiceProvider).value;
+  return auth?.maybeWhen(
+        authenticated: (user) => user.role == UserRole.su,
+        orElse: () => false,
+      ) ??
+      false;
+});
+
 final portfolioStatusProvider = FutureProvider.autoDispose<PortfolioStatus>((
   ref,
 ) async {
   final orgId = ref.watch(orgIdProvider);
-  if (isUnresolvedOrgId(orgId)) return PortfolioStatus.disconnected;
+  if (isUnresolvedOrgId(orgId) || ref.watch(portfolioIsSuperAdminProvider)) {
+    return PortfolioStatus.disconnected;
+  }
   return ref.watch(portfolioStorageServiceProvider).status();
 });
 
 final portfolioItemsProvider =
     FutureProvider.autoDispose<List<PortfolioItem>>((ref) async {
       final orgId = ref.watch(orgIdProvider);
-      if (isUnresolvedOrgId(orgId)) return const [];
+      if (isUnresolvedOrgId(orgId) ||
+          ref.watch(portfolioIsSuperAdminProvider)) {
+        return const [];
+      }
       final status = await ref.watch(portfolioStatusProvider.future);
       if (!status.connected) return const [];
       return ref.watch(portfolioStorageServiceProvider).listItems();

@@ -1,17 +1,7 @@
 // Edge Function: portfolio-storage
-// Manages external-only shop portfolio storage (BYO S3/R2, Google Drive, OneDrive).
+// Manages multiple external-only shop portfolio providers simultaneously
+// (BYO S3/R2, Google Drive, Microsoft OneDrive) plus external storage tracking.
 // ZERO portfolio bytes ever touch platform Cloudflare R2.
-//
-// Actions (POST JSON, verify_jwt = true):
-//   - status:          active shop member; returns non-secret provider metadata + OAuth availability.
-//   - list:            active shop member; returns org-scoped portfolio_items rows.
-//   - upload:          active shop member; validates magic bytes (<= 8 MiB) & writes to external provider only.
-//   - get-image:       active shop member; proxies bytes from external provider (keeps CSP tight).
-//   - delete:          uploader or shop admin; deletes external object + portfolio_items row.
-//   - test-s3:         shop admin; SSRF-checked SigV4 probe without persisting credentials.
-//   - connect-s3:      shop admin; probes + AES-256-GCM encrypts + calls set_shop_portfolio_provider.
-//   - test-connection: shop admin; decrypts stored credentials & probes external provider.
-//   - disconnect:      shop admin; calls disconnect_shop_portfolio_provider.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -45,9 +35,28 @@ import type {
   ExternalPortfolioConfig,
   ExternalPortfolioProvider,
   OAuthClientCredentials,
+  PortfolioQuota,
 } from "../shared/portfolio/types.ts";
 
 const KEY_LABEL = "PORTFOLIO_ENCRYPTION_KEY";
+const SECRET_COLS =
+  "id, provider_type, account_label, folder_id, is_default, " +
+  "last_quota_total_bytes, last_quota_used_bytes, last_quota_remaining_bytes, " +
+  "last_quota_checked_at, updated_at, created_at";
+
+type SecretRowMeta = {
+  id: string;
+  provider_type: string;
+  account_label: string | null;
+  folder_id: string | null;
+  is_default: boolean;
+  last_quota_total_bytes: number | null;
+  last_quota_used_bytes: number | null;
+  last_quota_remaining_bytes: number | null;
+  last_quota_checked_at: string | null;
+  updated_at: string | null;
+  created_at: string | null;
+};
 
 function oauthCreds(prefix: "GOOGLE_DRIVE" | "ONEDRIVE"): OAuthClientCredentials | null {
   const clientId = (Deno.env.get(`${prefix}_CLIENT_ID`) ?? "").trim();
@@ -57,32 +66,27 @@ function oauthCreds(prefix: "GOOGLE_DRIVE" | "ONEDRIVE"): OAuthClientCredentials
 }
 
 function buildAdapter(config: ExternalPortfolioConfig): ExternalPortfolioProvider {
-  switch (config.kind) {
-    case "s3_compatible":
-      return new S3PortfolioAdapter(config);
-    case "google_drive": {
-      const creds = oauthCreds("GOOGLE_DRIVE");
-      if (!creds) {
-        throw new PortfolioAdapterError(
-          "Google Drive OAuth is not configured on the server.",
-          503,
-          "oauth_not_configured",
-        );
-      }
-      return new GoogleDrivePortfolioAdapter(config, creds);
+  if (config.kind === "s3_compatible") return new S3PortfolioAdapter(config);
+  if (config.kind === "google_drive") {
+    const creds = oauthCreds("GOOGLE_DRIVE");
+    if (!creds) {
+      throw new PortfolioAdapterError(
+        "Google Drive OAuth is not configured on the server.",
+        503,
+        "oauth_not_configured",
+      );
     }
-    case "onedrive": {
-      const creds = oauthCreds("ONEDRIVE");
-      if (!creds) {
-        throw new PortfolioAdapterError(
-          "Microsoft OneDrive OAuth is not configured on the server.",
-          503,
-          "oauth_not_configured",
-        );
-      }
-      return new OneDrivePortfolioAdapter(config, creds);
-    }
+    return new GoogleDrivePortfolioAdapter(config, creds);
   }
+  const creds = oauthCreds("ONEDRIVE");
+  if (!creds) {
+    throw new PortfolioAdapterError(
+      "Microsoft OneDrive OAuth is not configured on the server.",
+      503,
+      "oauth_not_configured",
+    );
+  }
+  return new OneDrivePortfolioAdapter(config, creds);
 }
 
 function parseS3Body(body: Record<string, unknown>) {
@@ -100,6 +104,12 @@ function parseS3Body(body: Record<string, unknown>) {
     );
   }
   return { endpoint, region, bucket, prefix, accessKeyId, secretAccessKey };
+}
+
+function optNum(val: unknown): number | null {
+  if (val === null || val === undefined) return null;
+  const n = Number(val);
+  return Number.isFinite(n) && n >= 0 ? Math.trunc(n) : null;
 }
 
 serve(async (req: Request) => {
@@ -166,7 +176,12 @@ serve(async (req: Request) => {
   }
   const orgId = typeof callerProfile.org_id === "string" ? callerProfile.org_id.trim() : "";
   const role = typeof callerProfile.role === "string" ? callerProfile.role.trim().toLowerCase() : "";
-  if (!isSafeOrgId(orgId) || role === "su" || !isAuthorizedShopCaller(callerProfile, orgId, ["admin", "artist", "member", "staff"])) {
+  const allowedShop = isAuthorizedShopCaller(
+    callerProfile,
+    orgId,
+    ["admin", "artist", "member", "staff"],
+  );
+  if (!isSafeOrgId(orgId) || role === "su" || !allowedShop) {
     return safeJsonResponse(403, { error: "Shop membership required for portfolio storage." }, corsHeaders);
   }
   const isAdmin = role === "admin";
@@ -176,7 +191,103 @@ serve(async (req: Request) => {
     onedrive: oauthCreds("ONEDRIVE") !== null,
   };
 
-  async function loadConnectedAdapter() {
+  async function buildStatusPayload() {
+    const [{ data: rows, error: rowsErr }, { data: itemStats, error: statsErr }] = await Promise.all([
+      supabaseAdmin
+        .from("portfolio_provider_secrets")
+        .select(SECRET_COLS)
+        .eq("organization_id", orgId)
+        .order("is_default", { ascending: false })
+        .order("created_at", { ascending: true }),
+      supabaseAdmin
+        .from("portfolio_items")
+        .select("provider_connection_id, provider_type, file_size_bytes")
+        .eq("organization_id", orgId),
+    ]);
+    if (rowsErr || statsErr) {
+      throw new PortfolioAdapterError("Failed to load portfolio status.", 500, "db_error");
+    }
+    const list = (rows ?? []) as unknown as SecretRowMeta[];
+    const bytesByConn = new Map<string, number>();
+    const countByConn = new Map<string, number>();
+    const bytesByType = new Map<string, number>();
+    const countByType = new Map<string, number>();
+    let totalBytes = 0;
+    let totalCount = 0;
+
+    for (const item of itemStats ?? []) {
+      const sz = optNum(item.file_size_bytes) ?? 0;
+      totalBytes += sz;
+      totalCount += 1;
+      const cid = typeof item.provider_connection_id === "string" ? item.provider_connection_id : "";
+      if (cid) {
+        bytesByConn.set(cid, (bytesByConn.get(cid) ?? 0) + sz);
+        countByConn.set(cid, (countByConn.get(cid) ?? 0) + 1);
+      } else {
+        const pt = String(item.provider_type ?? "");
+        bytesByType.set(pt, (bytesByType.get(pt) ?? 0) + sz);
+        countByType.set(pt, (countByType.get(pt) ?? 0) + 1);
+      }
+    }
+
+    const countedLegacyTypes = new Set<string>();
+    const providers = list.map((row) => {
+      const legacyBytes = countedLegacyTypes.has(row.provider_type)
+        ? 0
+        : (bytesByType.get(row.provider_type) ?? 0);
+      const legacyCount = countedLegacyTypes.has(row.provider_type)
+        ? 0
+        : (countByType.get(row.provider_type) ?? 0);
+      countedLegacyTypes.add(row.provider_type);
+      return {
+        id: row.id,
+        providerType: row.provider_type,
+        accountLabel: row.account_label,
+        folderId: row.folder_id,
+        isDefault: row.is_default === true,
+        portfolioBytesUsed: (bytesByConn.get(row.id) ?? 0) + legacyBytes,
+        portfolioItemCount: (countByConn.get(row.id) ?? 0) + legacyCount,
+        quotaTotalBytes: optNum(row.last_quota_total_bytes),
+        quotaUsedBytes: optNum(row.last_quota_used_bytes),
+        quotaRemainingBytes: optNum(row.last_quota_remaining_bytes),
+        quotaCheckedAt: row.last_quota_checked_at,
+        updatedAt: row.updated_at,
+      };
+    });
+
+    const primary = providers.find((p) => p.isDefault) ?? providers[0] ?? null;
+    return {
+      status: "ok",
+      connected: providers.length > 0,
+      providerType: primary?.providerType ?? null,
+      accountLabel: primary?.accountLabel ?? null,
+      folderId: primary?.folderId ?? null,
+      updatedAt: primary?.updatedAt ?? null,
+      availableOAuth,
+      providers,
+      totals: {
+        connectedCount: providers.length,
+        portfolioBytesUsed: totalBytes,
+        portfolioItemCount: totalCount,
+      },
+    };
+  }
+
+  async function saveQuota(connectionId: string, quota?: PortfolioQuota) {
+    if (!quota) return;
+    await supabaseAdmin
+      .from("portfolio_provider_secrets")
+      .update({
+        last_quota_total_bytes: quota.totalBytes,
+        last_quota_used_bytes: quota.usedBytes,
+        last_quota_remaining_bytes: quota.remainingBytes,
+        last_quota_checked_at: new Date().toISOString(),
+      })
+      .eq("id", connectionId)
+      .eq("organization_id", orgId);
+  }
+
+  async function loadAdapter(opts: { connectionId?: string | null; providerType?: string | null } = {}) {
     if (encryptionKey.length < 16) {
       throw new PortfolioAdapterError(
         "Portfolio encryption key is not configured on the server.",
@@ -184,14 +295,24 @@ serve(async (req: Request) => {
         "encryption_not_configured",
       );
     }
-    const { data: secretRow, error: secretErr } = await supabaseAdmin
+    let query = supabaseAdmin
       .from("portfolio_provider_secrets")
-      .select("provider_type, account_label, folder_id, encrypted_config")
-      .eq("organization_id", orgId)
-      .maybeSingle();
+      .select("id, provider_type, account_label, folder_id, is_default, encrypted_config")
+      .eq("organization_id", orgId);
+
+    if (opts.connectionId && isUuid(opts.connectionId)) {
+      query = query.eq("id", opts.connectionId.trim().toLowerCase());
+    } else if (opts.providerType) {
+      query = query.eq("provider_type", opts.providerType).order("is_default", { ascending: false });
+    } else {
+      query = query.order("is_default", { ascending: false }).order("created_at", { ascending: true });
+    }
+
+    const { data: rows, error: secretErr } = await query.limit(1);
     if (secretErr) {
       throw new PortfolioAdapterError("Failed to read portfolio configuration.", 500, "db_error");
     }
+    const secretRow = rows?.[0];
     if (!secretRow) {
       throw new PortfolioAdapterError(
         "Connect an external portfolio provider in Settings → Integrations first.",
@@ -205,39 +326,19 @@ serve(async (req: Request) => {
       KEY_LABEL,
     );
     const config = JSON.parse(decrypted) as ExternalPortfolioConfig;
-    const adapter = buildAdapter(config);
-    return { secretRow, config, adapter };
+    return { secretRow, config, adapter: buildAdapter(config) };
   }
 
   try {
     switch (action) {
       case "status": {
-        const { data: row, error } = await supabaseAdmin
-          .from("portfolio_provider_secrets")
-          .select("provider_type, account_label, folder_id, updated_at")
-          .eq("organization_id", orgId)
-          .maybeSingle();
-        if (error) {
-          return safeJsonResponse(500, { error: "Failed to load portfolio status." }, corsHeaders);
-        }
-        return safeJsonResponse(200, {
-          status: "ok",
-          connected: Boolean(row),
-          providerType: row?.provider_type ?? null,
-          accountLabel: row?.account_label ?? null,
-          folderId: row?.folder_id ?? null,
-          updatedAt: row?.updated_at ?? null,
-          availableOAuth,
-        }, corsHeaders);
+        return safeJsonResponse(200, await buildStatusPayload(), corsHeaders);
       }
 
       case "test-s3": {
-        if (!isAdmin) {
-          return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
-        }
+        if (!isAdmin) return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
         const cfg = parseS3Body(body);
-        const adapter = new S3PortfolioAdapter({ kind: "s3_compatible", ...cfg });
-        const probe = await adapter.testConnection();
+        const probe = await new S3PortfolioAdapter({ kind: "s3_compatible", ...cfg }).testConnection();
         return safeJsonResponse(200, {
           status: "ok",
           accountLabel: probe.accountLabel,
@@ -246,20 +347,18 @@ serve(async (req: Request) => {
       }
 
       case "connect-s3": {
-        if (!isAdmin) {
-          return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
-        }
+        if (!isAdmin) return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
         if (encryptionKey.length < 16) {
           return safeJsonResponse(503, { error: "Portfolio encryption key is not configured." }, corsHeaders);
         }
         const cfg = parseS3Body(body);
-        const adapter = new S3PortfolioAdapter({ kind: "s3_compatible", ...cfg });
-        const probe = await adapter.testConnection();
+        const probe = await new S3PortfolioAdapter({ kind: "s3_compatible", ...cfg }).testConnection();
         const encrypted = await encryptSecretGcm(
           JSON.stringify({ kind: "s3_compatible", ...cfg }),
           encryptionKey,
           KEY_LABEL,
         );
+        const setDefault = typeof body.setDefault === "boolean" ? body.setDefault : false;
         const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
           "set_shop_portfolio_provider",
           {
@@ -275,66 +374,113 @@ serve(async (req: Request) => {
               endpoint_host: new URL(cfg.endpoint).hostname,
               prefix: cfg.prefix,
             },
+            p_set_default: setDefault,
           },
         );
         if (rpcErr || !rpcRes || (rpcRes as { status?: string }).status !== "ok") {
           return safeJsonResponse(500, { error: "Failed to save portfolio provider." }, corsHeaders);
         }
-        return safeJsonResponse(200, {
-          status: "ok",
-          providerType: "s3_compatible",
-          accountLabel: probe.accountLabel,
-          folderId: cfg.prefix || null,
-        }, corsHeaders);
+        return safeJsonResponse(200, await buildStatusPayload(), corsHeaders);
+      }
+
+      case "set-default": {
+        if (!isAdmin) return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
+        if (!isUuid(body.connectionId)) {
+          return safeJsonResponse(400, { error: "Invalid provider connection ID." }, corsHeaders);
+        }
+        const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
+          "set_default_portfolio_provider",
+          {
+            p_org_id: orgId,
+            p_connection_id: String(body.connectionId).trim().toLowerCase(),
+            p_actor_id: user.id,
+          },
+        );
+        if (rpcErr || !rpcRes || (rpcRes as { status?: string }).status !== "ok") {
+          return safeJsonResponse(404, { error: "Portfolio provider connection not found." }, corsHeaders);
+        }
+        return safeJsonResponse(200, await buildStatusPayload(), corsHeaders);
       }
 
       case "test-connection": {
-        if (!isAdmin) {
-          return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
-        }
-        const { adapter } = await loadConnectedAdapter();
+        if (!isAdmin) return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
+        const connId = isUuid(body.connectionId) ? String(body.connectionId) : null;
+        const { secretRow, adapter } = await loadAdapter({ connectionId: connId });
         const probe = await adapter.testConnection();
+        await saveQuota(String(secretRow.id), probe.quota);
         return safeJsonResponse(200, {
           status: "ok",
+          connectionId: secretRow.id,
           accountLabel: probe.accountLabel,
           folderId: probe.folderId ?? null,
+          quota: probe.quota ?? null,
         }, corsHeaders);
       }
 
-      case "disconnect": {
-        if (!isAdmin) {
-          return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
+      case "refresh-quota": {
+        if (encryptionKey.length < 16) {
+          return safeJsonResponse(503, { error: "Portfolio encryption key is not configured." }, corsHeaders);
         }
+        const targetId = isUuid(body.connectionId) ? String(body.connectionId).trim().toLowerCase() : null;
+        let query = supabaseAdmin
+          .from("portfolio_provider_secrets")
+          .select("id, provider_type, encrypted_config")
+          .eq("organization_id", orgId);
+        if (targetId) query = query.eq("id", targetId);
+        const { data: rows, error: rowsErr } = await query;
+        if (rowsErr) return safeJsonResponse(500, { error: "Failed to load providers." }, corsHeaders);
+
+        for (const row of rows ?? []) {
+          try {
+            const decrypted = await decryptSecretGcm(String(row.encrypted_config), encryptionKey, KEY_LABEL);
+            const adapter = buildAdapter(JSON.parse(decrypted) as ExternalPortfolioConfig);
+            const probe = await adapter.testConnection();
+            await saveQuota(String(row.id), probe.quota);
+          } catch {
+            // Keep prior cached snapshot if one provider is temporarily unreachable.
+          }
+        }
+        return safeJsonResponse(200, await buildStatusPayload(), corsHeaders);
+      }
+
+      case "disconnect": {
+        if (!isAdmin) return safeJsonResponse(403, { error: "Shop admin permission required." }, corsHeaders);
+        const connId = isUuid(body.connectionId) ? String(body.connectionId).trim().toLowerCase() : null;
         const { data: rpcRes, error: rpcErr } = await supabaseAdmin.rpc(
           "disconnect_shop_portfolio_provider",
-          { p_org_id: orgId, p_actor_id: user.id },
+          { p_org_id: orgId, p_actor_id: user.id, p_connection_id: connId },
         );
         if (rpcErr || !rpcRes || (rpcRes as { status?: string }).status !== "ok") {
           return safeJsonResponse(500, { error: "Failed to disconnect portfolio provider." }, corsHeaders);
         }
-        return safeJsonResponse(200, { status: "ok", connected: false }, corsHeaders);
+        return safeJsonResponse(200, await buildStatusPayload(), corsHeaders);
       }
 
       case "list": {
         const limit = Math.min(200, Math.max(1, Number(body.limit ?? 100) || 100));
         const offset = Math.max(0, Number(body.offset ?? 0) || 0);
-        const { data: items, error } = await supabaseAdmin
+        let query = supabaseAdmin
           .from("portfolio_items")
           .select(
-            "id, organization_id, uploaded_by, provider_type, original_filename, content_type, file_size_bytes, title, created_at",
+            "id, organization_id, uploaded_by, provider_connection_id, provider_type, " +
+            "original_filename, content_type, file_size_bytes, title, created_at",
           )
           .eq("organization_id", orgId)
           .order("created_at", { ascending: false })
           .range(offset, offset + limit - 1);
-        if (error) {
-          return safeJsonResponse(500, { error: "Failed to list portfolio items." }, corsHeaders);
+        if (isUuid(body.connectionId)) {
+          query = query.eq("provider_connection_id", String(body.connectionId).trim().toLowerCase());
         }
+        const { data: items, error } = await query;
+        if (error) return safeJsonResponse(500, { error: "Failed to list portfolio items." }, corsHeaders);
+        const rows = (items ?? []) as unknown as Array<Record<string, unknown>>;
         return safeJsonResponse(200, {
           status: "ok",
-          items: (items ?? []).map((row) => ({
+          items: rows.map((row) => ({
             id: row.id,
             organizationId: row.organization_id,
             uploadedBy: row.uploaded_by,
+            providerConnectionId: row.provider_connection_id ?? null,
             providerType: row.provider_type,
             originalFilename: row.original_filename,
             contentType: row.content_type,
@@ -349,7 +495,8 @@ serve(async (req: Request) => {
         const decoded = decodeBase64Image(body.dataBase64);
         const filename = sanitizePortfolioFilename(body.filename);
         const rawTitle = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
-        const { secretRow, config, adapter } = await loadConnectedAdapter();
+        const targetConnId = isUuid(body.connectionId) ? String(body.connectionId) : null;
+        const { secretRow, config, adapter } = await loadAdapter({ connectionId: targetConnId });
         const itemId = crypto.randomUUID();
         const uploaded = await adapter.upload({
           id: itemId,
@@ -359,12 +506,7 @@ serve(async (req: Request) => {
           bytes: decoded.bytes,
         });
 
-        // Persist newly created Drive folderId so subsequent uploads share the folder.
-        if (
-          config.kind === "google_drive" &&
-          uploaded.folderId &&
-          uploaded.folderId !== secretRow.folder_id
-        ) {
+        if (config.kind === "google_drive" && uploaded.folderId && uploaded.folderId !== secretRow.folder_id) {
           const nextEncrypted = await encryptSecretGcm(
             JSON.stringify({ ...config, folderId: uploaded.folderId }),
             encryptionKey,
@@ -372,7 +514,12 @@ serve(async (req: Request) => {
           );
           await supabaseAdmin
             .from("portfolio_provider_secrets")
-            .update({ folder_id: uploaded.folderId, encrypted_config: nextEncrypted, updated_at: new Date().toISOString() })
+            .update({
+              folder_id: uploaded.folderId,
+              encrypted_config: nextEncrypted,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", secretRow.id)
             .eq("organization_id", orgId);
         }
 
@@ -382,6 +529,7 @@ serve(async (req: Request) => {
             id: itemId,
             organization_id: orgId,
             uploaded_by: user.id,
+            provider_connection_id: secretRow.id,
             provider_type: adapter.providerType,
             external_object_id: uploaded.externalObjectId,
             original_filename: filename,
@@ -390,54 +538,48 @@ serve(async (req: Request) => {
             title: rawTitle || null,
           })
           .select(
-            "id, organization_id, uploaded_by, provider_type, original_filename, content_type, file_size_bytes, title, created_at",
+            "id, organization_id, uploaded_by, provider_connection_id, provider_type, " +
+            "original_filename, content_type, file_size_bytes, title, created_at",
           )
           .single();
 
         if (insertErr || !inserted) {
-          // Best-effort rollback in the external provider to avoid orphaned objects.
           await adapter.deleteObject(uploaded.externalObjectId).catch(() => {});
           return safeJsonResponse(500, { error: "Failed to record portfolio image." }, corsHeaders);
         }
-
+        const row = inserted as unknown as Record<string, unknown>;
         return safeJsonResponse(201, {
           status: "ok",
           item: {
-            id: inserted.id,
-            organizationId: inserted.organization_id,
-            uploadedBy: inserted.uploaded_by,
-            providerType: inserted.provider_type,
-            originalFilename: inserted.original_filename,
-            contentType: inserted.content_type,
-            fileSizeBytes: Number(inserted.file_size_bytes),
-            title: inserted.title,
-            createdAt: inserted.created_at,
+            id: row.id,
+            organizationId: row.organization_id,
+            uploadedBy: row.uploaded_by,
+            providerConnectionId: row.provider_connection_id ?? null,
+            providerType: row.provider_type,
+            originalFilename: row.original_filename,
+            contentType: row.content_type,
+            fileSizeBytes: Number(row.file_size_bytes),
+            title: row.title,
+            createdAt: row.created_at,
           },
         }, corsHeaders);
       }
 
       case "get-image": {
-        if (!isUuid(body.itemId)) {
-          return safeJsonResponse(400, { error: "Invalid portfolio item ID." }, corsHeaders);
-        }
+        if (!isUuid(body.itemId)) return safeJsonResponse(400, { error: "Invalid portfolio item ID." }, corsHeaders);
         const itemId = String(body.itemId).trim().toLowerCase();
         const { data: item, error: itemErr } = await supabaseAdmin
           .from("portfolio_items")
-          .select("id, organization_id, provider_type, external_object_id, content_type")
+          .select("id, organization_id, provider_connection_id, provider_type, external_object_id, content_type")
           .eq("id", itemId)
           .eq("organization_id", orgId)
           .maybeSingle();
-        if (itemErr || !item) {
-          return safeJsonResponse(404, { error: "Portfolio item not found." }, corsHeaders);
-        }
-        const { adapter } = await loadConnectedAdapter();
-        if (adapter.providerType !== item.provider_type) {
-          return safeJsonResponse(
-            409,
-            { error: "This item belongs to a previously connected portfolio provider." },
-            corsHeaders,
-          );
-        }
+        if (itemErr || !item) return safeJsonResponse(404, { error: "Portfolio item not found." }, corsHeaders);
+
+        const { adapter } = await loadAdapter({
+          connectionId: typeof item.provider_connection_id === "string" ? item.provider_connection_id : null,
+          providerType: String(item.provider_type),
+        });
         const downloaded = await adapter.download(String(item.external_object_id));
         return safeJsonResponse(200, {
           status: "ok",
@@ -447,34 +589,31 @@ serve(async (req: Request) => {
       }
 
       case "delete": {
-        if (!isUuid(body.itemId)) {
-          return safeJsonResponse(400, { error: "Invalid portfolio item ID." }, corsHeaders);
-        }
+        if (!isUuid(body.itemId)) return safeJsonResponse(400, { error: "Invalid portfolio item ID." }, corsHeaders);
         const itemId = String(body.itemId).trim().toLowerCase();
         const { data: item, error: itemErr } = await supabaseAdmin
           .from("portfolio_items")
-          .select("id, organization_id, uploaded_by, provider_type, external_object_id")
+          .select(
+            "id, organization_id, uploaded_by, provider_connection_id, provider_type, external_object_id",
+          )
           .eq("id", itemId)
           .eq("organization_id", orgId)
           .maybeSingle();
-        if (itemErr || !item) {
-          return safeJsonResponse(404, { error: "Portfolio item not found." }, corsHeaders);
-        }
+        if (itemErr || !item) return safeJsonResponse(404, { error: "Portfolio item not found." }, corsHeaders);
         if (!isAdmin && item.uploaded_by !== user.id) {
           return safeJsonResponse(403, { error: "Only the uploader or a shop admin can delete this item." }, corsHeaders);
         }
-        const { adapter } = await loadConnectedAdapter();
-        if (adapter.providerType === item.provider_type) {
-          await adapter.deleteObject(String(item.external_object_id));
-        }
+        const { adapter } = await loadAdapter({
+          connectionId: typeof item.provider_connection_id === "string" ? item.provider_connection_id : null,
+          providerType: String(item.provider_type),
+        });
+        await adapter.deleteObject(String(item.external_object_id));
         const { error: delErr } = await supabaseAdmin
           .from("portfolio_items")
           .delete()
           .eq("id", itemId)
           .eq("organization_id", orgId);
-        if (delErr) {
-          return safeJsonResponse(500, { error: "Failed to delete portfolio record." }, corsHeaders);
-        }
+        if (delErr) return safeJsonResponse(500, { error: "Failed to delete portfolio record." }, corsHeaders);
         return safeJsonResponse(200, { status: "ok", deleted: true }, corsHeaders);
       }
 

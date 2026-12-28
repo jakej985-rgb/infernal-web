@@ -15,6 +15,7 @@ import '../data/media_providers.dart';
 import '../data/portfolio_storage_service.dart';
 import '../data/upload_queue_controller.dart';
 import '../domain/media_models.dart';
+import '../domain/portfolio_models.dart';
 import '../domain/upload_task.dart';
 import 'portfolio_gallery_section.dart';
 import 'upload_task_status.dart';
@@ -1523,8 +1524,18 @@ class _UploadSheet extends ConsumerStatefulWidget {
 class _UploadSheetState extends ConsumerState<_UploadSheet> {
   MediaCategory _category = MediaCategory.appointmentImage;
   final TextEditingController _entityController = TextEditingController();
+  String? _selectedPortfolioConnId;
   String? _error;
   bool _picking = false;
+
+  String? _resolvedPortfolioConnectionId(PortfolioStatus? status) {
+    if (status == null || status.providers.isEmpty) return null;
+    final selected = _selectedPortfolioConnId;
+    if (selected != null && status.providers.any((p) => p.id == selected)) {
+      return selected;
+    }
+    return status.defaultProvider?.id;
+  }
 
   bool get _externalPortfolioConnected =>
       ref.read(portfolioStatusProvider).value?.connected == true;
@@ -1574,6 +1585,10 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
       final messenger = ScaffoldMessenger.of(context);
       final navigator = Navigator.of(context);
       if (_category.requiresExternalProvider && _externalPortfolioConnected) {
+        final portfolioStatus = ref.read(portfolioStatusProvider).value;
+        final targetConnectionId = _resolvedPortfolioConnectionId(
+          portfolioStatus,
+        );
         final optimized = ref
             .read(imageOptimizerProvider)
             .optimize(picked.bytes, category: MediaCategory.portfolio);
@@ -1585,9 +1600,11 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
               bytes: optimized.originalBytes,
               filename: '$stem.webp',
               title: stem,
+              connectionId: targetConnectionId,
             );
-        ref.invalidate(portfolioItemsProvider);
         if (!mounted) return;
+        ref.invalidate(portfolioItemsProvider);
+        ref.invalidate(portfolioStatusProvider);
         navigator.pop();
         messenger.showSnackBar(
           SnackBar(content: Text('Uploaded ${picked.name} to external portfolio storage.')),
@@ -1630,8 +1647,13 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   Widget build(BuildContext context) {
     final entityLabel = _category.entityLabel;
     final status = ref.watch(mediaStorageStatusProvider).value;
-    final externalConnected =
-        ref.watch(portfolioStatusProvider).value?.connected == true;
+    final portfolioStatus = ref.watch(portfolioStatusProvider).value;
+    final portfolioProviders =
+        portfolioStatus?.providers ?? const <PortfolioProviderConnection>[];
+    final effectivePortfolioConnId = _resolvedPortfolioConnectionId(
+      portfolioStatus,
+    );
+    final externalConnected = portfolioStatus?.connected == true;
     final portfolioBlocked =
         _category.requiresExternalProvider &&
         !externalConnected &&
@@ -1699,6 +1721,41 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                       ? 'Leave empty to upload now and tag to an appointment later.'
                       : 'Leave empty to file under your own artist ID.',
                 ),
+              ),
+            ] else if (portfolioProviders.length > 1) ...[
+              const SizedBox(height: InfernalSpacing.md),
+              DropdownButtonFormField<String>(
+                key: const ValueKey('upload-portfolio-provider'),
+                initialValue: effectivePortfolioConnId,
+                isExpanded: true,
+                dropdownColor: InfernalColors.surface,
+                decoration: const InputDecoration(
+                  labelText: 'Save to provider',
+                ),
+                items: [
+                  for (final provider in portfolioProviders)
+                    DropdownMenuItem(
+                      value: provider.id,
+                      child: Text(
+                        provider.isDefault
+                            ? '${provider.displayLabel} (default)'
+                            : provider.displayLabel,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: InfernalColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+                onChanged: _picking
+                    ? null
+                    : (value) {
+                        if (value == null) return;
+                        setState(() {
+                          _selectedPortfolioConnId = value;
+                          _error = null;
+                        });
+                      },
               ),
             ],
             if (portfolioBlocked) ...[
