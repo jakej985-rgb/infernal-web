@@ -120,3 +120,14 @@ verify_jwt = true
 # enforces provider-bound HMAC state + atomic one-time oauth_state_nonces.
 [functions.portfolio-oauth]
 verify_jwt = false
+
+# Platform admin (role = 'su') endpoint for suspending, reactivating, and
+# scheduling/canceling 30-day shop deletions (Issue #147).
+[functions.manage-shop-lifecycle]
+verify_jwt = true
+
+# Scheduled purge runner for shops past their 30-day scheduled_delete_at window.
+# Gateway JWT is disabled ONLY because internal cron callers authenticate via
+# INTERNAL_WEBHOOK_SECRET (constant-time check, 401 if unset/invalid).
+[functions.purge-deleted-shops]
+verify_jwt = false
