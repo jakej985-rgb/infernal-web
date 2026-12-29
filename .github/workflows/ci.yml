@@ -84,6 +84,19 @@ jobs:
           deno test --allow-read --allow-net --no-lock --node-modules-dir=none supabase/functions/shared/storage/ supabase/functions/private-documents/ supabase/functions/id-scans/ supabase/functions/broker-audit-writer/
           deno test --allow-read --no-lock --node-modules-dir=none --config workers/r2-signing-broker/deno.json workers/r2-signing-broker/src/
 
+      - name: Run remaining Deno Edge Function tests
+        run: |
+          deno test --allow-read --allow-net --allow-env --no-lock --node-modules-dir=none \
+            supabase/functions/claim-shop-request/handler_test.ts \
+            supabase/functions/create-platform-admin/handler_test.ts \
+            supabase/functions/report-crash/handler_test.ts \
+            supabase/functions/shared/integration_security_test.ts \
+            supabase/functions/shared/portfolio/adapters_test.ts \
+            supabase/functions/shop-user-auth-help/handler_test.ts \
+            supabase/functions/submit-shop-request/handler_test.ts \
+            supabase/functions/update-recovery-password/handler_test.ts \
+            supabase/functions/purge-deleted-shops/handler_test.ts
+
       - name: Deno type check Edge Functions
         run: |
           deno check --no-lock --node-modules-dir=none supabase/functions/shared/storage/broker_provider.ts supabase/functions/shared/storage/broker_routing.ts supabase/functions/media-storage/index.ts supabase/functions/private-documents/index.ts supabase/functions/id-scans/index.ts supabase/functions/broker-audit-writer/index.ts supabase/functions/report-crash/index.ts supabase/functions/claim-shop-request/index.ts
@@ -104,6 +117,9 @@ jobs:
 
       - name: Check Auth redirect allowlist
         run: npm run test:auth-redirects
+
+      - name: Check Edge Function config completeness
+        run: node scripts/check_edge_function_config.mjs && node --test scripts/check_edge_function_config_test.mjs
 
       - name: Check Vercel CSP policy
         run: npm run test:csp
