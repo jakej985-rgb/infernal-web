@@ -13,6 +13,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../data/settings_provider.dart';
+import '../../spots/presentation/linked_spots_section.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -134,6 +135,10 @@ class SettingsPage extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: InfernalSpacing.lg),
+        if (!isSystemAdmin && canManageOrgSettings) ...[
+          const LinkedSpotsSection(),
+          const SizedBox(height: InfernalSpacing.lg),
+        ],
         _SettingsSection(
           title: 'Administration',
           icon: Icons.admin_panel_settings,

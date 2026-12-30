@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getActiveGoogleToken } from "../shared/google-client.ts";
+import {
+  getActiveGoogleToken,
+  getOrCreateContactGroup,
+  resolveGoogleShopLabel,
+} from "../shared/google-client.ts";
+import { personBelongsToContactGroup } from "../shared/google_labels.ts";
 import {
   buildIntegrationCorsHeaders,
   fetchOrganizationStatus,
@@ -79,8 +84,19 @@ serve(async (req: Request) => {
     }
 
     const credentials = await getActiveGoogleToken(orgId);
+    const shopGroupOnly = body.shopGroupOnly === true;
+    const shopName = await resolveGoogleShopLabel(orgId);
+    const group = shopGroupOnly
+      ? await getOrCreateContactGroup(
+        orgId,
+        credentials.accessToken,
+        shopName,
+        credentials.contactGroupResourceName,
+      )
+      : { resourceName: credentials.contactGroupResourceName ?? null, groupName: shopName };
+
     const contactsRes = await fetch(
-      "https://people.googleapis.com/v1/people/me/connections?pageSize=100&personFields=names,emailAddresses,phoneNumbers",
+      "https://people.googleapis.com/v1/people/me/connections?pageSize=200&personFields=names,emailAddresses,phoneNumbers,memberships",
       {
         headers: { Authorization: `Bearer ${credentials.accessToken}` },
       },
@@ -91,7 +107,14 @@ serve(async (req: Request) => {
     }
 
     const responseData = await contactsRes.json();
-    const connections = Array.isArray(responseData?.connections) ? responseData.connections : [];
+    const rawConnections = Array.isArray(responseData?.connections) ? responseData.connections : [];
+    const connections = shopGroupOnly
+      ? (group.resourceName
+        ? rawConnections.filter((p: Record<string, unknown>) =>
+          personBelongsToContactGroup(p, group.resourceName!),
+        )
+        : [])
+      : rawConnections;
     const contacts = connections.map((person: Record<string, unknown>) => {
       const names = Array.isArray(person?.names) ? person.names : [];
       const emails = Array.isArray(person?.emailAddresses) ? person.emailAddresses : [];
@@ -109,7 +132,7 @@ serve(async (req: Request) => {
       };
     });
 
-    return safeJsonResponse(200, { contacts }, corsHeaders);
+    return safeJsonResponse(200, { contacts, contactGroupName: group.groupName }, corsHeaders);
   } catch (error) {
     console.error("get-google-contacts failed:", error instanceof Error ? error.name : "unknown_error");
     return safeJsonResponse(500, { error: "Failed to load Google contacts." }, corsHeaders);

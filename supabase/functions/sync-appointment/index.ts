@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getActiveGoogleToken, getOrCreateCalendar } from "../shared/google-client.ts";
+import {
+  getActiveGoogleToken,
+  getOrCreateCalendar,
+  resolveGoogleShopLabel,
+} from "../shared/google-client.ts";
+import { buildCalendarEventPayload } from "../shared/google_labels.ts";
 import {
   isJsonContentType,
   isSafeOrgId,
@@ -67,6 +72,7 @@ serve(async (req: Request) => {
     // Fetch authoritative row for non-DELETE events, or consume the
     // trigger-recorded authoritative tombstone for DELETE events. Never trust
     // caller-supplied google_event_id values from webhook payloads.
+    let clientName = "";
     let title = "";
     let notes = "";
     let startTime: string | null = null;
@@ -104,13 +110,14 @@ serve(async (req: Request) => {
     } else {
       const { data: row, error: rowError } = await supabaseAdmin
         .from("appointments")
-        .select("id, org_id, title, notes, start_time, end_time, google_event_id, is_deleted")
+        .select("id, org_id, client_name, title, notes, start_time, end_time, google_event_id, is_deleted")
         .eq("id", apptId)
         .eq("org_id", orgId)
         .maybeSingle();
       if (rowError || !row) {
         return safeTextResponse(404, "Appointment not found.");
       }
+      clientName = typeof row.client_name === "string" ? row.client_name : "";
       title = typeof row.title === "string" ? row.title : "";
       notes = typeof row.notes === "string" ? row.notes : "";
       startTime = typeof row.start_time === "string" ? row.start_time : null;
@@ -130,11 +137,13 @@ serve(async (req: Request) => {
     }
 
     const credentials = await getActiveGoogleToken(orgId);
-    const calendarId = await getOrCreateCalendar(orgId, credentials.accessToken, credentials.calendarId);
+    const shopName = await resolveGoogleShopLabel(orgId);
+    const cal = await getOrCreateCalendar(orgId, credentials.accessToken, credentials.calendarId, shopName);
+    let calendarId = cal.calendarId;
     if (!isValidGoogleCalendarId(calendarId)) {
       throw new Error("Invalid Google calendar identifier.");
     }
-    const encodedCal = encodeURIComponent(calendarId);
+    let encodedCal = encodeURIComponent(calendarId);
 
     if (type === "DELETE" || isDeleted) {
       if (googleEventId) {
@@ -171,12 +180,16 @@ serve(async (req: Request) => {
       return safeTextResponse(400, "Invalid appointment timestamps.");
     }
 
-    const event = {
-      summary: title || "Tattoo Appointment",
-      description: notes || "",
-      start: { dateTime: startDate.toISOString() },
-      end: { dateTime: endDate.toISOString() },
-    };
+    const event = buildCalendarEventPayload({
+      apptId,
+      orgId,
+      shopName,
+      clientName,
+      title,
+      notes,
+      startIso: startDate.toISOString(),
+      endIso: endDate.toISOString(),
+    });
 
     if (googleEventId) {
       if (!isValidGoogleEventId(googleEventId)) {
@@ -201,7 +214,7 @@ serve(async (req: Request) => {
       }
     }
 
-    const createRes = await fetch(
+    let createRes = await fetch(
       `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events`,
       {
         method: "POST",
@@ -212,6 +225,31 @@ serve(async (req: Request) => {
         body: JSON.stringify(event),
       },
     );
+    // Cached calendar may have been deleted in Google; re-resolve once and retry.
+    if (createRes.status === 404 && calendarId !== "primary") {
+      const refreshed = await getOrCreateCalendar(
+        orgId,
+        credentials.accessToken,
+        undefined,
+        shopName,
+        true,
+      );
+      if (isValidGoogleCalendarId(refreshed.calendarId)) {
+        calendarId = refreshed.calendarId;
+        encodedCal = encodeURIComponent(calendarId);
+        createRes = await fetch(
+          `https://www.googleapis.com/calendar/v3/calendars/${encodedCal}/events`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${credentials.accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(event),
+          },
+        );
+      }
+    }
     if (!createRes.ok) {
       throw new Error(`Calendar create failed (${createRes.status}).`);
     }

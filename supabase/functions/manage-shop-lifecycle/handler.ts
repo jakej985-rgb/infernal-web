@@ -18,6 +18,7 @@ const ACTION_MAP: Record<string, string> = {
   "schedule-delete": "schedule_delete",
   "cancel-delete": "cancel_delete",
   "restore": "restore",
+  "detach": "detach",
 };
 
 export interface LifecycleCallerRow {
