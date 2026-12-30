@@ -25,6 +25,7 @@ import { S3PortfolioAdapter } from "../shared/portfolio/s3_adapter.ts";
 import {
   decodeBase64Image,
   encodeBase64,
+  normalizePortfolioAssetType,
   sanitizePortfolioFilename,
   validateExternalS3Endpoint,
   validateS3BucketName,
@@ -466,7 +467,7 @@ serve(async (req: Request) => {
           .from("portfolio_items")
           .select(
             "id, organization_id, uploaded_by, provider_connection_id, provider_type, " +
-            "original_filename, content_type, file_size_bytes, title, created_at",
+            "client_id, asset_type, original_filename, content_type, file_size_bytes, title, created_at",
           )
           .eq("organization_id", orgId)
           .order("created_at", { ascending: false })
@@ -474,23 +475,61 @@ serve(async (req: Request) => {
         if (isUuid(body.connectionId)) {
           query = query.eq("provider_connection_id", String(body.connectionId).trim().toLowerCase());
         }
+        if (isUuid(body.clientId)) {
+          query = query.eq("client_id", String(body.clientId).trim().toLowerCase());
+        }
+        if (body.assetType !== undefined && body.assetType !== null && body.assetType !== "") {
+          const parsedType = normalizePortfolioAssetType(body.assetType);
+          if (!parsedType) {
+            return safeJsonResponse(400, { error: "Invalid assetType; use 'portfolio' or 'stencil'." }, corsHeaders);
+          }
+          query = query.eq("asset_type", parsedType);
+        }
         const { data: items, error } = await query;
         if (error) return safeJsonResponse(500, { error: "Failed to list portfolio items." }, corsHeaders);
         const rows = (items ?? []) as unknown as Array<Record<string, unknown>>;
+        const clientIds = Array.from(
+          new Set(
+            rows
+              .map((r) => (typeof r.client_id === "string" ? r.client_id : ""))
+              .filter((id) => isUuid(id)),
+          ),
+        );
+        const clientNames = new Map<string, string>();
+        if (clientIds.length > 0) {
+          const { data: clientRows } = await supabaseAdmin
+            .from("clients")
+            .select("id, first_name, middle_name, last_name")
+            .eq("org_id", orgId)
+            .in("id", clientIds);
+          for (const c of (clientRows ?? []) as Array<Record<string, unknown>>) {
+            const full = [c.first_name, c.middle_name, c.last_name]
+              .map((p) => (typeof p === "string" ? p.trim() : ""))
+              .filter(Boolean)
+              .join(" ");
+            if (typeof c.id === "string" && full) clientNames.set(c.id, full);
+          }
+        }
         return safeJsonResponse(200, {
           status: "ok",
-          items: rows.map((row) => ({
-            id: row.id,
-            organizationId: row.organization_id,
-            uploadedBy: row.uploaded_by,
-            providerConnectionId: row.provider_connection_id ?? null,
-            providerType: row.provider_type,
-            originalFilename: row.original_filename,
-            contentType: row.content_type,
-            fileSizeBytes: Number(row.file_size_bytes),
-            title: row.title,
-            createdAt: row.created_at,
-          })),
+          items: rows.map((row) => {
+            const cid = typeof row.client_id === "string" ? row.client_id : null;
+            return {
+              id: row.id,
+              organizationId: row.organization_id,
+              uploadedBy: row.uploaded_by,
+              providerConnectionId: row.provider_connection_id ?? null,
+              providerType: row.provider_type,
+              clientId: cid,
+              clientName: cid ? (clientNames.get(cid) ?? null) : null,
+              assetType: row.asset_type === "stencil" ? "stencil" : "portfolio",
+              originalFilename: row.original_filename,
+              contentType: row.content_type,
+              fileSizeBytes: Number(row.file_size_bytes),
+              title: row.title,
+              createdAt: row.created_at,
+            };
+          }),
         }, corsHeaders);
       }
 
@@ -498,6 +537,32 @@ serve(async (req: Request) => {
         const decoded = decodeBase64Image(body.dataBase64);
         const filename = sanitizePortfolioFilename(body.filename);
         const rawTitle = typeof body.title === "string" ? body.title.trim().slice(0, 200) : "";
+        const assetType = normalizePortfolioAssetType(body.assetType);
+        if (!assetType) {
+          return safeJsonResponse(400, { error: "Invalid assetType; use 'portfolio' or 'stencil'." }, corsHeaders);
+        }
+        let clientId: string | null = null;
+        let clientName: string | null = null;
+        if (body.clientId !== undefined && body.clientId !== null && body.clientId !== "") {
+          if (!isUuid(body.clientId)) {
+            return safeJsonResponse(400, { error: "Invalid client ID." }, corsHeaders);
+          }
+          const targetClientId = String(body.clientId).trim().toLowerCase();
+          const { data: clientRow, error: clientErr } = await supabaseAdmin
+            .from("clients")
+            .select("id, first_name, middle_name, last_name, is_deleted")
+            .eq("id", targetClientId)
+            .eq("org_id", orgId)
+            .maybeSingle();
+          if (clientErr || !clientRow || clientRow.is_deleted === true) {
+            return safeJsonResponse(404, { error: "Client not found in this shop." }, corsHeaders);
+          }
+          clientId = targetClientId;
+          clientName = [clientRow.first_name, clientRow.middle_name, clientRow.last_name]
+            .map((p) => (typeof p === "string" ? p.trim() : ""))
+            .filter(Boolean)
+            .join(" ") || "Client";
+        }
         const targetConnId = isUuid(body.connectionId) ? String(body.connectionId) : null;
         const { secretRow, config, adapter } = await loadAdapter({ connectionId: targetConnId });
         const itemId = crypto.randomUUID();
@@ -507,6 +572,11 @@ serve(async (req: Request) => {
           filename,
           contentType: decoded.contentType,
           bytes: decoded.bytes,
+          clientId,
+          clientName,
+          assetType,
+          title: rawTitle || null,
+          uploadDate: new Date().toISOString().slice(0, 10),
         });
 
         if (config.kind === "google_drive" && uploaded.folderId && uploaded.folderId !== secretRow.folder_id) {
@@ -535,6 +605,8 @@ serve(async (req: Request) => {
             provider_connection_id: secretRow.id,
             provider_type: adapter.providerType,
             external_object_id: uploaded.externalObjectId,
+            client_id: clientId,
+            asset_type: assetType,
             original_filename: filename,
             content_type: decoded.contentType,
             file_size_bytes: decoded.bytes.length,
@@ -542,7 +614,7 @@ serve(async (req: Request) => {
           })
           .select(
             "id, organization_id, uploaded_by, provider_connection_id, provider_type, " +
-            "original_filename, content_type, file_size_bytes, title, created_at",
+            "client_id, asset_type, original_filename, content_type, file_size_bytes, title, created_at",
           )
           .single();
 
@@ -559,6 +631,9 @@ serve(async (req: Request) => {
             uploadedBy: row.uploaded_by,
             providerConnectionId: row.provider_connection_id ?? null,
             providerType: row.provider_type,
+            clientId: row.client_id ?? null,
+            clientName,
+            assetType: row.asset_type === "stencil" ? "stencil" : "portfolio",
             originalFilename: row.original_filename,
             contentType: row.content_type,
             fileSizeBytes: Number(row.file_size_bytes),

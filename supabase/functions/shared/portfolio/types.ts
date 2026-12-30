@@ -12,6 +12,8 @@ export type PortfolioImageContentType =
   | "image/jpeg"
   | "image/png";
 
+export type PortfolioAssetType = "portfolio" | "stencil";
+
 export const MAX_PORTFOLIO_UPLOAD_BYTES = 8 * 1024 * 1024; // 8 MiB
 
 export type FetchLike = (
@@ -59,6 +61,11 @@ export type PortfolioUploadInput = {
   filename: string;
   contentType: PortfolioImageContentType;
   bytes: Uint8Array;
+  clientId?: string | null;
+  clientName?: string | null;
+  assetType?: PortfolioAssetType;
+  title?: string | null;
+  uploadDate?: string; // YYYY-MM-DD (UTC)
 };
 
 export type PortfolioUploadResult = {

@@ -2,7 +2,12 @@
 // Uses an app-managed folder inside the shop's own Google Drive so zero
 // portfolio bytes ever touch platform Cloudflare R2 or public Google links.
 
-import { encodeBase64, extensionForContentType } from "./security.ts";
+import {
+  buildPortfolioFileName,
+  buildPortfolioFolderSegments,
+  encodeBase64,
+  extensionForContentType,
+} from "./security.ts";
 import { PortfolioAdapterError } from "./types.ts";
 import type {
   ExternalPortfolioProvider,
@@ -24,6 +29,10 @@ function assertDriveId(id: string): string {
     throw new PortfolioAdapterError("Invalid Google Drive file ID.", 400, "invalid_object_key");
   }
   return trimmed;
+}
+
+function escapeDriveQueryValue(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
 }
 
 export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
@@ -78,21 +87,48 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
     return token;
   }
 
-  private async ensureFolder(orgId: string, token: string): Promise<string> {
-    if (this.config.folderId && SAFE_DRIVE_ID_REGEX.test(this.config.folderId)) {
-      return this.config.folderId;
+  private async findOrCreateFolder(
+    folderName: string,
+    parentId: string | null,
+    token: string,
+  ): Promise<string> {
+    const clauses = [
+      `name = '${escapeDriveQueryValue(folderName)}'`,
+      `mimeType = '${DRIVE_FOLDER_MIME}'`,
+      "trashed = false",
+    ];
+    if (parentId) {
+      clauses.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
     }
-    const folderName = `Infernal Portfolio - ${orgId}`;
+    const q = encodeURIComponent(clauses.join(" and "));
+    const lookupRes = await this.fetchFn(
+      `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name)&pageSize=1`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    if (lookupRes.ok) {
+      const found = await lookupRes.json();
+      const firstId = Array.isArray(found?.files) && typeof found.files[0]?.id === "string"
+        ? found.files[0].id
+        : "";
+      if (SAFE_DRIVE_ID_REGEX.test(firstId)) {
+        return firstId;
+      }
+    }
+
+    const createPayload: Record<string, unknown> = {
+      name: folderName,
+      mimeType: DRIVE_FOLDER_MIME,
+    };
+    if (parentId) {
+      createPayload.parents = [parentId];
+    }
     const res = await this.fetchFn("https://www.googleapis.com/drive/v3/files?fields=id", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        name: folderName,
-        mimeType: DRIVE_FOLDER_MIME,
-      }),
+      body: JSON.stringify(createPayload),
     });
     if (!res.ok) {
       throw new PortfolioAdapterError(
@@ -107,6 +143,25 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
       throw new PortfolioAdapterError("Google Drive returned an invalid folder ID.", 502, "external_folder_failed");
     }
     return folderId;
+  }
+
+  private async ensureFolder(orgId: string, token: string): Promise<string> {
+    if (this.config.folderId && SAFE_DRIVE_ID_REGEX.test(this.config.folderId)) {
+      return this.config.folderId;
+    }
+    return await this.findOrCreateFolder(`Infernal Portfolio - ${orgId}`, null, token);
+  }
+
+  private async ensureNestedFolder(
+    rootFolderId: string,
+    segments: string[],
+    token: string,
+  ): Promise<string> {
+    let parentId = rootFolderId;
+    for (const segment of segments) {
+      parentId = await this.findOrCreateFolder(segment, parentId, token);
+    }
+    return parentId;
   }
 
   async testConnection(): Promise<PortfolioTestResult> {
@@ -143,12 +198,26 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
 
   async upload(input: PortfolioUploadInput): Promise<PortfolioUploadResult> {
     const token = await this.accessToken();
-    const folderId = await this.ensureFolder(input.orgId, token);
+    const rootFolderId = await this.ensureFolder(input.orgId, token);
+    const segments = buildPortfolioFolderSegments({
+      clientId: input.clientId,
+      clientName: input.clientName,
+      assetType: input.assetType,
+    });
+    const targetFolderId = await this.ensureNestedFolder(rootFolderId, segments, token);
     const ext = extensionForContentType(input.contentType);
+    const displayFileName = buildPortfolioFileName({
+      id: input.id,
+      clientId: input.clientId,
+      clientName: input.clientName,
+      title: input.title,
+      uploadDate: input.uploadDate,
+      ext,
+    });
     const boundary = `infernal_${input.id.replaceAll("-", "")}`;
     const metadata = JSON.stringify({
-      name: `${input.id}.${ext}`,
-      parents: [folderId],
+      name: displayFileName,
+      parents: [targetFolderId],
     });
     const base64Body = encodeBase64(input.bytes);
     const body =
@@ -183,7 +252,7 @@ export class GoogleDrivePortfolioAdapter implements ExternalPortfolioProvider {
     const fileId = typeof data.id === "string" ? data.id : "";
     return {
       externalObjectId: assertDriveId(fileId),
-      folderId,
+      folderId: rootFolderId,
     };
   }
 

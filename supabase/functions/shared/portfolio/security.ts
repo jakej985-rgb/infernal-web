@@ -5,7 +5,7 @@ import {
   MAX_PORTFOLIO_UPLOAD_BYTES,
   PortfolioAdapterError,
 } from "./types.ts";
-import type { PortfolioImageContentType } from "./types.ts";
+import type { PortfolioAssetType, PortfolioImageContentType } from "./types.ts";
 
 const SAFE_BUCKET_REGEX = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const SAFE_REGION_REGEX = /^[a-z0-9-]{2,32}$/i;
@@ -146,6 +146,88 @@ export function sanitizePortfolioFilename(raw: unknown, fallbackExt = "webp"): s
     return `portfolio.${fallbackExt}`;
   }
   return cleaned;
+}
+
+/**
+ * Sanitizes a human-readable folder/file label for Google Drive, OneDrive, and S3.
+ * Preserves spaces and basic punctuation while removing path separators, reserved
+ * drive characters, control characters, and traversal sequences.
+ */
+export function sanitizeDriveLabel(raw: unknown, fallback: string, maxLen = 60): string {
+  const value = typeof raw === "string" ? raw : "";
+  const cleaned = value
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/[\/\\:*?"<>|]/g, " ")
+    .replace(/\.\.+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[.\s_-]+|[.\s_-]+$/g, "")
+    .slice(0, maxLen)
+    .trim();
+  return cleaned || fallback;
+}
+
+export function normalizePortfolioAssetType(raw: unknown): PortfolioAssetType | null {
+  if (raw === undefined || raw === null || raw === "") return "portfolio";
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "portfolio" || v === "stencil") return v;
+  return null;
+}
+
+function shortId(raw: string): string {
+  return raw.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toLowerCase() || "item";
+}
+
+function formatUploadDate(raw?: string): string {
+  if (raw && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  return new Date().toISOString().slice(0, 10);
+}
+
+/**
+ * Returns the readable subfolder path segments beneath a shop's portfolio root:
+ *   - Client tagged: ["Clients", "<Client Name> - <shortClientId>", "Portfolio" | "Stencils"]
+ *   - General:       ["General", "Portfolio" | "Stencils"]
+ */
+export function buildPortfolioFolderSegments(input: {
+  clientId?: string | null;
+  clientName?: string | null;
+  assetType?: PortfolioAssetType;
+}): string[] {
+  const typeFolder = input.assetType === "stencil" ? "Stencils" : "Portfolio";
+  const cid = typeof input.clientId === "string" ? input.clientId.trim() : "";
+  if (cid) {
+    const label = sanitizeDriveLabel(input.clientName, "Client");
+    return ["Clients", `${label} - ${shortId(cid)}`, typeFolder];
+  }
+  return ["General", typeFolder];
+}
+
+/**
+ * Returns a readable collision-free filename:
+ *   - Client tagged: "<Client Name> - YYYY-MM-DD_<shortItemId>.<ext>"
+ *   - General:       "<Title> - YYYY-MM-DD_<shortItemId>.<ext>" (or "YYYY-MM-DD_<shortItemId>.<ext>")
+ */
+export function buildPortfolioFileName(input: {
+  id: string;
+  clientId?: string | null;
+  clientName?: string | null;
+  title?: string | null;
+  uploadDate?: string;
+  ext: string;
+}): string {
+  const dateStr = formatUploadDate(input.uploadDate);
+  const sid = shortId(input.id);
+  const cid = typeof input.clientId === "string" ? input.clientId.trim() : "";
+  if (cid) {
+    const label = sanitizeDriveLabel(input.clientName, "Client");
+    return `${label} - ${dateStr}_${sid}.${input.ext}`;
+  }
+  const titleLabel = sanitizeDriveLabel(input.title, "");
+  if (titleLabel) {
+    return `${titleLabel} - ${dateStr}_${sid}.${input.ext}`;
+  }
+  return `${dateStr}_${sid}.${input.ext}`;
 }
 
 export function extensionForContentType(contentType: PortfolioImageContentType): string {
