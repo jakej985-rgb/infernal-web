@@ -102,3 +102,64 @@ class PublicSpotProfile {
     );
   }
 }
+
+final RegExp kSpotSlugPattern = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
+final RegExp kSpotContactUrlPattern = RegExp(
+  r'^https://[A-Za-z0-9][A-Za-z0-9.-]*\.[A-Za-z]{2,}(/.*)?$',
+);
+final RegExp kSpotIdPattern = RegExp(r'^[a-z0-9][a-z0-9_-]{1,62}$');
+
+/// Editable public storefront profile returned by `get_my_spot_profile()`.
+class EditableSpotProfile {
+  const EditableSpotProfile({
+    required this.orgId,
+    required this.orgType,
+    this.slug,
+    this.publicBio,
+    this.publicHours,
+    this.publicContactUrl,
+  });
+
+  final String orgId;
+  final String orgType;
+  final String? slug;
+  final String? publicBio;
+  final String? publicHours;
+  final String? publicContactUrl;
+
+  factory EditableSpotProfile.fromJson(Map<String, dynamic> json) {
+    String? opt(String key) {
+      final raw = json[key];
+      if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+      return null;
+    }
+
+    return EditableSpotProfile(
+      orgId: json['org_id'] as String? ?? '',
+      orgType: json['org_type'] as String? ?? 'shop',
+      slug: opt('slug'),
+      publicBio: opt('public_bio'),
+      publicHours: opt('public_hours'),
+      publicContactUrl: opt('public_contact_url'),
+    );
+  }
+}
+
+/// Maps RPC rejection codes from `update_my_spot_profile` / `platform_create_child_spot`
+/// to readable messages for the UI.
+String spotRpcErrorMessage(String status, [String? fallback]) => switch (status) {
+  'invalid_slug' => 'Slug must be lowercase letters, numbers, and hyphens only (no leading/trailing hyphen).',
+  'slug_taken' => 'That public URL slug is already in use by another studio or spot.',
+  'bio_too_long' => 'Bio must be 500 characters or fewer.',
+  'hours_too_long' => 'Hours must be 200 characters or fewer.',
+  'invalid_contact_url' => 'Contact URL must start with https:// and include a valid domain.',
+  'organization_inactive' => 'Inactive organizations cannot edit public pages.',
+  'invalid_spot_id' => 'Spot ID must be 2-63 lowercase letters, numbers, dashes, or underscores.',
+  'invalid_name' => 'Name is required (max 100 characters).',
+  'invalid_org_type' => 'Type must be Sub-Shop or Contractor.',
+  'id_or_slug_taken' => 'That Spot ID or public slug is already taken.',
+  'parent_inactive' => 'Parent shop must be active before creating child spots.',
+  'quota_reached' => fallback ?? 'Active spot cap reached.',
+  'forbidden' || 'unauthorized' => 'You do not have permission for this action.',
+  _ => fallback ?? 'Could not save changes ($status).',
+};
