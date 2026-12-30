@@ -1,6 +1,14 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getActiveGoogleToken } from "../shared/google-client.ts";
+import {
+  getActiveGoogleToken,
+  getOrCreateContactGroup,
+  resolveGoogleShopLabel,
+} from "../shared/google-client.ts";
+import {
+  buildGoogleContactPayload,
+  personBelongsToContactGroup,
+} from "../shared/google_labels.ts";
 import {
   encodeGoogleContactPath,
   isJsonContentType,
@@ -134,6 +142,7 @@ serve(async (req: Request) => {
     }
 
     const credentials = await getActiveGoogleToken(orgId);
+    const shopName = await resolveGoogleShopLabel(orgId);
 
     if (type === "DELETE" || isDeleted) {
       if (googleContactName) {
@@ -162,12 +171,23 @@ serve(async (req: Request) => {
       return safeTextResponse(200, "ok (deleted/soft-deleted)");
     }
 
-    const contactData = {
-      names: [{ givenName: firstName, familyName: lastName }],
-      emailAddresses: email ? [{ value: email }] : [],
-      phoneNumbers: phone ? [{ value: phone }] : [],
-      biographies: notes ? [{ value: notes }] : [],
-    };
+    const group = await getOrCreateContactGroup(
+      orgId,
+      credentials.accessToken,
+      shopName,
+      credentials.contactGroupResourceName,
+    );
+    const contactData = buildGoogleContactPayload({
+      clientId,
+      orgId,
+      shopName,
+      firstName,
+      lastName,
+      email,
+      phone,
+      notes,
+      contactGroupResourceName: group.resourceName,
+    });
 
     if (googleContactName) {
       if (!isValidGoogleContactResourceName(googleContactName)) {
@@ -175,22 +195,39 @@ serve(async (req: Request) => {
       }
       const safePath = encodeGoogleContactPath(googleContactName);
       const getRes = await fetch(
-        `https://people.googleapis.com/v1/${safePath}?personFields=names,emailAddresses,phoneNumbers,biographies`,
+        `https://people.googleapis.com/v1/${safePath}?personFields=names,emailAddresses,phoneNumbers,biographies,memberships,userDefined`,
         {
           headers: { Authorization: `Bearer ${credentials.accessToken}` },
         },
       );
       if (getRes.ok) {
         const getData = await getRes.json();
+        // Preserve any existing Google Contact labels the user added manually.
+        const existingMemberships = Array.isArray(getData?.memberships) ? getData.memberships : [];
+        let mergedMemberships = existingMemberships;
+        if (group.resourceName && !personBelongsToContactGroup(getData, group.resourceName)) {
+          mergedMemberships = [
+            ...existingMemberships,
+            { contactGroupMembership: { contactGroupResourceName: group.resourceName } },
+          ];
+        }
+        const updatePayload: Record<string, unknown> = {
+          etag: getData.etag,
+          ...contactData,
+          ...(group.resourceName ? { memberships: mergedMemberships } : {}),
+        };
+        const updateFields = group.resourceName
+          ? "names,emailAddresses,phoneNumbers,biographies,memberships,userDefined"
+          : "names,emailAddresses,phoneNumbers,biographies,userDefined";
         const updateRes = await fetch(
-          `https://people.googleapis.com/v1/${safePath}:updateContact?updatePersonFields=names,emailAddresses,phoneNumbers,biographies`,
+          `https://people.googleapis.com/v1/${safePath}:updateContact?updatePersonFields=${updateFields}`,
           {
             method: "PATCH",
             headers: {
               Authorization: `Bearer ${credentials.accessToken}`,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ etag: getData.etag, ...contactData }),
+            body: JSON.stringify(updatePayload),
           },
         );
         if (!updateRes.ok) {
@@ -203,7 +240,7 @@ serve(async (req: Request) => {
       }
     }
 
-    const createRes = await fetch("https://people.googleapis.com/v1/people:createContact", {
+    let createRes = await fetch("https://people.googleapis.com/v1/people:createContact", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${credentials.accessToken}`,
@@ -211,6 +248,35 @@ serve(async (req: Request) => {
       },
       body: JSON.stringify(contactData),
     });
+    // Cached Contact Group was likely deleted in Google; refresh once and retry.
+    if (!createRes.ok && (createRes.status === 400 || createRes.status === 404) && group.resourceName) {
+      const refreshedGroup = await getOrCreateContactGroup(
+        orgId,
+        credentials.accessToken,
+        shopName,
+        undefined,
+        true,
+      );
+      const retryPayload = buildGoogleContactPayload({
+        clientId,
+        orgId,
+        shopName,
+        firstName,
+        lastName,
+        email,
+        phone,
+        notes,
+        contactGroupResourceName: refreshedGroup.resourceName,
+      });
+      createRes = await fetch("https://people.googleapis.com/v1/people:createContact", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${credentials.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(retryPayload),
+      });
+    }
     if (!createRes.ok) {
       throw new Error(`Contact create failed (${createRes.status}).`);
     }
