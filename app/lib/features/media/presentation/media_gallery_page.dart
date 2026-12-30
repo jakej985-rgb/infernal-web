@@ -1649,11 +1649,10 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
     }
   }
 
-  Widget _buildPortfolioClientPicker() {
-    Stream<List<client_domain.Client>>? clientStream;
-    try {
-      clientStream = ref.watch(clientServiceProvider).watchClients();
-    } catch (_) {
+  Widget _buildPortfolioClientPicker(
+    Stream<List<client_domain.Client>>? clientStream,
+  ) {
+    if (clientStream == null) {
       return const SizedBox.shrink();
     }
     return StreamBuilder<List<client_domain.Client>>(
@@ -1718,6 +1717,14 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   @override
   Widget build(BuildContext context) {
     final entityLabel = _category.entityLabel;
+    Stream<List<client_domain.Client>>? clientStream;
+    if (_category == MediaCategory.portfolio) {
+      try {
+        clientStream = ref.watch(clientServiceProvider).watchClients();
+      } catch (_) {
+        clientStream = null;
+      }
+    }
     final status = ref.watch(mediaStorageStatusProvider).value;
     final portfolioStatus = ref.watch(portfolioStatusProvider).value;
     final portfolioProviders =
@@ -1866,7 +1873,7 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                         },
                 ),
                 const SizedBox(height: InfernalSpacing.md),
-                _buildPortfolioClientPicker(),
+                _buildPortfolioClientPicker(clientStream),
               ],
             ],
             if (portfolioBlocked) ...[

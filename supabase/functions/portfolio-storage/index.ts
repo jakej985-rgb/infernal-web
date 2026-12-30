@@ -554,7 +554,7 @@ serve(async (req: Request) => {
             .eq("id", targetClientId)
             .eq("org_id", orgId)
             .maybeSingle();
-          if (clientErr || !clientRow || clientRow.is_deleted === true) {
+          if (clientErr || !clientRow || clientRow.is_deleted) {
             return safeJsonResponse(404, { error: "Client not found in this shop." }, corsHeaders);
           }
           clientId = targetClientId;
