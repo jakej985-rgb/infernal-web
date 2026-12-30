@@ -7,8 +7,10 @@ import 'package:intl/intl.dart';
 
 import '../../../app/theme/tokens.dart';
 import '../../../shared/data/org_provider.dart';
+import '../../../shared/domain/client.dart' as client_domain;
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/byte_size_format.dart';
+import '../../clients/data/clients_provider.dart';
 import '../data/image_optimizer.dart';
 import '../data/media_image_picker.dart';
 import '../data/media_providers.dart';
@@ -1525,6 +1527,8 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
   MediaCategory _category = MediaCategory.appointmentImage;
   final TextEditingController _entityController = TextEditingController();
   String? _selectedPortfolioConnId;
+  String _selectedPortfolioAssetType = 'portfolio';
+  String? _selectedPortfolioClientId;
   String? _error;
   bool _picking = false;
 
@@ -1601,6 +1605,8 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
               filename: '$stem.webp',
               title: stem,
               connectionId: targetConnectionId,
+              clientId: _selectedPortfolioClientId,
+              assetType: _selectedPortfolioAssetType,
             );
         if (!mounted) return;
         ref.invalidate(portfolioItemsProvider);
@@ -1643,9 +1649,82 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
     }
   }
 
+  Widget _buildPortfolioClientPicker(
+    Stream<List<client_domain.Client>>? clientStream,
+  ) {
+    if (clientStream == null) {
+      return const SizedBox.shrink();
+    }
+    return StreamBuilder<List<client_domain.Client>>(
+      stream: clientStream,
+      builder: (context, snapshot) {
+        final clients = (snapshot.data ?? const <client_domain.Client>[])
+            .where((c) => !c.isDeleted && c.syncId.trim().isNotEmpty)
+            .toList()
+          ..sort(
+            (a, b) => a.fullName.toLowerCase().compareTo(
+              b.fullName.toLowerCase(),
+            ),
+          );
+        final selectedValid =
+            _selectedPortfolioClientId != null &&
+                clients.any((c) => c.syncId == _selectedPortfolioClientId)
+            ? _selectedPortfolioClientId
+            : null;
+        return DropdownButtonFormField<String>(
+          key: const ValueKey('upload-portfolio-client'),
+          initialValue: selectedValid ?? '',
+          isExpanded: true,
+          dropdownColor: InfernalColors.surface,
+          decoration: const InputDecoration(
+            labelText: 'Client (optional)',
+            helperText:
+                'Folders sort as Clients/<Name - ID>/<Type> or General/<Type>.',
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: '',
+              child: Text(
+                'General (no client)',
+                style: TextStyle(color: InfernalColors.textPrimary),
+              ),
+            ),
+            for (final c in clients)
+              DropdownMenuItem(
+                value: c.syncId,
+                child: Text(
+                  c.fullName.isNotEmpty
+                      ? '${c.fullName} · ${c.syncId.substring(0, c.syncId.length >= 8 ? 8 : c.syncId.length)}'
+                      : c.syncId,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: InfernalColors.textPrimary),
+                ),
+              ),
+          ],
+          onChanged: _picking
+              ? null
+              : (value) {
+                  setState(() {
+                    _selectedPortfolioClientId =
+                        (value == null || value.isEmpty) ? null : value;
+                  });
+                },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final entityLabel = _category.entityLabel;
+    Stream<List<client_domain.Client>>? clientStream;
+    if (_category == MediaCategory.portfolio) {
+      try {
+        clientStream = ref.watch(clientServiceProvider).watchClients();
+      } catch (_) {
+        clientStream = null;
+      }
+    }
     final status = ref.watch(mediaStorageStatusProvider).value;
     final portfolioStatus = ref.watch(portfolioStatusProvider).value;
     final portfolioProviders =
@@ -1722,41 +1801,80 @@ class _UploadSheetState extends ConsumerState<_UploadSheet> {
                       : 'Leave empty to file under your own artist ID.',
                 ),
               ),
-            ] else if (portfolioProviders.length > 1) ...[
-              const SizedBox(height: InfernalSpacing.md),
-              DropdownButtonFormField<String>(
-                key: const ValueKey('upload-portfolio-provider'),
-                initialValue: effectivePortfolioConnId,
-                isExpanded: true,
-                dropdownColor: InfernalColors.surface,
-                decoration: const InputDecoration(
-                  labelText: 'Save to provider',
-                ),
-                items: [
-                  for (final provider in portfolioProviders)
-                    DropdownMenuItem(
-                      value: provider.id,
-                      child: Text(
-                        provider.isDefault
-                            ? '${provider.displayLabel} (default)'
-                            : provider.displayLabel,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: InfernalColors.textPrimary,
+            ] else ...[
+              if (portfolioProviders.length > 1) ...[
+                const SizedBox(height: InfernalSpacing.md),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('upload-portfolio-provider'),
+                  initialValue: effectivePortfolioConnId,
+                  isExpanded: true,
+                  dropdownColor: InfernalColors.surface,
+                  decoration: const InputDecoration(
+                    labelText: 'Save to provider',
+                  ),
+                  items: [
+                    for (final provider in portfolioProviders)
+                      DropdownMenuItem(
+                        value: provider.id,
+                        child: Text(
+                          provider.isDefault
+                              ? '${provider.displayLabel} (default)'
+                              : provider.displayLabel,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: InfernalColors.textPrimary,
+                          ),
                         ),
                       ),
+                  ],
+                  onChanged: _picking
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+                          setState(() {
+                            _selectedPortfolioConnId = value;
+                            _error = null;
+                          });
+                        },
+                ),
+              ],
+              if (externalConnected) ...[
+                const SizedBox(height: InfernalSpacing.md),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('upload-portfolio-asset-type'),
+                  initialValue: _selectedPortfolioAssetType,
+                  dropdownColor: InfernalColors.surface,
+                  decoration: const InputDecoration(
+                    labelText: 'Drive folder type',
+                    helperText:
+                        'Sorts into Portfolio or Stencils inside the client or General folder.',
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'portfolio',
+                      child: Text(
+                        'Portfolio',
+                        style: TextStyle(color: InfernalColors.textPrimary),
+                      ),
                     ),
-                ],
-                onChanged: _picking
-                    ? null
-                    : (value) {
-                        if (value == null) return;
-                        setState(() {
-                          _selectedPortfolioConnId = value;
-                          _error = null;
-                        });
-                      },
-              ),
+                    DropdownMenuItem(
+                      value: 'stencil',
+                      child: Text(
+                        'Stencils',
+                        style: TextStyle(color: InfernalColors.textPrimary),
+                      ),
+                    ),
+                  ],
+                  onChanged: _picking
+                      ? null
+                      : (value) {
+                          if (value == null) return;
+                          setState(() => _selectedPortfolioAssetType = value);
+                        },
+                ),
+                const SizedBox(height: InfernalSpacing.md),
+                _buildPortfolioClientPicker(clientStream),
+              ],
             ],
             if (portfolioBlocked) ...[
               const SizedBox(height: InfernalSpacing.md),

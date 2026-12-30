@@ -3,9 +3,13 @@ import { GoogleDrivePortfolioAdapter } from "./google_drive_adapter.ts";
 import { OneDrivePortfolioAdapter } from "./onedrive_adapter.ts";
 import { S3PortfolioAdapter } from "./s3_adapter.ts";
 import {
+  buildPortfolioFileName,
+  buildPortfolioFolderSegments,
   decodeBase64Image,
   detectPortfolioImageType,
   encodeBase64,
+  normalizePortfolioAssetType,
+  sanitizeDriveLabel,
   validateExternalS3Endpoint,
   validateS3BucketName,
   validateS3Prefix,
@@ -101,13 +105,20 @@ Deno.test("S3PortfolioAdapter probes, uploads, downloads, and deletes with SigV4
   const probe = await adapter.testConnection();
   assertEquals(probe.accountLabel, "my-shop-portfolio (acct.r2.cloudflarestorage.com)");
   const uploaded = await adapter.upload({
-    id: "item-1",
+    id: "00000000-0000-4000-8000-000000000001",
     orgId: "shop-a",
     filename: "flash.png",
     contentType: "image/png",
     bytes: PNG_BYTES,
+    clientId: "9f3c12a4-0000-4000-8000-000000000002",
+    clientName: "John Smith",
+    assetType: "stencil",
+    uploadDate: "2026-12-29",
   });
-  assertEquals(uploaded.externalObjectId, "portfolio/shops/shop-a/portfolio/item-1.png");
+  assertEquals(
+    uploaded.externalObjectId,
+    "portfolio/shops/shop-a/portfolio/Clients/John Smith - 9f3c12a4/Stencils/John Smith - 2026-12-29_00000000.png",
+  );
   const downloaded = await adapter.download(uploaded.externalObjectId);
   assertEquals(downloaded.contentType, "image/png");
   assertEquals(downloaded.bytes.length, PNG_BYTES.length);
@@ -116,35 +127,49 @@ Deno.test("S3PortfolioAdapter probes, uploads, downloads, and deletes with SigV4
   assertEquals(calls.map((c) => c.method), ["GET", "PUT", "GET", "DELETE"]);
 });
 
-Deno.test("GoogleDrivePortfolioAdapter refreshes token, creates folder, uploads, downloads, deletes", async () => {
+Deno.test("GoogleDrivePortfolioAdapter refreshes token, reuses folders, nests client/stencil, uploads, downloads, deletes", async () => {
   const seen: string[] = [];
+  const createdFolders: Array<{ name: string; parents?: string[] }> = [];
+  let createdCount = 0;
+  let uploadedMeta: { name?: string; parents?: string[] } = {};
   const adapter = new GoogleDrivePortfolioAdapter(
     { kind: "google_drive", refreshToken: "rt-google", accountEmail: "shop@example.com" },
     { clientId: "cid", clientSecret: "csec" },
-    (input, init) => {
+    async (input, init) => {
       const url = String(input);
       seen.push(`${init?.method ?? "GET"} ${url}`);
       if (url.includes("oauth2.googleapis.com/token")) {
-        return Promise.resolve(Response.json({ access_token: "tok-g" }));
+        return Response.json({ access_token: "tok-g" });
       }
       if (url.includes("/about")) {
-        return Promise.resolve(Response.json({
+        return Response.json({
           user: { emailAddress: "shop@example.com" },
           storageQuota: { limit: "16106127360", usage: "1073741824" },
-        }));
+        });
+      }
+      if (url.includes("/drive/v3/files?q=")) {
+        // Simulate existing root org folder found on lookup so reconnect never duplicates.
+        if (decodeURIComponent(url).includes("Infernal Portfolio - shop-a")) {
+          return Response.json({ files: [{ id: "folder_root_1" }] });
+        }
+        return Response.json({ files: [] });
       }
       if (url.includes("/drive/v3/files?fields=id")) {
-        return Promise.resolve(Response.json({ id: "folder_12345" }));
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        createdFolders.push({ name: body.name, parents: body.parents });
+        createdCount += 1;
+        return Response.json({ id: `folder_child_${createdCount}` });
       }
       if (url.includes("/upload/drive/v3/files")) {
-        return Promise.resolve(Response.json({ id: "file_98765" }));
+        const raw = String(init?.body ?? "");
+        const m = raw.match(/Content-Type: application\/json; charset=UTF-8\r\n\r\n([^\r\n]+)/);
+        if (m) uploadedMeta = JSON.parse(m[1]);
+        return Response.json({ id: "file_98765" });
       }
       if (url.includes("alt=media")) {
-        return Promise.resolve(
-          new Response(PNG_BYTES, { status: 200, headers: { "content-type": "image/png" } }),
-        );
+        return new Response(PNG_BYTES, { status: 200, headers: { "content-type": "image/png" } });
       }
-      return Promise.resolve(new Response(null, { status: 204 }));
+      return new Response(null, { status: 204 });
     },
   );
 
@@ -159,15 +184,29 @@ Deno.test("GoogleDrivePortfolioAdapter refreshes token, creates folder, uploads,
     filename: "piece.png",
     contentType: "image/png",
     bytes: PNG_BYTES,
+    clientId: "9f3c12a4-0000-4000-8000-000000000002",
+    clientName: "Jane O'Brien",
+    assetType: "portfolio",
+    uploadDate: "2026-12-29",
   });
-  assertEquals(up.folderId, "folder_12345");
+  // Root folder was reused rather than duplicated.
+  assertEquals(up.folderId, "folder_root_1");
+  assertEquals(createdFolders.map((f) => f.name), [
+    "Clients",
+    "Jane O'Brien - 9f3c12a4",
+    "Portfolio",
+  ]);
+  assertEquals(createdFolders[0].parents, ["folder_root_1"]);
+  assertEquals(uploadedMeta.name, "Jane O'Brien - 2026-12-29_00000000.png");
+  assertEquals(uploadedMeta.parents, ["folder_child_3"]);
   assertEquals(up.externalObjectId, "file_98765");
   assertEquals((await adapter.download(up.externalObjectId)).bytes.length, PNG_BYTES.length);
   await adapter.deleteObject(up.externalObjectId);
   assertEquals(seen.some((s) => s.includes("oauth2.googleapis.com/token")), true);
 });
 
-Deno.test("OneDrivePortfolioAdapter uses AppFolder and rejects malformed IDs", async () => {
+Deno.test("OneDrivePortfolioAdapter uses nested AppFolder path and rejects malformed IDs", async () => {
+  let putUrl = "";
   const adapter = new OneDrivePortfolioAdapter(
     { kind: "onedrive", refreshToken: "rt-ms", folderName: "shop-a" },
     { clientId: "cid", clientSecret: "csec" },
@@ -186,6 +225,7 @@ Deno.test("OneDrivePortfolioAdapter uses AppFolder and rejects malformed IDs", a
         }));
       }
       if (init?.method === "PUT") {
+        putUrl = url;
         return Promise.resolve(Response.json({ id: "01ITEMID12345" }));
       }
       if (url.endsWith("/content")) {
@@ -203,14 +243,56 @@ Deno.test("OneDrivePortfolioAdapter uses AppFolder and rejects malformed IDs", a
   assertEquals(probe.quota?.usedBytes, 536870912);
   assertEquals(probe.quota?.remainingBytes, 4831838208);
   const up = await adapter.upload({
-    id: "item-2",
+    id: "abcdef12-0000-4000-8000-000000000002",
     orgId: "shop-a",
     filename: "piece.png",
     contentType: "image/png",
     bytes: PNG_BYTES,
+    clientId: "9f3c12a4-0000-4000-8000-000000000002",
+    clientName: "John Smith",
+    assetType: "stencil",
+    uploadDate: "2026-12-29",
   });
+  assertEquals(
+    putUrl,
+    "https://graph.microsoft.com/v1.0/me/drive/special/approot:/shop-a/Clients/John%20Smith%20-%209f3c12a4/Stencils/John%20Smith%20-%202026-12-29_abcdef12.png:/content",
+  );
   assertEquals(up.externalObjectId, "01ITEMID12345");
   assertEquals((await adapter.download(up.externalObjectId)).bytes.length, PNG_BYTES.length);
   await adapter.deleteObject(up.externalObjectId);
   await assertRejects(() => adapter.download("../../etc/passwd"));
+});
+
+Deno.test("readable folder & filename helpers sanitize traversal chars and avoid collisions", () => {
+  assertEquals(sanitizeDriveLabel("  John / ../ Smith: * ", "Client"), "John Smith");
+  assertEquals(normalizePortfolioAssetType(undefined), "portfolio");
+  assertEquals(normalizePortfolioAssetType("STENCIL"), "stencil");
+  assertEquals(normalizePortfolioAssetType("bad"), null);
+  assertEquals(
+    buildPortfolioFolderSegments({ clientId: "9f3c12a4-xxxx", clientName: "John Smith", assetType: "stencil" }),
+    ["Clients", "John Smith - 9f3c12a4", "Stencils"],
+  );
+  assertEquals(
+    buildPortfolioFolderSegments({ assetType: "portfolio" }),
+    ["General", "Portfolio"],
+  );
+  assertEquals(
+    buildPortfolioFileName({
+      id: "a82d9c1f-1111-2222-3333-444455556666",
+      clientId: "9f3c12a4-xxxx",
+      clientName: "John Smith",
+      uploadDate: "2026-12-29",
+      ext: "webp",
+    }),
+    "John Smith - 2026-12-29_a82d9c1f.webp",
+  );
+  assertEquals(
+    buildPortfolioFileName({
+      id: "e55a1198-1111-2222-3333-444455556666",
+      title: "Dragon / Sleeve",
+      uploadDate: "2026-12-29",
+      ext: "webp",
+    }),
+    "Dragon Sleeve - 2026-12-29_e55a1198.webp",
+  );
 });

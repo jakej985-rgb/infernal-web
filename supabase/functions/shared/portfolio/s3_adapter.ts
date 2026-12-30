@@ -3,6 +3,8 @@
 
 import { signRequest, uriEncode } from "../storage/sigv4.ts";
 import {
+  buildPortfolioFileName,
+  buildPortfolioFolderSegments,
   extensionForContentType,
   validateExternalS3Endpoint,
   validateS3BucketName,
@@ -116,7 +118,20 @@ export class S3PortfolioAdapter implements ExternalPortfolioProvider {
   async upload(input: PortfolioUploadInput): Promise<PortfolioUploadResult> {
     const ext = extensionForContentType(input.contentType);
     const base = this.prefix ? `${this.prefix}/` : "";
-    const objectKey = `${base}shops/${input.orgId}/portfolio/${input.id}.${ext}`;
+    const segments = buildPortfolioFolderSegments({
+      clientId: input.clientId,
+      clientName: input.clientName,
+      assetType: input.assetType,
+    });
+    const fileName = buildPortfolioFileName({
+      id: input.id,
+      clientId: input.clientId,
+      clientName: input.clientName,
+      title: input.title,
+      uploadDate: input.uploadDate,
+      ext,
+    });
+    const objectKey = `${base}shops/${input.orgId}/portfolio/${segments.join("/")}/${fileName}`;
     const url = this.objectUrl(objectKey);
 
     const res = await this.signedFetch(

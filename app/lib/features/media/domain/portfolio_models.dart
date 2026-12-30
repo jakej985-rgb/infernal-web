@@ -156,6 +156,9 @@ class PortfolioItem {
     required this.uploadedBy,
     this.providerConnectionId,
     required this.providerType,
+    this.clientId,
+    this.clientName,
+    this.assetType = 'portfolio',
     required this.originalFilename,
     required this.contentType,
     required this.fileSizeBytes,
@@ -168,11 +171,16 @@ class PortfolioItem {
   final String uploadedBy;
   final String? providerConnectionId;
   final StorageProviderType providerType;
+  final String? clientId;
+  final String? clientName;
+  final String assetType;
   final String originalFilename;
   final String contentType;
   final int fileSizeBytes;
   final String? title;
   final DateTime? createdAt;
+
+  bool get isStencil => assetType == 'stencil';
 
   String get displayName =>
       (title != null && title!.trim().isNotEmpty)
@@ -181,12 +189,16 @@ class PortfolioItem {
 
   factory PortfolioItem.fromJson(Map<String, dynamic> json) {
     final rawCreated = json['createdAt'];
+    final rawType = (json['assetType'] as String?)?.trim().toLowerCase();
     return PortfolioItem(
       id: json['id'] as String? ?? '',
       organizationId: json['organizationId'] as String? ?? '',
       uploadedBy: json['uploadedBy'] as String? ?? '',
       providerConnectionId: json['providerConnectionId'] as String?,
       providerType: StorageProviderType.fromWire(json['providerType']),
+      clientId: json['clientId'] as String?,
+      clientName: json['clientName'] as String?,
+      assetType: rawType == 'stencil' ? 'stencil' : 'portfolio',
       originalFilename: json['originalFilename'] as String? ?? 'portfolio.webp',
       contentType: json['contentType'] as String? ?? 'image/webp',
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt() ?? 0,
