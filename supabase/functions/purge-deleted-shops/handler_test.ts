@@ -159,6 +159,7 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
   const deps = makeDeps(
     [
       { id: "ADMIN", scheduled_delete_at: "2026-01-01T00:00:00Z" },
+      { id: "shop-children", scheduled_delete_at: "2026-01-01T00:00:00Z" },
       { id: "shop-r2", scheduled_delete_at: "2026-01-01T00:00:00Z" },
       { id: "shop-cancelled", scheduled_delete_at: "2026-01-01T00:00:00Z" },
       { id: "shop-not-due", scheduled_delete_at: "2027-01-01T00:00:00Z" },
@@ -166,6 +167,10 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
       { id: "shop-ok", scheduled_delete_at: "2026-01-01T00:00:00Z" },
     ],
     {
+      "shop-children": {
+        data: { status: "skipped_child_orgs_remaining", child_count: 2 },
+        error: null,
+      },
       "shop-r2": {
         data: { status: "skipped_r2_objects_remaining", media_count: 1, doc_count: 0, id_scan_count: 0 },
         error: null,
@@ -186,7 +191,7 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
   const res = await handlePurgeDeletedShops(makeReq({ body: { dryRun: false } }), deps);
   assertEquals(res.status, 200);
   const body = await res.json();
-  assertEquals(body.processed, 5);
+  assertEquals(body.processed, 6);
   assertEquals(body.retriedAuthUsers, 0);
   assertEquals(deleted, ["u1", "u2"]);
   assertEquals(cleared, ["u1", "u2"]);
@@ -194,6 +199,8 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
   const byOrg = new Map<string, Record<string, unknown>>(
     body.results.map((r: Record<string, unknown>) => [String(r.orgId), r]),
   );
+  assertEquals(byOrg.get("shop-children")?.action, "skipped_child_orgs_remaining");
+  assertEquals(byOrg.get("shop-children")?.childCount, 2);
   assertEquals(byOrg.get("shop-r2")?.action, "skipped_r2_objects_remaining");
   assertEquals(byOrg.get("shop-cancelled")?.action, "skipped_not_pending_delete");
   assertEquals(byOrg.get("shop-not-due")?.action, "skipped_not_due");
