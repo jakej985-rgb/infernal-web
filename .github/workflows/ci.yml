@@ -134,6 +134,9 @@ jobs:
       - name: Run V-12 broker preflight tests
         run: node --test scripts/v12-broker-preflight_test.mjs
 
+      - name: Run nightly release retention tests
+        run: node --test scripts/prune_nightly_releases_test.mjs
+
       - name: Run local Supabase security checks
         run: npm run test:supabase:local
 
