@@ -13,6 +13,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   buildIntegrationCorsHeaders,
   encryptSecretGcm,
+  fetchOrganizationStatus,
   isAllowedRedirectUrl,
   isAuthorizedShopCaller,
   isOriginAllowed,
@@ -179,7 +180,8 @@ serve(async (req: Request) => {
       .select("org_id, role, is_deleted")
       .eq("id", user.id)
       .maybeSingle();
-    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+    const orgStatus = await fetchOrganizationStatus(supabaseAdmin, orgId);
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"], orgStatus)) {
       return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
     }
 
@@ -274,7 +276,8 @@ serve(async (req: Request) => {
     .select("org_id, role, is_deleted")
     .eq("id", userId)
     .maybeSingle();
-  if (initErr || !isAuthorizedShopCaller(initiatorProfile, orgId, ["admin"])) {
+  const orgStatus = await fetchOrganizationStatus(supabaseAdmin, orgId);
+  if (initErr || !isAuthorizedShopCaller(initiatorProfile, orgId, ["admin"], orgStatus)) {
     return safeTextResponse(403, "OAuth initiator is no longer authorized for this organization.");
   }
 

@@ -4,6 +4,7 @@ import nodemailer from "npm:nodemailer@^6.9.0";
 import {
   buildIntegrationCorsHeaders,
   buildPinnedSmtpTransportOptions,
+  fetchOrganizationStatus,
   isAuthorizedShopCaller,
   isOriginAllowed,
   isSafeOrgId,
@@ -76,7 +77,8 @@ serve(async (req: Request) => {
       .eq("id", user.id)
       .maybeSingle();
 
-    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"])) {
+    const orgStatus = await fetchOrganizationStatus(supabaseAdmin, orgId);
+    if (profileError || !isAuthorizedShopCaller(callerProfile, orgId, ["admin"], orgStatus)) {
       return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
     }
 

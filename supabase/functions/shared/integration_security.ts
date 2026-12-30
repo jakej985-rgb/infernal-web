@@ -293,16 +293,62 @@ export type CallerProfileLike = {
 /**
  * Active-account, non-deleted, role-scoped, org-scoped caller check.
  * Platform role `su` is explicitly excluded from shop integration access.
+ * When `orgStatus` is provided (including null), requires `orgStatus === "active"`.
  */
 export function isAuthorizedShopCaller(
   profile: CallerProfileLike | null | undefined,
   orgId: string,
   allowedRoles: readonly string[] = ["admin"],
+  orgStatus?: string | null,
 ): boolean {
   if (!profile || profile.is_deleted === true) return false;
-  if (!profile.role || profile.role === "su") return false;
-  if (!allowedRoles.includes(profile.role)) return false;
-  return profile.org_id === orgId;
+  const targetOrgId = typeof orgId === "string" ? orgId.trim() : "";
+  const profileOrgId = typeof profile.org_id === "string" ? profile.org_id.trim() : "";
+  if (!targetOrgId || !profileOrgId || profileOrgId !== targetOrgId) return false;
+
+  const normalizedRole = typeof profile.role === "string"
+    ? profile.role.trim().toLowerCase()
+    : "";
+  if (!normalizedRole || normalizedRole === "su") return false;
+
+  const normalizedAllowed = allowedRoles.map((r) => r.trim().toLowerCase());
+  if (!normalizedAllowed.includes(normalizedRole)) return false;
+
+  if (orgStatus !== undefined) {
+    const normalizedStatus = typeof orgStatus === "string"
+      ? orgStatus.trim().toLowerCase()
+      : "";
+    if (normalizedStatus !== "active") return false;
+  }
+
+  return true;
+}
+
+/**
+ * Checks whether an organization exists and is strictly in `status = 'active'`.
+ * Fails closed on database errors, missing rows, or any non-active status.
+ */
+export type OrganizationStatusClient = {
+  // deno-lint-ignore no-explicit-any
+  from: (table: string) => any;
+};
+
+export async function fetchOrganizationStatus(
+  supabaseAdmin: OrganizationStatusClient,
+  orgId: string,
+): Promise<string | null> {
+  const cleanOrgId = typeof orgId === "string" ? orgId.trim() : "";
+  if (!cleanOrgId) return null;
+  const { data, error } = await supabaseAdmin
+    .from("organizations")
+    .select("status")
+    .eq("id", cleanOrgId)
+    .maybeSingle();
+  const status = (data && typeof data === "object" && "status" in data)
+    ? (data as { status?: unknown }).status
+    : null;
+  if (error || typeof status !== "string") return null;
+  return status.trim().toLowerCase();
 }
 
 export function parseAndValidateSmtpPort(raw: unknown): number | null {

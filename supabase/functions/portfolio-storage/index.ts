@@ -9,6 +9,7 @@ import {
   buildIntegrationCorsHeaders,
   decryptSecretGcm,
   encryptSecretGcm,
+  fetchOrganizationStatus,
   isAuthorizedShopCaller,
   isOriginAllowed,
   isSafeOrgId,
@@ -176,13 +177,15 @@ serve(async (req: Request) => {
   }
   const orgId = typeof callerProfile.org_id === "string" ? callerProfile.org_id.trim() : "";
   const role = typeof callerProfile.role === "string" ? callerProfile.role.trim().toLowerCase() : "";
+  const orgStatus = await fetchOrganizationStatus(supabaseAdmin, orgId);
   const allowedShop = isAuthorizedShopCaller(
     callerProfile,
     orgId,
     ["admin", "artist", "member", "staff"],
+    orgStatus,
   );
   if (!isSafeOrgId(orgId) || role === "su" || !allowedShop) {
-    return safeJsonResponse(403, { error: "Shop membership required for portfolio storage." }, corsHeaders);
+    return safeJsonResponse(403, { error: "Active shop membership required for portfolio storage." }, corsHeaders);
   }
   const isAdmin = role === "admin";
 

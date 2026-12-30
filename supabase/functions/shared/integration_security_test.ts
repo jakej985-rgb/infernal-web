@@ -4,6 +4,7 @@ import {
   decryptSecretGcm,
   encodeGoogleContactPath,
   encryptSecretGcm,
+  fetchOrganizationStatus,
   isAllowedRedirectUrl,
   isAuthorizedShopCaller,
   isBlockedIpAddress,
@@ -76,13 +77,37 @@ Deno.test("verifyWebhookRequest fails closed when unset and rejects missing/wron
   assertEquals((await verifyWebhookRequest(okReq, TEST_WEBHOOK_SECRET)).ok, true);
 });
 
-Deno.test("isAuthorizedShopCaller denies deleted, su, cross-org, and non-admin callers", () => {
-  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a"), true);
-  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "artist", is_deleted: false }, "org-a"), false);
-  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "su", is_deleted: false }, "org-a"), false);
-  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: true }, "org-a"), false);
-  assertEquals(isAuthorizedShopCaller({ org_id: "org-b", role: "admin", is_deleted: false }, "org-a"), false);
-  assertEquals(isAuthorizedShopCaller(null, "org-a"), false);
+Deno.test("isAuthorizedShopCaller denies deleted, su, cross-org, non-admin, and inactive-org callers", async () => {
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a", ["admin"], "active"), true);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: " Admin ", is_deleted: false }, "org-a", ["admin"], "ACTIVE"), true);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a", ["admin"], "suspended"), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a", ["admin"], "pending_delete"), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a", ["admin"], null), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: false }, "org-a", ["admin"], ""), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "artist", is_deleted: false }, "org-a", ["admin"], "active"), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "SU", is_deleted: false }, "org-a", ["su", "admin"], "active"), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-a", role: "admin", is_deleted: true }, "org-a", ["admin"], "active"), false);
+  assertEquals(isAuthorizedShopCaller({ org_id: "org-b", role: "admin", is_deleted: false }, "org-a", ["admin"], "active"), false);
+  assertEquals(isAuthorizedShopCaller(null, "org-a", ["admin"], "active"), false);
+
+  const mockAdmin = (status: string | null, error: unknown = null) => ({
+    from: (_table: string) => ({
+      select: (_cols: string) => ({
+        eq: (_col: string, _val: string) => ({
+          maybeSingle: async () => ({
+            data: status === null ? null : { status },
+            error,
+          }),
+        }),
+      }),
+    }),
+  });
+  assertEquals(await fetchOrganizationStatus(mockAdmin("active"), "org-a"), "active");
+  assertEquals(await fetchOrganizationStatus(mockAdmin("SUSPENDED"), "org-a"), "suspended");
+  assertEquals(await fetchOrganizationStatus(mockAdmin("pending_delete"), "org-a"), "pending_delete");
+  assertEquals(await fetchOrganizationStatus(mockAdmin(null), "org-a"), null);
+  assertEquals(await fetchOrganizationStatus(mockAdmin("active", new Error("boom")), "org-a"), null);
+  assertEquals(await fetchOrganizationStatus(mockAdmin("active"), "   "), null);
 });
 
 Deno.test("SMTP port, header sanitization, email validation, and SSRF protection block internal targets", async () => {
