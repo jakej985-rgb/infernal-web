@@ -347,7 +347,15 @@ class _PortfolioItemTileState extends ConsumerState<_PortfolioItemTile> {
                         ),
                       ),
                       Text(
-                        formatByteSize(item.fileSizeBytes),
+                        [
+                          if (item.clientName != null &&
+                              item.clientName!.trim().isNotEmpty)
+                            item.clientName!.trim(),
+                          if (item.isStencil) 'Stencil',
+                          formatByteSize(item.fileSizeBytes),
+                        ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: InfernalColors.textMuted,
                           fontSize: 10,

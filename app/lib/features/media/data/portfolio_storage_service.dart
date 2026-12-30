@@ -158,11 +158,15 @@ class PortfolioStorageService {
     int limit = 100,
     int offset = 0,
     String? connectionId,
+    String? clientId,
+    String? assetType,
   }) async {
     final json = await api.invoke('list', {
       'limit': limit,
       'offset': offset,
       'connectionId': ?connectionId,
+      'clientId': ?clientId,
+      'assetType': ?assetType,
     });
     final raw = json['items'];
     if (raw is! List) return const [];
@@ -177,11 +181,16 @@ class PortfolioStorageService {
     required String filename,
     String? title,
     String? connectionId,
+    String? clientId,
+    String assetType = 'portfolio',
   }) async {
     final json = await api.invoke('upload', {
       'filename': filename,
       if (title != null && title.trim().isNotEmpty) 'title': title.trim(),
       'connectionId': ?connectionId,
+      if (clientId != null && clientId.trim().isNotEmpty)
+        'clientId': clientId.trim(),
+      'assetType': assetType == 'stencil' ? 'stencil' : 'portfolio',
       'dataBase64': base64Encode(bytes),
     });
     return PortfolioItem.fromJson(json['item'] as Map<String, dynamic>);
