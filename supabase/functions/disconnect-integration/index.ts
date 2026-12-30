@@ -93,6 +93,8 @@ serve(async (req: Request) => {
         google_connected: false,
         google_email: null,
         google_scopes: null,
+        google_calendar_name: null,
+        google_contact_group_name: null,
         smtp_connected: false,
         smtp_host: null,
         smtp_port: 587,
