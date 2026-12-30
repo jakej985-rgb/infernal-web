@@ -10,6 +10,7 @@ import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../data/platform_admin_providers.dart';
 import 'platform_shop_detail_page.dart';
+import 'widgets/global_org_cap_dialog.dart';
 
 enum _ShopSort {
   newestFirst('Newest first'),
@@ -74,7 +75,7 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
   Future<void> _editGlobalOrgCap(int? currentCap) async {
     final result = await showDialog<({bool cleared, int? cap})>(
       context: context,
-      builder: (_) => _GlobalOrgCapDialog(currentCap: currentCap),
+      builder: (_) => GlobalOrgCapDialog(currentCap: currentCap),
     );
     if (result == null || !mounted) return;
     final parsed = result.cleared ? null : result.cap;
@@ -306,80 +307,6 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _GlobalOrgCapDialog extends StatefulWidget {
-  const _GlobalOrgCapDialog({required this.currentCap});
-
-  final int? currentCap;
-
-  @override
-  State<_GlobalOrgCapDialog> createState() => _GlobalOrgCapDialogState();
-}
-
-class _GlobalOrgCapDialogState extends State<_GlobalOrgCapDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = TextEditingController(
-      text: widget.currentCap != null ? '${widget.currentCap}' : '',
-    );
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: InfernalColors.surface,
-      title: const Text('GLOBAL ACTIVE ORG CAP'),
-      content: Form(
-        key: _formKey,
-        child: TextFormField(
-          key: const ValueKey('global-org-cap-input'),
-          controller: _ctrl,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Max total active orgs (blank = unlimited)',
-          ),
-          validator: (v) {
-            final raw = (v ?? '').trim();
-            if (raw.isEmpty) return null;
-            final parsed = int.tryParse(raw);
-            if (parsed == null || parsed < 0) {
-              return 'Enter a whole number >= 0 or leave blank.';
-            }
-            return null;
-          },
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('CANCEL'),
-        ),
-        ElevatedButton(
-          key: const ValueKey('global-org-cap-save'),
-          onPressed: () {
-            if (!_formKey.currentState!.validate()) return;
-            final raw = _ctrl.text.trim();
-            Navigator.pop(context, (
-              cleared: raw.isEmpty,
-              cap: raw.isEmpty ? null : int.parse(raw),
-            ));
-          },
-          child: const Text('SAVE'),
-        ),
-      ],
     );
   }
 }

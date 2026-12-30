@@ -13,6 +13,7 @@ import '../../spots/domain/spot_models.dart';
 import '../data/platform_admin_providers.dart';
 import '../data/storage_admin_providers.dart';
 import 'platform_shop_user_actions.dart';
+import 'widgets/edit_spot_caps_dialog.dart';
 import 'widgets/shop_storage_usage_section.dart';
 
 /// Detail page for one shop, shown to platform admins (role su). It lists the
@@ -179,7 +180,7 @@ class _PlatformShopDetailPageState
   Future<void> _editSpotCaps() async {
     final result = await showDialog<({int maxSubShops, int maxContractors})>(
       context: context,
-      builder: (_) => _EditSpotCapsDialog(
+      builder: (_) => EditSpotCapsDialog(
         initialSubShops: _shop.maxSubShops,
         initialContractors: _shop.maxContractors,
       ),
@@ -1451,93 +1452,6 @@ class _SpotHierarchySection extends StatelessWidget {
           ),
         ],
       ),
-    );
-  }
-}
-
-class _EditSpotCapsDialog extends StatefulWidget {
-  const _EditSpotCapsDialog({
-    required this.initialSubShops,
-    required this.initialContractors,
-  });
-
-  final int initialSubShops;
-  final int initialContractors;
-
-  @override
-  State<_EditSpotCapsDialog> createState() => _EditSpotCapsDialogState();
-}
-
-class _EditSpotCapsDialogState extends State<_EditSpotCapsDialog> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _subCtrl;
-  late final TextEditingController _conCtrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _subCtrl = TextEditingController(text: '${widget.initialSubShops}');
-    _conCtrl = TextEditingController(text: '${widget.initialContractors}');
-  }
-
-  @override
-  void dispose() {
-    _subCtrl.dispose();
-    _conCtrl.dispose();
-    super.dispose();
-  }
-
-  String? _validateNonNeg(String? v) {
-    final parsed = int.tryParse((v ?? '').trim());
-    if (parsed == null || parsed < 0) return 'Enter a whole number >= 0';
-    return null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      backgroundColor: InfernalColors.surface,
-      title: const Text('EDIT CHILD SPOT CAPS'),
-      content: Form(
-        key: _formKey,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              key: const ValueKey('cap-sub-shops-input'),
-              controller: _subCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Max sub-shops'),
-              validator: _validateNonNeg,
-            ),
-            const SizedBox(height: InfernalSpacing.sm),
-            TextFormField(
-              key: const ValueKey('cap-contractors-input'),
-              controller: _conCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Max contractors'),
-              validator: _validateNonNeg,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('CANCEL'),
-        ),
-        ElevatedButton(
-          key: const ValueKey('cap-save-button'),
-          onPressed: () {
-            if (!_formKey.currentState!.validate()) return;
-            Navigator.pop(context, (
-              maxSubShops: int.parse(_subCtrl.text.trim()),
-              maxContractors: int.parse(_conCtrl.text.trim()),
-            ));
-          },
-          child: const Text('SAVE'),
-        ),
-      ],
     );
   }
 }
