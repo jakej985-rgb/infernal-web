@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:infernal_ink_steel/features/settings/presentation/integrations_page.dart';
 import 'package:infernal_ink_steel/shared/core/services/integration_service.dart';
 import 'package:infernal_ink_steel/shared/data/org_provider.dart';
@@ -58,6 +59,33 @@ void main() {
     expect(config.google.scopes, isEmpty);
     expect(config.google.calendarName, 'Alex Booth');
     expect(config.google.contactGroupName, 'Alex Booth Label');
+  });
+
+  test('formatFunctionError extracts clean details.error and redacts URLs', () {
+    expect(
+      IntegrationService.formatFunctionError(
+        FunctionException(
+          status: 403,
+          details: {'error': 'Google People API access denied.'},
+        ),
+      ),
+      'Google People API access denied.',
+    );
+    expect(
+      IntegrationService.formatFunctionError(
+        FunctionException(
+          status: 502,
+          reasonPhrase: 'Bad Gateway',
+        ),
+      ),
+      'Bad Gateway (HTTP 502)',
+    );
+    expect(
+      IntegrationService.formatFunctionError(
+        Exception('Failed with https://example.com?token=secret123'),
+      ),
+      isNot(contains('secret123')),
+    );
   });
 
   test('isValidGoogleAuthUrl enforces https://accounts.google.com', () {

@@ -134,7 +134,20 @@ serve(async (req: Request) => {
 
     return safeJsonResponse(200, { contacts, contactGroupName: group.groupName }, corsHeaders);
   } catch (error) {
-    console.error("get-google-contacts failed:", error instanceof Error ? error.name : "unknown_error");
+    const code = error instanceof Error && /^people_api_\d{3}$/.test(error.message)
+      ? error.message
+      : (error instanceof Error ? error.name : "unknown_error");
+    console.error("get-google-contacts failed:", code);
+    if (code === "people_api_403") {
+      return safeJsonResponse(
+        403,
+        {
+          error:
+            "Google People API access denied. Enable People API in Google Cloud Console and verify Contacts permissions.",
+        },
+        corsHeaders,
+      );
+    }
     return safeJsonResponse(500, { error: "Failed to load Google contacts." }, corsHeaders);
   }
 });
