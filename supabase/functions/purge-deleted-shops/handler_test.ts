@@ -1,8 +1,19 @@
 import { assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { handlePurgeDeletedShops } from "./handler.ts";
-import type { PurgeDeps, PurgeDueOrg, PurgeRpcResponse } from "./handler.ts";
+import {
+  computeAuthRetryBackoffMs,
+  handlePurgeDeletedShops,
+  isAuthUserNotFoundError,
+  sanitizeAuthDeleteError,
+} from "./handler.ts";
+import type {
+  PendingAuthDeletion,
+  PurgeDeps,
+  PurgeDueOrg,
+  PurgeRpcResponse,
+} from "./handler.ts";
 
 const SECRET = "test-internal-secret-with-plenty-of-entropy-0123456789";
+const NOW = "2026-12-28T00:00:00.000Z";
 
 function makeReq(options: {
   method?: string;
@@ -29,15 +40,30 @@ function makeReq(options: {
   });
 }
 
+interface RecordedFailure {
+  userId: string;
+  orgId: string;
+  attempts: number;
+  lastError: string;
+  nextAttemptAtIso: string;
+}
+
 function makeDeps(
   dueOrgs: PurgeDueOrg[],
   rpcMap: Record<string, { data: PurgeRpcResponse | null; error: unknown }>,
   deletedUsers: string[],
   envSecret: string | null = SECRET,
+  options: {
+    dueRetries?: PendingAuthDeletion[];
+    deleteErrorByUser?: Record<string, unknown>;
+    clearedQueue?: string[];
+    recordedFailures?: RecordedFailure[];
+    logs?: string[];
+  } = {},
 ): PurgeDeps {
   return {
     getEnv: (name) => (name === "INTERNAL_WEBHOOK_SECRET" ? (envSecret ?? undefined) : undefined),
-    nowIso: () => "2026-12-28T00:00:00.000Z",
+    nowIso: () => NOW,
     listDueOrgs: async () => ({ data: dueOrgs, error: null }),
     countOrgData: async () => ({
       mediaCount: 0,
@@ -49,10 +75,29 @@ function makeDeps(
     purgeOrgAtomic: async (orgId) =>
       rpcMap[orgId] ?? { data: { status: "not_found", org_id: orgId }, error: null },
     deleteAuthUser: async (uid) => {
-      deletedUsers.push(uid);
+      const err = options.deleteErrorByUser?.[uid] ?? null;
+      if (!err) deletedUsers.push(uid);
+      return { error: err };
+    },
+    countPendingAuthDeletions: async () => ({
+      count: options.dueRetries?.length ?? 0,
+      error: null,
+    }),
+    listDueAuthUserDeletions: async () => ({
+      data: options.dueRetries ?? [],
+      error: null,
+    }),
+    markAuthUserDeleted: async (uid) => {
+      options.clearedQueue?.push(uid);
       return { error: null };
     },
-    logError: () => {},
+    recordAuthUserDeleteFailure: async (userId, orgId, attempts, lastError, nextAttemptAtIso) => {
+      options.recordedFailures?.push({ userId, orgId, attempts, lastError, nextAttemptAtIso });
+      return { error: null };
+    },
+    logError: (msg) => {
+      options.logs?.push(msg);
+    },
   };
 }
 
@@ -68,8 +113,10 @@ Deno.test("purge-deleted-shops rejects non-POST, missing/wrong secret, and unset
   assertEquals((await handlePurgeDeletedShops(makeReq(), unsetDeps)).status, 401);
 });
 
-Deno.test("purge-deleted-shops defaults to dryRun=true and skips ADMIN org", async () => {
+Deno.test("purge-deleted-shops defaults to dryRun=true, skips ADMIN org, and reports pending retries without mutating", async () => {
   const deleted: string[] = [];
+  const cleared: string[] = [];
+  const failures: RecordedFailure[] = [];
   let rpcCalls = 0;
   const deps: PurgeDeps = {
     ...makeDeps(
@@ -79,6 +126,12 @@ Deno.test("purge-deleted-shops defaults to dryRun=true and skips ADMIN org", asy
       ],
       {},
       deleted,
+      SECRET,
+      {
+        dueRetries: [{ user_id: "orphan-1", org_id: "shop-old", attempts: 2 }],
+        clearedQueue: cleared,
+        recordedFailures: failures,
+      },
     ),
     purgeOrgAtomic: async () => {
       rpcCalls += 1;
@@ -91,14 +144,18 @@ Deno.test("purge-deleted-shops defaults to dryRun=true and skips ADMIN org", asy
   const body = await res.json();
   assertEquals(body.dryRun, true);
   assertEquals(body.processed, 1);
+  assertEquals(body.pendingAuthUserRetries, 1);
   assertEquals(body.results[0].orgId, "shop-due");
   assertEquals(body.results[0].action, "would_purge");
   assertEquals(rpcCalls, 0);
   assertEquals(deleted.length, 0);
+  assertEquals(cleared.length, 0);
+  assertEquals(failures.length, 0);
 });
 
-Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns purged", async () => {
+Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns purged and clears queue", async () => {
   const deleted: string[] = [];
+  const cleared: string[] = [];
   const deps = makeDeps(
     [
       { id: "ADMIN", scheduled_delete_at: "2026-01-01T00:00:00Z" },
@@ -122,13 +179,17 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
       },
     },
     deleted,
+    SECRET,
+    { clearedQueue: cleared },
   );
 
   const res = await handlePurgeDeletedShops(makeReq({ body: { dryRun: false } }), deps);
   assertEquals(res.status, 200);
   const body = await res.json();
   assertEquals(body.processed, 5);
+  assertEquals(body.retriedAuthUsers, 0);
   assertEquals(deleted, ["u1", "u2"]);
+  assertEquals(cleared, ["u1", "u2"]);
 
   const byOrg = new Map<string, Record<string, unknown>>(
     body.results.map((r: Record<string, unknown>) => [String(r.orgId), r]),
@@ -140,6 +201,84 @@ Deno.test("purge-deleted-shops deletes auth users ONLY when atomic RPC returns p
   assertEquals(byOrg.get("shop-ok")?.action, "purged");
   assertEquals(byOrg.get("shop-ok")?.deletedAuthUsers, 2);
   assertEquals(byOrg.get("shop-ok")?.portfolioRowsRemoved, 3);
+});
+
+Deno.test("purge-deleted-shops records retry backoff on Auth failure and drains durable retries cleanly", async () => {
+  const deleted: string[] = [];
+  const cleared: string[] = [];
+  const failures: RecordedFailure[] = [];
+  const deps = makeDeps(
+    [{ id: "shop-fresh", scheduled_delete_at: "2026-01-01T00:00:00Z" }],
+    {
+      "shop-fresh": {
+        data: { status: "purged", portfolio_rows_removed: 0, auth_user_ids: ["u-fail", "u-ok"] },
+        error: null,
+      },
+    },
+    deleted,
+    SECRET,
+    {
+      deleteErrorByUser: {
+        "u-fail": { status: 503, message: "secret-email@example.com unavailable" },
+        "retry-404": { status: 404, code: "user_not_found", message: "User not found" },
+        "retry-fail": { status: 500, message: "internal timeout" },
+      },
+      dueRetries: [
+        { user_id: "u-fail", org_id: "shop-fresh", attempts: 0 }, // skipped: already attempted this run
+        { user_id: "retry-ok", org_id: "shop-old", attempts: 1 },
+        { user_id: "retry-404", org_id: "shop-old", attempts: 2 },
+        { user_id: "retry-fail", org_id: "shop-old", attempts: 2 },
+      ],
+      clearedQueue: cleared,
+      recordedFailures: failures,
+    },
+  );
+
+  const res = await handlePurgeDeletedShops(makeReq({ body: { dryRun: false } }), deps);
+  assertEquals(res.status, 200);
+  const body = await res.json();
+
+  assertEquals(body.results[0].deletedAuthUsers, 1);
+  assertEquals(body.results[0].failedAuthUsers, 1);
+  assertEquals(body.retriedAuthUsers, 3);
+  assertEquals(body.retrySucceeded, 2);
+  assertEquals(body.retryFailed, 1);
+  assertEquals(deleted, ["u-ok", "retry-ok"]);
+  assertEquals(cleared, ["u-ok", "retry-ok", "retry-404"]);
+
+  assertEquals(failures.length, 2);
+  // First failure: attempt 1 -> +5m backoff, sanitized error (no email/PII leaked)
+  assertEquals(failures[0], {
+    userId: "u-fail",
+    orgId: "shop-fresh",
+    attempts: 1,
+    lastError: "auth_delete_status_503",
+    nextAttemptAtIso: "2026-12-28T00:05:00.000Z",
+  });
+  // Continued retry failure: attempt 3 -> +20m backoff
+  assertEquals(failures[1], {
+    userId: "retry-fail",
+    orgId: "shop-old",
+    attempts: 3,
+    lastError: "auth_delete_status_500",
+    nextAttemptAtIso: "2026-12-28T00:20:00.000Z",
+  });
+});
+
+Deno.test("purge-deleted-shops retry helper edge cases", () => {
+  assertEquals(computeAuthRetryBackoffMs(1), 5 * 60 * 1000);
+  assertEquals(computeAuthRetryBackoffMs(2), 10 * 60 * 1000);
+  assertEquals(computeAuthRetryBackoffMs(3), 20 * 60 * 1000);
+  assertEquals(computeAuthRetryBackoffMs(50), 24 * 60 * 60 * 1000);
+
+  assertEquals(isAuthUserNotFoundError({ status: 404 }), true);
+  assertEquals(isAuthUserNotFoundError({ code: "user_not_found" }), true);
+  assertEquals(isAuthUserNotFoundError({ message: "Auth user not found" }), true);
+  assertEquals(isAuthUserNotFoundError({ status: 500 }), false);
+
+  assertEquals(sanitizeAuthDeleteError({ status: 502 }), "auth_delete_status_502");
+  assertEquals(sanitizeAuthDeleteError({ code: "Rate Limit!" }), "auth_delete_rate_limit_");
+  assertEquals(sanitizeAuthDeleteError(new Error("alice@shop.com failed")), "auth_delete_failed");
 });
 
 Deno.test("purge-deleted-shops duplicate invocation is safe", async () => {
