@@ -191,6 +191,27 @@ class IntegrationService {
 
   String get _orgId => _ref.read(orgIdProvider);
 
+  /// Formats Edge Function errors cleanly without leaking raw SDK wrappers
+  /// or sensitive URLs/query strings.
+  static String formatFunctionError(Object error) {
+    if (error is sb.FunctionException) {
+      final details = error.details;
+      if (details is Map) {
+        final msg = details['error'];
+        if (msg is String && msg.trim().isNotEmpty) {
+          return redactSensitiveUrls(msg.trim());
+        }
+      }
+      final reason = error.reasonPhrase;
+      if (reason != null && reason.trim().isNotEmpty) {
+        return redactSensitiveUrls('${reason.trim()} (HTTP ${error.status})');
+      }
+      return 'Request failed (HTTP ${error.status}).';
+    }
+    final cleaned = error.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+    return redactSensitiveUrls(cleaned);
+  }
+
   /// Validates that an OAuth authorization URL returned by the backend points
   /// strictly to Google's HTTPS OAuth endpoint.
   static bool isValidGoogleAuthUrl(String url) {
@@ -333,7 +354,7 @@ class IntegrationService {
         'password': password,
       });
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 
@@ -353,7 +374,7 @@ class IntegrationService {
         'password': password,
       });
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 
@@ -396,9 +417,9 @@ class IntegrationService {
       if (e.status == 503) {
         throw const GoogleOAuthNotConfiguredException();
       }
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 
@@ -414,7 +435,7 @@ class IntegrationService {
         'orgId': _orgId,
       });
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 
@@ -437,7 +458,7 @@ class IntegrationService {
           .map((item) => GoogleContact.fromJson(Map<String, dynamic>.from(item)))
           .toList();
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 
@@ -457,7 +478,7 @@ class IntegrationService {
       }
       return {};
     } catch (e) {
-      throw Exception(redactSensitiveUrls(e.toString()));
+      throw Exception(formatFunctionError(e));
     }
   }
 }
