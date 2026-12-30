@@ -37,6 +37,7 @@ import '../features/documents/presentation/document_form_page.dart';
 import '../features/documents/presentation/document_details_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/settings/presentation/integrations_page.dart';
+import '../features/spots/presentation/public_spot_page.dart';
 import '../features/admin/presentation/user_list_page.dart';
 import '../features/admin/presentation/user_form_page.dart';
 import '../features/admin/presentation/system_status_page.dart';
@@ -55,6 +56,7 @@ abstract final class AppRoutes {
   static const String registerClaim = '/register/claim';
   static const String resetPassword = '/reset-password';
   static const String shopInactive = '/shop-inactive';
+  static const String publicSpot = '/s/:slug';
   static const String adminRequests = '/admin/requests';
   static const String adminShops = '/admin/shops';
   static const String platformAdmins = '/admin/platform-admins';
@@ -163,6 +165,15 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.shopInactive,
         name: 'shopInactive',
         builder: (context, state) => const ShopInactivePage(),
+      ),
+
+      // Public read-only studio / sub-shop / contractor storefront (outside shell)
+      GoRoute(
+        path: AppRoutes.publicSpot,
+        name: 'publicSpot',
+        builder: (context, state) => PublicSpotPage(
+          slug: state.pathParameters['slug'] ?? '',
+        ),
       ),
 
       // Main app shell with navigation
@@ -418,9 +429,16 @@ final routerProvider = Provider<GoRouter>((ref) {
           state.uri.path.startsWith('/register/claim');
       final isResetPasswordRoute =
           state.matchedLocation == AppRoutes.resetPassword;
+      final isPublicSpotRoute =
+          state.matchedLocation == '/s' ||
+          state.matchedLocation.startsWith('/s/') ||
+          state.uri.path.startsWith('/s/');
 
       debugPrint('ROUTER REDIRECT: matchedLocation=${state.matchedLocation}, path=${state.uri.path}, isLoggedIn=$isLoggedIn, isRegisterClaimRoute=$isRegisterClaimRoute');
 
+      if (isPublicSpotRoute) {
+        return null;
+      }
       if (isRecovery) {
         return isResetPasswordRoute ? null : AppRoutes.resetPassword;
       }
