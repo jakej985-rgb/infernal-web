@@ -899,7 +899,7 @@ class _GoogleContactsPreviewDialogState
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '$e';
+        _error = IntegrationService.formatFunctionError(e);
         _loading = false;
       });
     }
