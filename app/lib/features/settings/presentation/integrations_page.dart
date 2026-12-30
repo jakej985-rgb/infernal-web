@@ -4,6 +4,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/core/services/integration_service.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/url_launcher_helper.dart';
 import 'portfolio_storage_section.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
@@ -23,6 +24,9 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   bool _isTesting = false;
   bool _isSaving = false;
   bool _isDisconnecting = false;
+  bool _isConnectingGoogle = false;
+  bool _isSyncingAppointments = false;
+  bool _googleNotConfigured = false;
   bool _showSmtpForm = false;
 
 
@@ -107,6 +111,91 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
+  }
+
+  Future<void> _connectGoogle() async {
+    setState(() {
+      _isConnectingGoogle = true;
+      _googleNotConfigured = false;
+    });
+    try {
+      final authUrl = await ref
+          .read(integrationServiceProvider)
+          .startGoogleOAuth(redirectUrl: getCurrentUrl());
+      openUrl(authUrl);
+    } on GoogleOAuthNotConfiguredException catch (e) {
+      if (mounted) {
+        setState(() => _googleNotConfigured = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: InfernalColors.gold,
+            content: Text(
+              e.message,
+              style: const TextStyle(color: Colors.black),
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: InfernalColors.error,
+            content: Text('Could not start Google Workspace connection: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isConnectingGoogle = false);
+    }
+  }
+
+  Future<void> _syncAllAppointments() async {
+    setState(() => _isSyncingAppointments = true);
+    try {
+      final result = await ref
+          .read(integrationServiceProvider)
+          .syncAllAppointments();
+      if (!mounted) return;
+      final synced = result['synced'] as num? ?? 0;
+      final failed = result['failed'] as num? ?? 0;
+      final calendarName = result['calendarName'] as String? ?? '';
+      final target = calendarName.isNotEmpty ? ' to $calendarName' : '';
+      final suffix = failed > 0 ? ' ($failed failed)' : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor:
+              failed > 0 ? InfernalColors.gold : InfernalColors.success,
+          content: Text(
+            'Synced $synced appointment${synced == 1 ? '' : 's'}$target$suffix.',
+            style: TextStyle(
+              color: failed > 0 ? Colors.black : Colors.white,
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: InfernalColors.error,
+            content: Text('Appointment sync failed: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncingAppointments = false);
+    }
+  }
+
+  Future<void> _openGoogleContactsPreview(String contactGroupName) async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _GoogleContactsPreviewDialog(
+        service: ref.read(integrationServiceProvider),
+        contactGroupName: contactGroupName,
+      ),
+    );
   }
 
   Future<void> _disconnect() async {
@@ -216,20 +305,24 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
 
   Widget _buildGateways(IntegrationConfig config) {
     final activeType = config.type;
+    final googleActive = activeType == 'google' || config.google.connected;
+    final activeServices = _parseGoogleServices(config.google.scopes);
 
     return Column(
       children: [
-        // 1. Google connection (coming soon, not set up yet)
+        // 1. Google Workspace (Gmail, Calendar & Contacts)
         NeonPlate(
-          color: InfernalColors.gold,
+          color: googleActive ? InfernalColors.success : InfernalColors.gold,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.mail_outline,
-                    color: InfernalColors.gold,
+                    color: googleActive
+                        ? InfernalColors.success
+                        : InfernalColors.gold,
                     size: 32,
                   ),
                   const SizedBox(width: InfernalSpacing.md),
@@ -238,7 +331,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'GOOGLE',
+                          'GOOGLE WORKSPACE',
                           style: TextStyle(
                             color: InfernalColors.textPrimary,
                             fontWeight: FontWeight.bold,
@@ -248,46 +341,267 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Gmail sending and Google account connection',
+                          'Gmail sending, Calendar & Contacts sync',
                           style: TextStyle(color: InfernalColors.textMuted, fontSize: 11),
                         ),
                       ],
                     ),
                   ),
-                  const Text(
-                    'COMING SOON',
-                    style: TextStyle(
-                      color: InfernalColors.gold,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1,
+                  if (googleActive)
+                    const Icon(
+                      Icons.check_circle,
+                      color: InfernalColors.success,
+                      size: 20,
                     ),
-                  ),
                 ],
               ),
               const SizedBox(height: InfernalSpacing.md),
               const Divider(color: InfernalColors.border, height: 1),
               const SizedBox(height: InfernalSpacing.md),
-              const Text(
-                'Google connection is not set up yet. This option is coming soon.',
-                style: TextStyle(color: InfernalColors.textSecondary, fontSize: 12, height: 1.4),
-              ),
-              const SizedBox(height: InfernalSpacing.md),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: InfernalColors.border, width: 0.5),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                  ),
-                  icon: const Icon(Icons.hourglass_empty, color: InfernalColors.textMuted, size: 16),
-                  label: const Text(
-                    'NOT SET UP YET',
-                    style: TextStyle(color: InfernalColors.textMuted, fontSize: 11, letterSpacing: 1.5),
-                  ),
-                  onPressed: null,
+              if (googleActive) ...[
+                _buildGatewayInfo(
+                  'Account',
+                  config.google.email.isNotEmpty
+                      ? config.google.email
+                      : 'Connected',
                 ),
-              ),
+                _buildGatewayInfo(
+                  'Calendar',
+                  config.google.calendarName.isNotEmpty
+                      ? config.google.calendarName
+                      : 'Auto-created on first sync',
+                ),
+                _buildGatewayInfo(
+                  'Contacts Label',
+                  config.google.contactGroupName.isNotEmpty
+                      ? config.google.contactGroupName
+                      : 'Auto-created on first sync',
+                ),
+                if (activeServices.isNotEmpty) ...[
+                  const SizedBox(height: InfernalSpacing.xs),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: activeServices
+                        .map(
+                          (svc) => Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: InfernalColors.success.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: InfernalColors.success.withValues(alpha: 0.4),
+                                width: 0.5,
+                              ),
+                            ),
+                            child: Text(
+                              svc,
+                              style: const TextStyle(
+                                color: InfernalColors.success,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 1,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+                const SizedBox(height: InfernalSpacing.md),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('google-sync-appointments-button'),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(
+                        color: InfernalColors.success,
+                        width: 0.5,
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: _isSyncingAppointments
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: InfernalColors.textPrimary,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.event_repeat,
+                            color: InfernalColors.textPrimary,
+                            size: 16,
+                          ),
+                    label: const Text(
+                      'SYNC ALL APPOINTMENTS',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    onPressed:
+                        _isSyncingAppointments || _isDisconnecting
+                            ? null
+                            : _syncAllAppointments,
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('google-contacts-preview-button'),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(
+                        color: InfernalColors.gold,
+                        width: 0.5,
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: const Icon(
+                      Icons.contacts_outlined,
+                      color: InfernalColors.textPrimary,
+                      size: 16,
+                    ),
+                    label: const Text(
+                      'VIEW GOOGLE CONTACTS',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    onPressed: _isDisconnecting
+                        ? null
+                        : () => _openGoogleContactsPreview(
+                              config.google.contactGroupName,
+                            ),
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.sm),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    key: const ValueKey('google-disconnect-button'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: InfernalColors.error.withValues(alpha: 0.1),
+                      side: const BorderSide(
+                        color: InfernalColors.error,
+                        width: 0.5,
+                      ),
+                    ),
+                    icon: _isDisconnecting
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: InfernalColors.textPrimary,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.link_off,
+                            color: InfernalColors.error,
+                            size: 16,
+                          ),
+                    label: const Text(
+                      'SEVER GOOGLE GATEWAY',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    onPressed: _isDisconnecting ? null : _disconnect,
+                  ),
+                ),
+              ] else ...[
+                const Text(
+                  'Connect your Google account for Gmail sending, a dedicated shop Calendar (<Client> — <Type>), and a dedicated Google Contacts label.',
+                  style: TextStyle(
+                    color: InfernalColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.4,
+                  ),
+                ),
+                if (activeType == 'smtp') ...[
+                  const SizedBox(height: InfernalSpacing.sm),
+                  const Text(
+                    'Connecting Google will replace your active SMTP gateway for outbound email.',
+                    style: TextStyle(
+                      color: InfernalColors.gold,
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+                if (_googleNotConfigured) ...[
+                  const SizedBox(height: InfernalSpacing.sm),
+                  Container(
+                    key: const ValueKey('google-not-configured-banner'),
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(InfernalSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: InfernalColors.gold.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: InfernalColors.gold.withValues(alpha: 0.5),
+                        width: 0.5,
+                      ),
+                    ),
+                    child: const Text(
+                      'Google Workspace OAuth is not configured on this server yet.',
+                      style: TextStyle(
+                        color: InfernalColors.gold,
+                        fontSize: 11,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: InfernalSpacing.md),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('google-connect-button'),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(
+                        color: InfernalColors.gold,
+                        width: 0.5,
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    icon: _isConnectingGoogle
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: InfernalColors.gold,
+                            ),
+                          )
+                        : const Icon(
+                            Icons.link,
+                            color: InfernalColors.gold,
+                            size: 16,
+                          ),
+                    label: const Text(
+                      'CONNECT GOOGLE WORKSPACE',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                        letterSpacing: 1.5,
+                      ),
+                    ),
+                    onPressed: _isConnectingGoogle ? null : _connectGoogle,
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -416,6 +730,14 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     );
   }
 
+  List<String> _parseGoogleServices(List<String> scopes) {
+    final services = <String>[];
+    if (scopes.any((s) => s.contains('gmail'))) services.add('GMAIL');
+    if (scopes.any((s) => s.contains('calendar'))) services.add('CALENDAR');
+    if (scopes.any((s) => s.contains('contacts'))) services.add('CONTACTS');
+    return services;
+  }
+
   Widget _buildGatewayInfo(String label, String value) {
     return Padding(
       padding: const EdgeInsets.only(bottom: InfernalSpacing.sm),
@@ -423,7 +745,19 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: InfernalColors.textMuted, fontSize: 12)),
-          Text(value, style: const TextStyle(color: InfernalColors.textPrimary, fontSize: 12, fontWeight: FontWeight.bold)),
+          const SizedBox(width: InfernalSpacing.md),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: InfernalColors.textPrimary,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -517,6 +851,189 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
           )
         ],
       ),
+    );
+  }
+}
+
+class _GoogleContactsPreviewDialog extends StatefulWidget {
+  final IntegrationService service;
+  final String contactGroupName;
+
+  const _GoogleContactsPreviewDialog({
+    required this.service,
+    required this.contactGroupName,
+  });
+
+  @override
+  State<_GoogleContactsPreviewDialog> createState() =>
+      _GoogleContactsPreviewDialogState();
+}
+
+class _GoogleContactsPreviewDialogState
+    extends State<_GoogleContactsPreviewDialog> {
+  bool _shopGroupOnly = true;
+  bool _loading = true;
+  String? _error;
+  List<GoogleContact> _contacts = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await widget.service.getGoogleContacts(
+        shopGroupOnly: _shopGroupOnly,
+      );
+      if (!mounted) return;
+      setState(() {
+        _contacts = results;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$e';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labelName = widget.contactGroupName.isNotEmpty
+        ? widget.contactGroupName
+        : 'Shop Label';
+
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'GOOGLE CONTACTS',
+        style: TextStyle(
+          color: InfernalColors.gold,
+          fontWeight: FontWeight.bold,
+          letterSpacing: 2,
+          fontSize: 15,
+        ),
+      ),
+      content: SizedBox(
+        width: 420,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile(
+              key: const ValueKey('google-contacts-shop-only-switch'),
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: InfernalColors.gold,
+              title: const Text(
+                'Shop label only',
+                style: TextStyle(color: InfernalColors.textPrimary, fontSize: 13),
+              ),
+              subtitle: Text(
+                'Show only contacts labeled "$labelName".',
+                style: const TextStyle(color: InfernalColors.textMuted, fontSize: 11),
+              ),
+              value: _shopGroupOnly,
+              onChanged: (next) {
+                setState(() => _shopGroupOnly = next);
+                _load();
+              },
+            ),
+            const Divider(color: InfernalColors.border, height: 1),
+            const SizedBox(height: InfernalSpacing.sm),
+            SizedBox(
+              height: 240,
+              child: _loading
+                  ? const Center(
+                      child: CircularProgressIndicator(
+                        color: InfernalColors.gold,
+                      ),
+                    )
+                  : _error != null
+                      ? Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Failed to load contacts: $_error',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: InfernalColors.error,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(height: InfernalSpacing.sm),
+                              TextButton(
+                                onPressed: _load,
+                                child: const Text('RETRY'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : _contacts.isEmpty
+                          ? Center(
+                              child: Text(
+                                _shopGroupOnly
+                                    ? 'No contacts found under "$labelName".'
+                                    : 'No Google contacts found.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: InfernalColors.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              itemCount: _contacts.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                color: InfernalColors.border,
+                                height: 1,
+                              ),
+                              itemBuilder: (_, idx) {
+                                final c = _contacts[idx];
+                                final subtitleParts = [
+                                  if (c.email.isNotEmpty) c.email,
+                                  if (c.phone.isNotEmpty) c.phone,
+                                ];
+                                return ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                    c.name.isNotEmpty ? c.name : '(Unnamed)',
+                                    style: const TextStyle(
+                                      color: InfernalColors.textPrimary,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  subtitle: subtitleParts.isNotEmpty
+                                      ? Text(
+                                          subtitleParts.join(' · '),
+                                          style: const TextStyle(
+                                            color: InfernalColors.textMuted,
+                                            fontSize: 11,
+                                          ),
+                                        )
+                                      : null,
+                                );
+                              },
+                            ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CLOSE'),
+        ),
+      ],
     );
   }
 }

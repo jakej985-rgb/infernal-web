@@ -17,6 +17,8 @@ const List<String> kIntegrationSettingsPublicColumns = [
   'google_connected',
   'google_email',
   'google_scopes',
+  'google_calendar_name',
+  'google_contact_group_name',
   'smtp_connected',
   'smtp_host',
   'smtp_port',
@@ -38,15 +40,30 @@ typedef IntegrationSettingsChangeSubscriber =
       void Function() onChange,
     );
 
+class GoogleOAuthNotConfiguredException implements Exception {
+  final String message;
+  const GoogleOAuthNotConfiguredException([
+    this.message =
+        'Google Workspace OAuth is not configured on this server yet.',
+  ]);
+
+  @override
+  String toString() => message;
+}
+
 class GoogleIntegrationStatus {
   final bool connected;
   final String email;
   final List<String> scopes;
+  final String calendarName;
+  final String contactGroupName;
 
   GoogleIntegrationStatus({
     this.connected = false,
     this.email = '',
     this.scopes = const [],
+    this.calendarName = '',
+    this.contactGroupName = '',
   });
 
   factory GoogleIntegrationStatus.fromJson(Map<String, dynamic> json) {
@@ -54,6 +71,8 @@ class GoogleIntegrationStatus {
       connected: json['connected'] as bool? ?? false,
       email: json['email'] as String? ?? '',
       scopes: List<String>.from(json['scopes'] ?? const []),
+      calendarName: json['calendarName'] as String? ?? '',
+      contactGroupName: json['contactGroupName'] as String? ?? '',
     );
   }
 }
@@ -145,15 +164,40 @@ class IntegrationService {
   final Ref _ref;
   final IntegrationSettingsFetcher? _fetchConfig;
   final IntegrationSettingsChangeSubscriber? _subscribeChanges;
+  final Future<String> Function(String orgId, String redirectUrl)?
+  _startGoogleOAuthFn;
+  final Future<Map<String, dynamic>> Function(String orgId)?
+  _syncAllAppointmentsFn;
+  final Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
+  _getGoogleContactsFn;
+  final Future<void> Function(String orgId)? _disconnectFn;
 
   IntegrationService(
     this._ref, {
     IntegrationSettingsFetcher? fetchConfig,
     IntegrationSettingsChangeSubscriber? subscribeChanges,
+    Future<String> Function(String orgId, String redirectUrl)?
+    startGoogleOAuthFn,
+    Future<Map<String, dynamic>> Function(String orgId)? syncAllAppointmentsFn,
+    Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
+    getGoogleContactsFn,
+    Future<void> Function(String orgId)? disconnectFn,
   }) : _fetchConfig = fetchConfig,
-       _subscribeChanges = subscribeChanges;
+       _subscribeChanges = subscribeChanges,
+       _startGoogleOAuthFn = startGoogleOAuthFn,
+       _syncAllAppointmentsFn = syncAllAppointmentsFn,
+       _getGoogleContactsFn = getGoogleContactsFn,
+       _disconnectFn = disconnectFn;
 
   String get _orgId => _ref.read(orgIdProvider);
+
+  /// Validates that an OAuth authorization URL returned by the backend points
+  /// strictly to Google's HTTPS OAuth endpoint.
+  static bool isValidGoogleAuthUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return false;
+    return uri.scheme == 'https' && uri.host == 'accounts.google.com';
+  }
 
   /// Maps only allowlisted non-secret columns into [IntegrationConfig],
   /// ignoring any unexpected keys (such as legacy `smtp_password`).
@@ -167,6 +211,8 @@ class IntegrationService {
         'scopes': rawScopes is List
             ? List<String>.from(rawScopes)
             : const <String>[],
+        'calendarName': row['google_calendar_name'],
+        'contactGroupName': row['google_contact_group_name'],
       },
       'smtp': {
         'connected': row['smtp_connected'],
@@ -311,7 +357,57 @@ class IntegrationService {
     }
   }
 
+  Future<String> startGoogleOAuth({required String redirectUrl}) async {
+    final custom = _startGoogleOAuthFn;
+    if (custom != null) {
+      final url = await custom(_orgId, redirectUrl);
+      if (!isValidGoogleAuthUrl(url)) {
+        throw Exception('Received an invalid Google authorization URL.');
+      }
+      return url;
+    }
+
+    try {
+      final client = sb.Supabase.instance.client;
+      final res = await client.functions.invoke('auth-google', body: {
+        'orgId': _orgId,
+        'redirectUrl': redirectUrl,
+      });
+      final data = res.data;
+      if (res.status == 503) {
+        throw const GoogleOAuthNotConfiguredException();
+      }
+      if (res.status >= 400 || data is! Map) {
+        final msg = data is Map ? data['error'] : null;
+        throw Exception(
+          msg is String && msg.isNotEmpty
+              ? msg
+              : 'Could not start Google Workspace OAuth.',
+        );
+      }
+      final authUrl = data['authUrl'];
+      if (authUrl is! String || !isValidGoogleAuthUrl(authUrl)) {
+        throw Exception('Received an invalid Google authorization URL.');
+      }
+      return authUrl;
+    } on GoogleOAuthNotConfiguredException {
+      rethrow;
+    } on sb.FunctionException catch (e) {
+      if (e.status == 503) {
+        throw const GoogleOAuthNotConfiguredException();
+      }
+      throw Exception(redactSensitiveUrls(e.toString()));
+    } catch (e) {
+      throw Exception(redactSensitiveUrls(e.toString()));
+    }
+  }
+
   Future<void> disconnectIntegration() async {
+    final custom = _disconnectFn;
+    if (custom != null) {
+      await custom(_orgId);
+      return;
+    }
     try {
       final client = sb.Supabase.instance.client;
       await client.functions.invoke('disconnect-integration', body: {
@@ -322,11 +418,18 @@ class IntegrationService {
     }
   }
 
-  Future<List<GoogleContact>> getGoogleContacts() async {
+  Future<List<GoogleContact>> getGoogleContacts({
+    bool shopGroupOnly = false,
+  }) async {
+    final custom = _getGoogleContactsFn;
+    if (custom != null) {
+      return custom(_orgId, shopGroupOnly);
+    }
     try {
       final client = sb.Supabase.instance.client;
       final response = await client.functions.invoke('get-google-contacts', body: {
         'orgId': _orgId,
+        'shopGroupOnly': shopGroupOnly,
       });
       final dynamic responseData = response.data;
       final List data = responseData != null && responseData is Map ? (responseData['contacts'] ?? []) : [];
@@ -339,6 +442,10 @@ class IntegrationService {
   }
 
   Future<Map<String, dynamic>> syncAllAppointments() async {
+    final custom = _syncAllAppointmentsFn;
+    if (custom != null) {
+      return custom(_orgId);
+    }
     try {
       final client = sb.Supabase.instance.client;
       final response = await client.functions.invoke('sync-all-appointments', body: {
