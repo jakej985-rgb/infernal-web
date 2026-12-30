@@ -105,3 +105,12 @@ jobs:
           done
           echo "Failed to create a release after retries." >&2
           exit 1
+
+      - name: Prune superseded nightly releases (main only)
+        if: github.event.workflow_run.head_branch == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEEP_STABLE_VERSIONS: '5'
+        run: |
+          git fetch --tags --force -q
+          node scripts/prune_nightly_releases.mjs --apply --keep-stable="$KEEP_STABLE_VERSIONS"

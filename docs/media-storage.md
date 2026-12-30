@@ -2008,6 +2008,7 @@ Manual dashboard steps (A1 bucket creation is complete; A2 and A3 are not):
   {
     "AllowedOrigins": [
       "https://infernal-web-git-nightly-m3tal-creates.vercel.app",
+      "https://infernal-web-git-rc-m3tal-creates.vercel.app",
       "http://localhost:3000"
     ],
     "AllowedMethods": ["PUT", "GET", "HEAD"],

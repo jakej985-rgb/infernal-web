@@ -1,7 +1,11 @@
 // Microsoft OneDrive portfolio adapter using Graph `Files.ReadWrite.AppFolder`.
 // Keeps 100% of portfolio files inside the shop's own OneDrive app folder.
 
-import { extensionForContentType } from "./security.ts";
+import {
+  buildPortfolioFileName,
+  buildPortfolioFolderSegments,
+  extensionForContentType,
+} from "./security.ts";
 import { PortfolioAdapterError } from "./types.ts";
 import type {
   ExternalPortfolioProvider,
@@ -136,9 +140,22 @@ export class OneDrivePortfolioAdapter implements ExternalPortfolioProvider {
     const token = await this.accessToken();
     const ext = extensionForContentType(input.contentType);
     const folder = (this.config.folderName || input.orgId).replace(/[^A-Za-z0-9_-]/g, "_");
-    const path = `${folder}/${input.id}.${ext}`;
+    const segments = buildPortfolioFolderSegments({
+      clientId: input.clientId,
+      clientName: input.clientName,
+      assetType: input.assetType,
+    });
+    const fileName = buildPortfolioFileName({
+      id: input.id,
+      clientId: input.clientId,
+      clientName: input.clientName,
+      title: input.title,
+      uploadDate: input.uploadDate,
+      ext,
+    });
+    const encodedPath = [folder, ...segments, fileName].map(encodeURIComponent).join("/");
     const res = await this.fetchFn(
-      `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodeURIComponent(path)}:/content`,
+      `https://graph.microsoft.com/v1.0/me/drive/special/approot:/${encodedPath}:/content`,
       {
         method: "PUT",
         headers: {

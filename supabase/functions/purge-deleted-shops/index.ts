@@ -1,13 +1,14 @@
 // Edge Function: purge-deleted-shops
 // Scheduled purge runner for shops past their 30-day scheduled_delete_at window (Issue #147).
 // Protected by INTERNAL_WEBHOOK_SECRET (constant-time check).
-// Uses atomic service_role-only RPC `purge_due_organization(p_org_id)`.
+// Uses atomic service_role-only RPC `purge_due_organization(p_org_id)` and drains
+// durable retries from `pending_auth_user_deletions` (Migration 56).
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { safeJsonResponse } from "../shared/integration_security.ts";
 import { handlePurgeDeletedShops } from "./handler.ts";
-import type { PurgeRpcResponse } from "./handler.ts";
+import type { PendingAuthDeletion, PurgeRpcResponse } from "./handler.ts";
 
 serve(async (req: Request) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -53,6 +54,46 @@ serve(async (req: Request) => {
     },
     deleteAuthUser: async (userId) => {
       const { error } = await supabaseAdmin.auth.admin.deleteUser(userId);
+      return { error };
+    },
+    countPendingAuthDeletions: async (nowIso) => {
+      const { count, error } = await supabaseAdmin
+        .from("pending_auth_user_deletions")
+        .select("user_id", { count: "exact", head: true })
+        .lte("next_attempt_at", nowIso);
+      return { count: count ?? 0, error };
+    },
+    listDueAuthUserDeletions: async (nowIso, limit) => {
+      const { data, error } = await supabaseAdmin
+        .from("pending_auth_user_deletions")
+        .select("user_id, org_id, attempts, next_attempt_at")
+        .lte("next_attempt_at", nowIso)
+        .order("next_attempt_at", { ascending: true })
+        .order("created_at", { ascending: true })
+        .limit(limit);
+      return { data: (data as PendingAuthDeletion[] | null) ?? null, error };
+    },
+    markAuthUserDeleted: async (userId) => {
+      const { error } = await supabaseAdmin
+        .from("pending_auth_user_deletions")
+        .delete()
+        .eq("user_id", userId);
+      return { error };
+    },
+    recordAuthUserDeleteFailure: async (userId, orgId, attempts, lastError, nextAttemptAtIso) => {
+      const { error } = await supabaseAdmin
+        .from("pending_auth_user_deletions")
+        .upsert(
+          {
+            user_id: userId,
+            org_id: orgId,
+            attempts,
+            last_error: lastError,
+            next_attempt_at: nextAttemptAtIso,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_id" },
+        );
       return { error };
     },
     logError: (msg) => console.error(msg),
