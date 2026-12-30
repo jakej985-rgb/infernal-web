@@ -98,6 +98,11 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
     final statusAsync = ref.watch(mediaStorageStatusProvider);
     final mediaAsync = ref.watch(mediaListProvider(_filter));
     final filter = _filter;
+    final portfolioStatus = ref.watch(portfolioStatusProvider).asData?.value;
+    final portfolioItems = ref.watch(portfolioItemsProvider).asData?.value;
+    final hasExternalMatches = (portfolioStatus?.connected ?? false) &&
+        portfolioItems != null &&
+        filterExternalPortfolioItems(portfolioItems, filter).isNotEmpty;
 
     // Refresh the gallery and usage numbers when queued uploads finish or
     // reservations are added/released.
@@ -171,10 +176,8 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
               onChanged: (value) => setState(() => _filter = value),
             ),
             const SizedBox(height: InfernalSpacing.md),
-            if (filter == null || filter == MediaCategory.portfolio) ...[
-              const PortfolioGallerySection(),
-              const SizedBox(height: InfernalSpacing.md),
-            ],
+            PortfolioGallerySection(filter: filter),
+            const SizedBox(height: InfernalSpacing.md),
             mediaAsync.when(
               loading: () => const Padding(
                 padding: EdgeInsets.symmetric(vertical: InfernalSpacing.xl),
@@ -218,6 +221,9 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
                   mediaListProvider(_filter).notifier,
                 );
                 if (items.isEmpty) {
+                  if (hasExternalMatches) {
+                    return const SizedBox.shrink();
+                  }
                   return NeonPlate(
                     color: InfernalColors.arcane,
                     child: Column(

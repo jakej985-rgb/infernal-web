@@ -5,12 +5,30 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/byte_size_format.dart';
 import '../data/portfolio_storage_service.dart';
+import '../domain/media_models.dart';
 import '../domain/portfolio_models.dart';
 
+/// Filters external drive items to match the active gallery category chip.
+List<PortfolioItem> filterExternalPortfolioItems(
+  List<PortfolioItem> items,
+  MediaCategory? filter,
+) {
+  if (filter == null) return items;
+  if (filter == MediaCategory.portfolio) {
+    return items.where((item) => !item.isStencil).toList();
+  }
+  if (filter == MediaCategory.appointmentImage) {
+    return items.where((item) => item.isStencil).toList();
+  }
+  return const [];
+}
+
 /// Displays external portfolio storage usage (per drive & total) plus all
-/// portfolio images stored across the shop's connected external providers.
+/// portfolio and stencil images stored across the shop's connected external providers.
 class PortfolioGallerySection extends ConsumerStatefulWidget {
-  const PortfolioGallerySection({super.key});
+  const PortfolioGallerySection({super.key, this.filter});
+
+  final MediaCategory? filter;
 
   @override
   ConsumerState<PortfolioGallerySection> createState() =>
@@ -42,11 +60,16 @@ class _PortfolioGallerySectionState
       data: (status) {
         if (!status.connected) return const SizedBox.shrink();
         final itemsAsync = ref.watch(portfolioItemsProvider);
+        final isStencilFilter = widget.filter == MediaCategory.appointmentImage;
+        final showTracker = widget.filter == null ||
+            widget.filter == MediaCategory.portfolio;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildStorageTracker(status),
-            const SizedBox(height: InfernalSpacing.md),
+            if (showTracker) ...[
+              _buildStorageTracker(status),
+              const SizedBox(height: InfernalSpacing.md),
+            ],
             itemsAsync.when(
               loading: () => const Padding(
                 padding: EdgeInsets.symmetric(vertical: InfernalSpacing.md),
@@ -60,7 +83,11 @@ class _PortfolioGallerySectionState
                 ),
               ),
               data: (items) {
-                if (items.isEmpty) {
+                final visible = filterExternalPortfolioItems(items, widget.filter);
+                if (visible.isEmpty) {
+                  if (isStencilFilter || items.isNotEmpty) {
+                    return const SizedBox.shrink();
+                  }
                   return NeonPlate(
                     color: InfernalColors.arcane,
                     child: Column(
@@ -92,12 +119,13 @@ class _PortfolioGallerySectionState
                     ),
                   );
                 }
+                final sectionTitle = isStencilFilter ? 'STENCILS' : 'PORTFOLIO';
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'PORTFOLIO · ${items.length} '
-                      '${items.length == 1 ? 'ITEM' : 'ITEMS'} · '
+                      '$sectionTitle · ${visible.length} '
+                      '${visible.length == 1 ? 'ITEM' : 'ITEMS'} · '
                       '${status.totals.connectedCount} '
                       '${status.totals.connectedCount == 1 ? 'DRIVE' : 'DRIVES'}',
                       style: const TextStyle(
@@ -111,7 +139,7 @@ class _PortfolioGallerySectionState
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      itemCount: items.length,
+                      itemCount: visible.length,
                       gridDelegate:
                           const SliverGridDelegateWithMaxCrossAxisExtent(
                             maxCrossAxisExtent: 220,
@@ -120,7 +148,7 @@ class _PortfolioGallerySectionState
                             childAspectRatio: 0.9,
                           ),
                       itemBuilder: (context, index) =>
-                          _PortfolioItemTile(item: items[index]),
+                          _PortfolioItemTile(item: visible[index]),
                     ),
                   ],
                 );
