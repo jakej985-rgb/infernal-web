@@ -71,6 +71,38 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
     }
   }
 
+  Future<void> _editGlobalOrgCap(int? currentCap) async {
+    final result = await showDialog<({bool cleared, int? cap})>(
+      context: context,
+      builder: (_) => _GlobalOrgCapDialog(currentCap: currentCap),
+    );
+    if (result == null || !mounted) return;
+    final parsed = result.cleared ? null : result.cap;
+    try {
+      await ref.read(platformShopActionsProvider).updateGlobalOrgCap(parsed);
+      if (!mounted) return;
+      ref.invalidate(platformGlobalOrgCapProvider);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text(
+            parsed == null
+                ? 'Global active org cap cleared (unlimited).'
+                : 'Global active org cap set to $parsed.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.error,
+          content: Text('Could not update global cap: $e'),
+        ),
+      );
+    }
+  }
+
   Future<void> _openShop(PlatformShop shop) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -130,6 +162,7 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
     }
 
     final shopsAsync = ref.watch(platformShopsProvider);
+    final globalCapAsync = ref.watch(platformGlobalOrgCapProvider);
     final statsByShop = <String, AsyncValue<PlatformShopDbStats>>{};
     if (_sort != _ShopSort.newestFirst) {
       for (final shop in shopsAsync.value ?? const <PlatformShop>[]) {
@@ -180,6 +213,14 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
           final orderedShops = _orderedShops(filteredShops, statsByShop);
           return Column(
             children: [
+              globalCapAsync.when(
+                data: (cap) => _GlobalOrgCapBar(
+                  cap: cap,
+                  onEdit: () => _editGlobalOrgCap(cap),
+                ),
+                loading: () => const SizedBox.shrink(),
+                error: (_, _) => const SizedBox.shrink(),
+              ),
               _ShopFilterBar(
                 filter: _statusFilter,
                 onFilterChanged: (value) =>
@@ -263,6 +304,133 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlobalOrgCapDialog extends StatefulWidget {
+  const _GlobalOrgCapDialog({required this.currentCap});
+
+  final int? currentCap;
+
+  @override
+  State<_GlobalOrgCapDialog> createState() => _GlobalOrgCapDialogState();
+}
+
+class _GlobalOrgCapDialogState extends State<_GlobalOrgCapDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(
+      text: widget.currentCap != null ? '${widget.currentCap}' : '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text('GLOBAL ACTIVE ORG CAP'),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          key: const ValueKey('global-org-cap-input'),
+          controller: _ctrl,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Max total active orgs (blank = unlimited)',
+          ),
+          validator: (v) {
+            final raw = (v ?? '').trim();
+            if (raw.isEmpty) return null;
+            final parsed = int.tryParse(raw);
+            if (parsed == null || parsed < 0) {
+              return 'Enter a whole number >= 0 or leave blank.';
+            }
+            return null;
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('global-org-cap-save'),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            final raw = _ctrl.text.trim();
+            Navigator.pop(context, (
+              cleared: raw.isEmpty,
+              cap: raw.isEmpty ? null : int.parse(raw),
+            ));
+          },
+          child: const Text('SAVE'),
+        ),
+      ],
+    );
+  }
+}
+
+class _GlobalOrgCapBar extends StatelessWidget {
+  const _GlobalOrgCapBar({required this.cap, required this.onEdit});
+
+  final int? cap;
+  final VoidCallback onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        InfernalSpacing.md,
+        0,
+      ),
+      child: NeonPlate(
+        key: const ValueKey('global-org-cap-card'),
+        color: InfernalColors.arcane,
+        padding: const EdgeInsets.symmetric(
+          horizontal: InfernalSpacing.md,
+          vertical: InfernalSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              Icons.shield_outlined,
+              size: 18,
+              color: InfernalColors.arcane,
+            ),
+            const SizedBox(width: InfernalSpacing.sm),
+            Expanded(
+              child: Text(
+                cap == null
+                    ? 'Global active org cap: Unlimited'
+                    : 'Global active org cap: $cap total active orgs',
+                style: const TextStyle(
+                  color: InfernalColors.textPrimary,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+            TextButton(
+              key: const ValueKey('global-org-cap-edit'),
+              onPressed: onEdit,
+              child: const Text('EDIT CAP'),
+            ),
+          ],
         ),
       ),
     );
@@ -426,6 +594,30 @@ class _ShopCard extends ConsumerWidget {
                         ),
                       ),
                     ),
+                    if (shop.isChildSpot)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: InfernalColors.arcane.withValues(alpha: 0.16),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: InfernalColors.arcane),
+                          ),
+                          child: Text(
+                            '${shop.typeLabel} · ${shop.parentOrgId}',
+                            style: const TextStyle(
+                              color: InfernalColors.arcane,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (shop.isSuspended || shop.isPendingDelete)
                       Container(
                         padding: const EdgeInsets.symmetric(
