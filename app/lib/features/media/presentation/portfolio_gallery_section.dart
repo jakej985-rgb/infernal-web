@@ -96,7 +96,9 @@ class _PortfolioGallerySectionState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'PORTFOLIO · ${status.totals.connectedCount} '
+                      'PORTFOLIO · ${items.length} '
+                      '${items.length == 1 ? 'ITEM' : 'ITEMS'} · '
+                      '${status.totals.connectedCount} '
                       '${status.totals.connectedCount == 1 ? 'DRIVE' : 'DRIVES'}',
                       style: const TextStyle(
                         color: InfernalColors.arcane,
@@ -273,6 +275,20 @@ class _PortfolioItemTileState extends ConsumerState<_PortfolioItemTile> {
     ref.invalidate(portfolioStatusProvider);
   }
 
+  Future<void> _openViewer() async {
+    final item = widget.item;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => _PortfolioViewerDialog(
+        item: item,
+        onDelete: () {
+          Navigator.of(ctx).pop();
+          _confirmDelete();
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -285,101 +301,287 @@ class _PortfolioItemTileState extends ConsumerState<_PortfolioItemTile> {
         border: Border.all(color: InfernalColors.border),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                bytesAsync.when(
-                  loading: () =>
-                      const Center(child: CircularProgressIndicator()),
-                  error: (_, _) => const Center(
-                    child: Icon(
-                      Icons.broken_image_outlined,
-                      color: InfernalColors.textMuted,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('portfolio-tile-tap-${item.id}'),
+          onTap: _openViewer,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    bytesAsync.when(
+                      loading: () =>
+                          const Center(child: CircularProgressIndicator()),
+                      error: (_, _) => const Center(
+                        child: Icon(
+                          Icons.broken_image_outlined,
+                          color: InfernalColors.textMuted,
+                        ),
+                      ),
+                      data: (bytes) => Image.memory(bytes, fit: BoxFit.cover),
                     ),
-                  ),
-                  data: (bytes) => Image.memory(bytes, fit: BoxFit.cover),
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: InfernalColors.background.withValues(alpha: 0.8),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.providerType.label,
+                          style: const TextStyle(
+                            color: InfernalColors.textPrimary,
+                            fontSize: 9,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                Positioned(
-                  top: 6,
-                  left: 6,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: InfernalColors.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            [
+                              if (item.clientName != null &&
+                                  item.clientName!.trim().isNotEmpty)
+                                item.clientName!.trim(),
+                              if (item.isStencil) 'Stencil',
+                              formatByteSize(item.fileSizeBytes),
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: InfernalColors.textMuted,
+                              fontSize: 10,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: InfernalColors.background.withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(6),
+                    IconButton(
+                      key: ValueKey('portfolio-delete-${item.id}'),
+                      tooltip: 'Delete portfolio image',
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                        color: InfernalColors.error,
+                      ),
+                      onPressed: _confirmDelete,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
                     ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PortfolioViewerDialog extends ConsumerWidget {
+  const _PortfolioViewerDialog({
+    required this.item,
+    required this.onDelete,
+  });
+
+  final PortfolioItem item;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bytesAsync = ref.watch(portfolioImageBytesProvider(item.id));
+    final clientLabel = (item.clientName != null && item.clientName!.trim().isNotEmpty)
+        ? item.clientName!.trim()
+        : 'General (no client)';
+    final typeLabel = item.isStencil ? 'Stencil' : 'Portfolio';
+
+    return Dialog(
+      key: ValueKey('portfolio-viewer-${item.id}'),
+      backgroundColor: InfernalColors.surface,
+      insetPadding: const EdgeInsets.all(InfernalSpacing.md),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: InfernalColors.border),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 760),
+        child: Padding(
+          padding: const EdgeInsets.all(InfernalSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
                     child: Text(
-                      item.providerType.label,
+                      item.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         color: InfernalColors.textPrimary,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w600,
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('portfolio-viewer-close'),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close, color: InfernalColors.textSecondary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: InfernalSpacing.sm),
+              Flexible(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    color: InfernalColors.background,
+                    constraints: const BoxConstraints(minHeight: 220),
+                    child: bytesAsync.when(
+                      loading: () => const Center(child: CircularProgressIndicator()),
+                      error: (e, _) => Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(InfernalSpacing.md),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.broken_image_outlined,
+                                color: InfernalColors.error,
+                                size: 36,
+                              ),
+                              const SizedBox(height: InfernalSpacing.xs),
+                              Text(
+                                'Could not load full image: $e',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: InfernalColors.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      data: (bytes) => InteractiveViewer(
+                        minScale: 0.5,
+                        maxScale: 4.0,
+                        child: Center(
+                          child: Image.memory(bytes, fit: BoxFit.contain),
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: InfernalColors.textPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        [
-                          if (item.clientName != null &&
-                              item.clientName!.trim().isNotEmpty)
-                            item.clientName!.trim(),
-                          if (item.isStencil) 'Stencil',
-                          formatByteSize(item.fileSizeBytes),
-                        ].join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: InfernalColors.textMuted,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              Wrap(
+                spacing: InfernalSpacing.sm,
+                runSpacing: InfernalSpacing.xs,
+                children: [
+                  _ViewerMetaChip(label: 'Provider', value: item.providerType.label),
+                  _ViewerMetaChip(label: 'Type', value: typeLabel),
+                  _ViewerMetaChip(label: 'Client', value: clientLabel),
+                  _ViewerMetaChip(label: 'Size', value: formatByteSize(item.fileSizeBytes)),
+                ],
+              ),
+              const SizedBox(height: InfernalSpacing.xs),
+              Text(
+                '${item.originalFilename} · ${item.contentType}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: InfernalColors.textMuted,
+                  fontSize: 11,
                 ),
-                IconButton(
-                  key: ValueKey('portfolio-delete-${item.id}'),
-                  tooltip: 'Delete portfolio image',
-                  icon: const Icon(
-                    Icons.delete_outline,
-                    size: 18,
-                    color: InfernalColors.error,
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton.icon(
+                    key: const ValueKey('portfolio-viewer-delete'),
+                    onPressed: onDelete,
+                    icon: const Icon(
+                      Icons.delete_outline,
+                      size: 18,
+                      color: InfernalColors.error,
+                    ),
+                    label: const Text(
+                      'DELETE',
+                      style: TextStyle(color: InfernalColors.error),
+                    ),
                   ),
-                  onPressed: _confirmDelete,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-              ],
-            ),
+                  const SizedBox(width: InfernalSpacing.sm),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('CLOSE'),
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ViewerMetaChip extends StatelessWidget {
+  const _ViewerMetaChip({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: InfernalColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: InfernalColors.border),
+      ),
+      child: Text(
+        '$label: $value',
+        style: const TextStyle(
+          color: InfernalColors.textSecondary,
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+        ),
       ),
     );
   }
