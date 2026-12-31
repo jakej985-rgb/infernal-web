@@ -40,36 +40,47 @@ class StorefrontSettingsPage extends ConsumerWidget {
         backgroundColor: InfernalColors.surface,
         elevation: 0,
       ),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(InfernalSpacing.lg),
-        children: [
-          const NeonDivider(blurRadius: 10, thickness: 0.5),
-          const SizedBox(height: InfernalSpacing.md),
-          const Text(
-            'Publish a read-only public page for your shop, sub-shop, or booth.',
-            style: TextStyle(
-              color: InfernalColors.textSecondary,
-              fontSize: 13,
-              height: 1.4,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const NeonDivider(blurRadius: 10, thickness: 0.5),
+                const SizedBox(height: InfernalSpacing.md),
+                const Text(
+                  'Publish a read-only public page for your shop, sub-shop, '
+                  'or booth.',
+                  style: TextStyle(
+                    color: InfernalColors.textSecondary,
+                    fontSize: 13,
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: InfernalSpacing.lg),
+                if (canEdit)
+                  const PublicSpotEditorSection()
+                else
+                  const NeonPlate(
+                    color: InfernalColors.arcane,
+                    child: Text(
+                      'Only active shop, sub-shop, or contractor admins can '
+                      'edit a public storefront page.',
+                      style: TextStyle(
+                        color: InfernalColors.textSecondary,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 100),
+              ],
             ),
           ),
-          const SizedBox(height: InfernalSpacing.lg),
-          if (canEdit)
-            const PublicSpotEditorSection()
-          else
-            const NeonPlate(
-              color: InfernalColors.arcane,
-              child: Text(
-                'Only active shop, sub-shop, or contractor admins can edit a public storefront page.',
-                style: TextStyle(
-                  color: InfernalColors.textSecondary,
-                  fontSize: 13,
-                  height: 1.4,
-                ),
-              ),
-            ),
-          const SizedBox(height: 100),
-        ],
+        ),
       ),
     );
   }
