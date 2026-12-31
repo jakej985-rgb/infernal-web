@@ -114,7 +114,7 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
           style: const TextStyle(letterSpacing: 2),
         ),
         backgroundColor: InfernalColors.surface,
-        centerTitle: true,
+        centerTitle: false,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(InfernalSpacing.lg),
