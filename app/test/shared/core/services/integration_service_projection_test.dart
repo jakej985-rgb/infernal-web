@@ -526,7 +526,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('COMMUNICATION GATEWAYS'), findsOneWidget);
+    expect(find.text('INTEGRATIONS'), findsOneWidget);
     expect(find.textContaining('smtp.shop-a.invalid'), findsOneWidget);
   });
 

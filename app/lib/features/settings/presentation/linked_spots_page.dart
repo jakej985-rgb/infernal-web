@@ -40,38 +40,37 @@ class LinkedSpotsPage extends ConsumerWidget {
         backgroundColor: InfernalColors.surface,
         elevation: 0,
       ),
-      body: ListView(
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(InfernalSpacing.lg),
-        children: [
-          const NeonDivider(blurRadius: 10, thickness: 0.5),
-          const SizedBox(height: InfernalSpacing.md),
-          const Text(
-            'View sub-shops and independent contractors linked to your studio. '
-            'Each keeps isolated clients, documents, ID scans, and external '
-            'drives.',
-            style: TextStyle(
-              color: InfernalColors.textSecondary,
-              fontSize: 13,
-              height: 1.4,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const NeonDivider(blurRadius: 10, thickness: 0.5),
+                const SizedBox(height: InfernalSpacing.lg),
+                if (canView)
+                  const LinkedSpotsSection()
+                else
+                  const NeonPlate(
+                    color: InfernalColors.arcane,
+                    child: Text(
+                      'Only active shop admins can view linked sub-shops and '
+                      'independent contractors.',
+                      style: TextStyle(
+                        color: InfernalColors.textSecondary,
+                        fontSize: 13,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 100),
+              ],
             ),
           ),
-          const SizedBox(height: InfernalSpacing.lg),
-          if (canView)
-            const LinkedSpotsSection()
-          else
-            const NeonPlate(
-              color: InfernalColors.arcane,
-              child: Text(
-                'Only active shop admins can view linked sub-shops and independent contractors.',
-                style: TextStyle(
-                  color: InfernalColors.textSecondary,
-                  fontSize: 13,
-                  height: 1.4,
-                ),
-              ),
-            ),
-          const SizedBox(height: 100),
-        ],
+        ),
       ),
     );
   }
