@@ -131,3 +131,7 @@ verify_jwt = true
 # INTERNAL_WEBHOOK_SECRET (constant-time check, 401 if unset/invalid).
 [functions.purge-deleted-shops]
 verify_jwt = false
+
+# Bulk push of active shop clients to Google Contacts shop label.
+[functions.sync-all-contacts]
+verify_jwt = true
