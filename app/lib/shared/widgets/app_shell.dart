@@ -327,12 +327,16 @@ class _NavigationRail extends ConsumerWidget {
             child: IntrinsicHeight(
               child: NavigationRail(
                 backgroundColor: InfernalColors.surface,
+                minWidth: 96,
+                useIndicator: true,
+                indicatorColor: InfernalColors.blood.withValues(alpha: 0.18),
                 selectedIndex: _selectedIndex(),
                 onDestinationSelected: (index) => _navigate(context, index),
                 labelType: NavigationRailLabelType.all,
                 leading: Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: InfernalSpacing.lg,
+                    horizontal: InfernalSpacing.xs,
                   ),
                   child: Column(
                     children: [
@@ -358,11 +362,20 @@ class _NavigationRail extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: InfernalSpacing.sm),
-                      Text(
-                        appTitle,
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: InfernalColors.textMuted,
-                          letterSpacing: 2,
+                      SizedBox(
+                        width: 84,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            appTitle,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: InfernalColors.textMuted,
+                                  letterSpacing: 1.4,
+                                ),
+                          ),
                         ),
                       ),
                     ],

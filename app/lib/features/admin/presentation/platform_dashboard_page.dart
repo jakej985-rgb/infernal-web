@@ -87,7 +87,7 @@ class PlatformDashboardPage extends ConsumerWidget {
                 letterSpacing: 3,
               ),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
         leading: width < 800

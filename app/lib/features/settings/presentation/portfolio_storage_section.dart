@@ -342,54 +342,48 @@ class _PortfolioStorageSectionState
               const SizedBox(height: InfernalSpacing.md),
               if (_showS3Form)
                 _buildS3Form()
-              else ...[
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    key: const ValueKey('portfolio-configure-s3'),
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() {
-                            _s3MakeDefault = status.providers.isEmpty;
-                            _showS3Form = true;
-                          }),
-                    icon: const Icon(Icons.storage_outlined, size: 16),
-                    label: const Text('CONNECT BYO S3 / R2 BUCKET'),
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('portfolio-connect-google-drive'),
-                    onPressed: (_busy || !status.googleDriveOAuthAvailable)
-                        ? null
-                        : () => _startOAuth('google_drive'),
-                    icon: const Icon(Icons.add_to_drive_outlined, size: 16),
-                    label: Text(
-                      status.googleDriveOAuthAvailable
-                          ? 'CONNECT GOOGLE DRIVE'
-                          : 'GOOGLE DRIVE (OAUTH PENDING)',
+              else
+                Wrap(
+                  spacing: InfernalSpacing.sm,
+                  runSpacing: InfernalSpacing.sm,
+                  children: [
+                    ElevatedButton.icon(
+                      key: const ValueKey('portfolio-configure-s3'),
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                              _s3MakeDefault = status.providers.isEmpty;
+                              _showS3Form = true;
+                            }),
+                      icon: const Icon(Icons.storage_outlined, size: 16),
+                      label: const Text('CONNECT BYO S3 / R2 BUCKET'),
                     ),
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('portfolio-connect-onedrive'),
-                    onPressed: (_busy || !status.oneDriveOAuthAvailable)
-                        ? null
-                        : () => _startOAuth('onedrive'),
-                    icon: const Icon(Icons.cloud_outlined, size: 16),
-                    label: Text(
-                      status.oneDriveOAuthAvailable
-                          ? 'CONNECT MICROSOFT ONEDRIVE'
-                          : 'MICROSOFT ONEDRIVE (OAUTH PENDING)',
+                    OutlinedButton.icon(
+                      key: const ValueKey('portfolio-connect-google-drive'),
+                      onPressed: (_busy || !status.googleDriveOAuthAvailable)
+                          ? null
+                          : () => _startOAuth('google_drive'),
+                      icon: const Icon(Icons.add_to_drive_outlined, size: 16),
+                      label: Text(
+                        status.googleDriveOAuthAvailable
+                            ? 'CONNECT GOOGLE DRIVE'
+                            : 'GOOGLE DRIVE (OAUTH PENDING)',
+                      ),
                     ),
-                  ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('portfolio-connect-onedrive'),
+                      onPressed: (_busy || !status.oneDriveOAuthAvailable)
+                          ? null
+                          : () => _startOAuth('onedrive'),
+                      icon: const Icon(Icons.cloud_outlined, size: 16),
+                      label: Text(
+                        status.oneDriveOAuthAvailable
+                            ? 'CONNECT MICROSOFT ONEDRIVE'
+                            : 'MICROSOFT ONEDRIVE (OAUTH PENDING)',
+                      ),
+                    ),
+                  ],
                 ),
-              ],
             ],
           ),
         ),

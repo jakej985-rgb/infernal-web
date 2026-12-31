@@ -490,7 +490,7 @@ class _StorageManagementPageState extends ConsumerState<StorageManagementPage> {
             fontWeight: FontWeight.bold,
           ),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
         leading: MediaQuery.sizeOf(context).width < 800

@@ -33,7 +33,12 @@ final mediaStorageStatusProvider = FutureProvider.autoDispose<StorageStatus>((
   ref,
 ) {
   ref.watch(orgIdProvider);
-  return ref.watch(mediaStorageServiceProvider).storageStatus();
+  final service = ref.watch(mediaStorageServiceProvider);
+  // Keep loaded status alive briefly across widget rebuilds/route transitions
+  // so `/media` does not spam duplicate `media-storage` calls.
+  final link = ref.keepAlive();
+  ref.onDispose(link.close);
+  return service.storageStatus();
 });
 
 /// Number of media items fetched per gallery page.

@@ -310,15 +310,24 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'integrations',
-                builder: (context, state) => const IntegrationsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'integrations')
+                        : const IntegrationsPage(),
               ),
               GoRoute(
                 path: 'storefront',
-                builder: (context, state) => const StorefrontSettingsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'storefront')
+                        : const StorefrontSettingsPage(),
               ),
               GoRoute(
                 path: 'spots',
-                builder: (context, state) => const LinkedSpotsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'spots')
+                        : const LinkedSpotsPage(),
               ),
             ],
           ),

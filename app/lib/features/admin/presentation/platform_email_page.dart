@@ -212,7 +212,7 @@ class _PlatformEmailPageState extends ConsumerState<PlatformEmailPage> {
             fontSize: 16,
           ),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
         actions: [

@@ -84,7 +84,7 @@ class _PainEstimatorPageState extends State<PainEstimatorPage> {
         title: const Text('PAIN ESTIMATOR'),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
-        centerTitle: true,
+        centerTitle: false,
         elevation: 0,
       ),
       body: Column(
