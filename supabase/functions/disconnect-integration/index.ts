@@ -77,35 +77,104 @@ serve(async (req: Request) => {
       return safeJsonResponse(403, { error: "Forbidden." }, corsHeaders);
     }
 
-    const { error: secretsError } = await supabaseAdmin
-      .from("integration_secrets")
-      .delete()
-      .eq("org_id", orgId);
-    if (secretsError) {
-      throw new Error("secret_delete_failed");
+    const rawTarget = typeof body.target === "string" ? body.target.trim().toLowerCase() : "all";
+    if (rawTarget !== "all" && rawTarget !== "google" && rawTarget !== "smtp") {
+      return safeJsonResponse(400, { error: "Invalid disconnect target." }, corsHeaders);
     }
 
-    const { error: settingsError } = await supabaseAdmin
+    if (rawTarget === "all") {
+      const { error: secretsError } = await supabaseAdmin
+        .from("integration_secrets")
+        .delete()
+        .eq("org_id", orgId);
+      if (secretsError) {
+        throw new Error("secret_delete_failed");
+      }
+
+      const { error: settingsError } = await supabaseAdmin
+        .from("integration_settings")
+        .upsert({
+          org_id: orgId,
+          type: null,
+          google_connected: false,
+          google_email: null,
+          google_scopes: null,
+          google_email_enabled: false,
+          google_calendar_name: null,
+          google_contact_group_name: null,
+          smtp_connected: false,
+          smtp_host: null,
+          smtp_port: 587,
+          smtp_user: null,
+          updated_at: new Date().toISOString(),
+        });
+      if (settingsError) {
+        throw new Error("settings_reset_failed");
+      }
+      return safeJsonResponse(200, { success: true, target: "all" }, corsHeaders);
+    }
+
+    const { data: existing } = await supabaseAdmin
       .from("integration_settings")
-      .upsert({
-        org_id: orgId,
-        type: null,
-        google_connected: false,
-        google_email: null,
-        google_scopes: null,
-        google_calendar_name: null,
-        google_contact_group_name: null,
+      .select("google_connected, smtp_connected")
+      .eq("org_id", orgId)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    if (rawTarget === "google") {
+      const { error: secErr } = await supabaseAdmin
+        .from("integration_secrets")
+        .update({
+          google_access_token: null,
+          google_refresh_token: null,
+          google_expiry_date: null,
+          google_calendar_id: null,
+          google_contact_group_resource_name: null,
+          updated_at: nowIso,
+        })
+        .eq("org_id", orgId);
+      if (secErr) throw new Error("secret_update_failed");
+
+      const keepSmtp = existing?.smtp_connected === true;
+      const { error: setErr } = await supabaseAdmin
+        .from("integration_settings")
+        .update({
+          type: keepSmtp ? "smtp" : null,
+          google_connected: false,
+          google_email: null,
+          google_scopes: null,
+          google_email_enabled: false,
+          google_calendar_name: null,
+          google_contact_group_name: null,
+          updated_at: nowIso,
+        })
+        .eq("org_id", orgId);
+      if (setErr) throw new Error("settings_update_failed");
+      return safeJsonResponse(200, { success: true, target: "google" }, corsHeaders);
+    }
+
+    // rawTarget === "smtp": keep Google Calendar & Contacts intact.
+    const { error: secErr } = await supabaseAdmin
+      .from("integration_secrets")
+      .update({ smtp_password: null, updated_at: nowIso })
+      .eq("org_id", orgId);
+    if (secErr) throw new Error("secret_update_failed");
+
+    const keepGoogle = existing?.google_connected === true;
+    const { error: setErr } = await supabaseAdmin
+      .from("integration_settings")
+      .update({
+        type: keepGoogle ? "google" : null,
         smtp_connected: false,
         smtp_host: null,
         smtp_port: 587,
         smtp_user: null,
-        updated_at: new Date().toISOString(),
-      });
-    if (settingsError) {
-      throw new Error("settings_reset_failed");
-    }
+        updated_at: nowIso,
+      })
+      .eq("org_id", orgId);
+    if (setErr) throw new Error("settings_update_failed");
 
-    return safeJsonResponse(200, { success: true }, corsHeaders);
+    return safeJsonResponse(200, { success: true, target: "smtp" }, corsHeaders);
   } catch (error) {
     console.error("disconnect-integration failed:", error instanceof Error ? error.name : "unknown_error");
     return safeJsonResponse(500, { error: "Failed to disconnect integration." }, corsHeaders);
