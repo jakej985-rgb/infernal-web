@@ -64,13 +64,15 @@ class StatsOverviewPage extends ConsumerWidget {
                   _buildMetricGrid(stats),
                   const SizedBox(height: InfernalSpacing.xl),
                   if (isWide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: _buildRevenueChart(context, stats)),
-                        const SizedBox(width: InfernalSpacing.lg),
-                        Expanded(child: _buildStatusSection(context, stats)),
-                      ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _buildRevenueChart(context, stats)),
+                          const SizedBox(width: InfernalSpacing.lg),
+                          Expanded(child: _buildStatusSection(context, stats)),
+                        ],
+                      ),
                     )
                   else ...[
                     _buildRevenueChart(context, stats),

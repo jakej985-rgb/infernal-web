@@ -201,7 +201,12 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      shopNameCtrl.dispose();
+      shopIdCtrl.dispose();
+      ownerNameCtrl.dispose();
+      ownerEmailCtrl.dispose();
+    });
   }
 
   Future<void> _approve(String requestId) async {

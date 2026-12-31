@@ -288,6 +288,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        automaticallyImplyLeading: screenWidth < kSettingsDesktopBreakpoint,
         title: Text(
           UiLabels.get('settings_title', labelMode),
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
