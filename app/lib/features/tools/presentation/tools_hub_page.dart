@@ -18,11 +18,21 @@ class ToolsHubPage extends ConsumerWidget {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        title: Text(UiLabels.get('tools_title', useInfernal, customLabels)),
+        title: Text(
+          UiLabels.get('tools_title', useInfernal, customLabels),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
+          ),
+        ),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
-        centerTitle: true,
+        centerTitle: false,
         elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
         leading: MediaQuery.sizeOf(context).width < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
@@ -30,71 +40,68 @@ class ToolsHubPage extends ConsumerWidget {
               )
             : null,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(InfernalSpacing.lg),
-        child: Column(
-          children: [
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _ToolCard(
-                      title: 'Pain Estimator',
-                      subtitle: 'Foresee your suffering',
-                      icon: Icons.personal_injury,
-                      color: InfernalColors.blood,
-                      onTap: () => context.go('${AppRoutes.tools}/pain'),
-                    ),
-                  ),
-                  const SizedBox(width: InfernalSpacing.lg),
-                  Expanded(
-                    child: _ToolCard(
-                      title: 'Flash Roulette',
-                      subtitle: 'Fate chooses the ink',
-                      icon: Icons.casino,
-                      color: InfernalColors.gold,
-                      onTap: () => context.go('${AppRoutes.tools}/roulette'),
-                    ),
-                  ),
-                ],
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 1040
+              ? 4
+              : (constraints.maxWidth >= 560 ? 2 : 1);
+          final cards = [
+            _ToolCard(
+              title: 'Pain Estimator',
+              subtitle: 'Foresee your suffering',
+              icon: Icons.personal_injury,
+              color: InfernalColors.blood,
+              onTap: () => context.go('${AppRoutes.tools}/pain'),
+            ),
+            _ToolCard(
+              title: 'Flash Roulette',
+              subtitle: 'Fate chooses the ink',
+              icon: Icons.casino,
+              color: InfernalColors.gold,
+              onTap: () => context.go('${AppRoutes.tools}/roulette'),
+            ),
+            _ToolCard(
+              title: UiLabels.get(
+                'tool_inventory_title',
+                useInfernal,
+                customLabels,
+              ),
+              subtitle: UiLabels.get('tool_inventory_subtitle', useInfernal),
+              icon: Icons.inventory_2_outlined,
+              color: Colors.blue,
+              onTap: () => context.go(AppRoutes.inventory),
+            ),
+            _ToolCard(
+              title: UiLabels.get(
+                'tool_messages_title',
+                useInfernal,
+                customLabels,
+              ),
+              subtitle: UiLabels.get('tool_messages_subtitle', useInfernal),
+              icon: Icons.chat_bubble_outline,
+              color: Colors.purple,
+              onTap: () => context.go(AppRoutes.communications),
+            ),
+          ];
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(InfernalSpacing.lg),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1120),
+                child: GridView.count(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  crossAxisCount: cols,
+                  crossAxisSpacing: InfernalSpacing.md,
+                  mainAxisSpacing: InfernalSpacing.md,
+                  childAspectRatio: cols == 1 ? 2.4 : 1.25,
+                  children: cards,
+                ),
               ),
             ),
-            const SizedBox(height: InfernalSpacing.lg),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _ToolCard(
-                      title: UiLabels.get('tool_inventory_title', useInfernal, customLabels),
-                      subtitle: UiLabels.get(
-                        'tool_inventory_subtitle',
-                        useInfernal,
-                      ),
-                      icon: Icons.inventory_2_outlined,
-                      color: Colors.blue,
-                      onTap: () => context.go(AppRoutes.inventory),
-                    ),
-                  ),
-                  const SizedBox(width: InfernalSpacing.lg),
-                  Expanded(
-                    child: _ToolCard(
-                      title: UiLabels.get('tool_messages_title', useInfernal, customLabels),
-                      subtitle: UiLabels.get(
-                        'tool_messages_subtitle',
-                        useInfernal,
-                      ),
-                      icon: Icons.chat_bubble_outline,
-                      color: Colors.purple,
-                      onTap: () => context.go(AppRoutes.communications),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

@@ -55,9 +55,21 @@ class _DocumentsListPageState extends ConsumerState<DocumentsListPage> {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        title: Text(UiLabels.get('documents_title', useInfernal, customLabels)),
+        title: Text(
+          UiLabels.get('documents_title', useInfernal, customLabels),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
+          ),
+        ),
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
+        elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
         leading: MediaQuery.sizeOf(context).width < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
@@ -72,8 +84,12 @@ class _DocumentsListPageState extends ConsumerState<DocumentsListPage> {
           ),
         ],
       ),
-      body: Column(
-        children: [
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: Column(
+            children: [
           Padding(
             padding: const EdgeInsets.all(InfernalSpacing.md),
             child: Column(
@@ -217,6 +233,8 @@ class _DocumentsListPageState extends ConsumerState<DocumentsListPage> {
             ),
           ),
         ],
+          ),
+        ),
       ),
     );
   }
