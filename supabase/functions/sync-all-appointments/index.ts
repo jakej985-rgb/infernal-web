@@ -87,11 +87,13 @@ serve(async (req: Request) => {
 
     const { data: integration, error: integrationError } = await supabaseAdmin
       .from("integration_settings")
-      .select("type")
+      .select("google_connected, type")
       .eq("org_id", orgId)
       .maybeSingle();
 
-    if (integrationError || !integration || integration.type !== "google") {
+    const googleConnected = integration?.google_connected === true ||
+      integration?.type === "google";
+    if (integrationError || !integration || !googleConnected) {
       return safeJsonResponse(400, { error: "Google integration is not active." }, corsHeaders);
     }
 
