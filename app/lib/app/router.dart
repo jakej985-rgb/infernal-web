@@ -37,6 +37,8 @@ import '../features/documents/presentation/document_form_page.dart';
 import '../features/documents/presentation/document_details_page.dart';
 import '../features/settings/presentation/settings_page.dart';
 import '../features/settings/presentation/integrations_page.dart';
+import '../features/settings/presentation/storefront_settings_page.dart';
+import '../features/settings/presentation/linked_spots_page.dart';
 import '../features/spots/presentation/public_spot_page.dart';
 import '../features/admin/presentation/user_list_page.dart';
 import '../features/admin/presentation/user_form_page.dart';
@@ -71,6 +73,8 @@ abstract final class AppRoutes {
   static const String media = '/media';
   static const String settings = '/settings';
   static const String settingsIntegrations = '/settings/integrations';
+  static const String settingsStorefront = '/settings/storefront';
+  static const String settingsSpots = '/settings/spots';
   static const String adminUsers = '/admin/users';
   static const String systemStatus = '/admin/status';
   static const String stats = '/stats';
@@ -307,6 +311,14 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: 'integrations',
                 builder: (context, state) => const IntegrationsPage(),
+              ),
+              GoRoute(
+                path: 'storefront',
+                builder: (context, state) => const StorefrontSettingsPage(),
+              ),
+              GoRoute(
+                path: 'spots',
+                builder: (context, state) => const LinkedSpotsPage(),
               ),
             ],
           ),
