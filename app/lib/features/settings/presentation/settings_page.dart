@@ -13,6 +13,8 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../data/settings_provider.dart';
+import '../../spots/presentation/linked_spots_section.dart';
+import '../../spots/presentation/public_spot_editor_section.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 
 class SettingsPage extends ConsumerWidget {
@@ -123,7 +125,9 @@ class SettingsPage extends ConsumerWidget {
             ),
             _SettingsItem(
               title: isSystemAdmin ? 'Email Settings' : 'Integrations',
-              subtitle: 'SMTP sender (Google coming soon)',
+              subtitle: isSystemAdmin
+                  ? 'Platform SMTP sender settings'
+                  : 'Google Workspace, SMTP & Portfolio storage',
               icon: Icons.email_outlined,
               onTap: () => context.go(
                 isSystemAdmin
@@ -134,6 +138,12 @@ class SettingsPage extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: InfernalSpacing.lg),
+        if (!isSystemAdmin && canManageOrgSettings) ...[
+          const PublicSpotEditorSection(),
+          const SizedBox(height: InfernalSpacing.lg),
+          const LinkedSpotsSection(),
+          const SizedBox(height: InfernalSpacing.lg),
+        ],
         _SettingsSection(
           title: 'Administration',
           icon: Icons.admin_panel_settings,

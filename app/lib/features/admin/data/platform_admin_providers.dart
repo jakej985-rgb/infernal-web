@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' as sb;
 import '../../../shared/domain/enums.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../../spots/domain/spot_models.dart';
 import '../domain/shop_invite.dart';
 
 /// Data shown on the platform admin dashboard and crash reports screen.
@@ -12,6 +13,11 @@ class PlatformShop {
   final String id;
   final String name;
   final String status;
+  final String orgType;
+  final String? parentOrgId;
+  final String? slug;
+  final int maxSubShops;
+  final int maxContractors;
   final DateTime? suspendedAt;
   final String? suspendReason;
   final DateTime? deleteRequestedAt;
@@ -22,6 +28,11 @@ class PlatformShop {
     required this.id,
     required this.name,
     this.status = 'active',
+    this.orgType = 'shop',
+    this.parentOrgId,
+    this.slug,
+    this.maxSubShops = 0,
+    this.maxContractors = 0,
     this.suspendedAt,
     this.suspendReason,
     this.deleteRequestedAt,
@@ -32,6 +43,14 @@ class PlatformShop {
   bool get isActive => status == 'active';
   bool get isSuspended => status == 'suspended';
   bool get isPendingDelete => status == 'pending_delete';
+  bool get isChildSpot => parentOrgId != null && parentOrgId!.isNotEmpty;
+  bool get isStandaloneShop => orgType == 'shop' && !isChildSpot;
+
+  String get typeLabel => switch (orgType) {
+    'sub_shop' => 'SUB-SHOP',
+    'contractor' => 'CONTRACTOR',
+    _ => 'SHOP',
+  };
 
   int? get daysUntilDelete {
     final target = scheduledDeleteAt;
@@ -43,6 +62,12 @@ class PlatformShop {
 
   PlatformShop copyWith({
     String? status,
+    String? orgType,
+    String? parentOrgId,
+    bool clearParentOrgId = false,
+    String? slug,
+    int? maxSubShops,
+    int? maxContractors,
     DateTime? suspendedAt,
     bool clearSuspendedAt = false,
     String? suspendReason,
@@ -55,6 +80,11 @@ class PlatformShop {
     id: id,
     name: name,
     status: status ?? this.status,
+    orgType: orgType ?? this.orgType,
+    parentOrgId: clearParentOrgId ? null : (parentOrgId ?? this.parentOrgId),
+    slug: slug ?? this.slug,
+    maxSubShops: maxSubShops ?? this.maxSubShops,
+    maxContractors: maxContractors ?? this.maxContractors,
     suspendedAt: clearSuspendedAt ? null : (suspendedAt ?? this.suspendedAt),
     suspendReason: clearSuspendReason
         ? null
@@ -430,7 +460,8 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
   final rows = await sb.Supabase.instance.client
       .from('organizations')
       .select(
-        'id, name, status, suspended_at, suspend_reason, '
+        'id, name, status, org_type, parent_org_id, slug, '
+        'max_sub_shops, max_contractors, suspended_at, suspend_reason, '
         'delete_requested_at, scheduled_delete_at, created_at',
       )
       .order('created_at', ascending: false);
@@ -440,6 +471,11 @@ final platformShopsProvider = FutureProvider<List<PlatformShop>>((ref) async {
       id: data['id'] as String? ?? '',
       name: data['name'] as String? ?? '',
       status: data['status'] as String? ?? 'active',
+      orgType: data['org_type'] as String? ?? 'shop',
+      parentOrgId: data['parent_org_id'] as String?,
+      slug: data['slug'] as String?,
+      maxSubShops: (data['max_sub_shops'] as num?)?.toInt() ?? 0,
+      maxContractors: (data['max_contractors'] as num?)?.toInt() ?? 0,
       suspendedAt: _parseTime(data['suspended_at']),
       suspendReason: data['suspend_reason'] as String?,
       deleteRequestedAt: _parseTime(data['delete_requested_at']),
@@ -568,7 +604,97 @@ class PlatformShopActions {
       return const [];
     }
   }
+
+  /// Reads the optional global active-org safety cap (`platform_settings.max_total_active_orgs`).
+  Future<int?> fetchGlobalOrgCap() async {
+    final res = await sb.Supabase.instance.client.rpc(
+      'platform_get_global_org_cap',
+    );
+    if (res is num) return res.toInt();
+    return null;
+  }
+
+  /// Updates `platform_settings.max_total_active_orgs` (`null` = unlimited).
+  Future<int?> updateGlobalOrgCap(int? maxTotalActiveOrgs) async {
+    final res = await sb.Supabase.instance.client.rpc(
+      'platform_update_global_org_cap',
+      params: {'p_max_total_active_orgs': maxTotalActiveOrgs},
+    );
+    if (res is! Map) {
+      throw Exception('Unexpected response updating global cap.');
+    }
+    final data = Map<String, dynamic>.from(res);
+    final status = data['status'] as String? ?? 'error';
+    if (status != 'ok') {
+      throw Exception(spotRpcErrorMessage(status, data['message'] as String?));
+    }
+    final cap = data['max_total_active_orgs'];
+    return cap is num ? cap.toInt() : null;
+  }
+
+  /// Updates a parent standalone shop's `max_sub_shops` and `max_contractors` caps.
+  Future<({int maxSubShops, int maxContractors})> updateSpotCaps({
+    required String parentOrgId,
+    required int maxSubShops,
+    required int maxContractors,
+  }) async {
+    final res = await sb.Supabase.instance.client.rpc(
+      'platform_update_spot_caps',
+      params: {
+        'p_parent_org_id': parentOrgId,
+        'p_max_sub_shops': maxSubShops,
+        'p_max_contractors': maxContractors,
+      },
+    );
+    if (res is! Map) {
+      throw Exception('Unexpected response updating spot caps.');
+    }
+    final data = Map<String, dynamic>.from(res);
+    final status = data['status'] as String? ?? 'error';
+    if (status != 'ok') {
+      throw Exception(spotRpcErrorMessage(status, data['message'] as String?));
+    }
+    return (
+      maxSubShops: (data['max_sub_shops'] as num?)?.toInt() ?? maxSubShops,
+      maxContractors:
+          (data['max_contractors'] as num?)?.toInt() ?? maxContractors,
+    );
+  }
+
+  /// Creates an isolated child `sub_shop` or `contractor` under an active parent shop.
+  Future<Map<String, dynamic>> createChildSpot({
+    required String parentOrgId,
+    required String spotId,
+    required String name,
+    required String orgType,
+    String? slug,
+  }) async {
+    final res = await sb.Supabase.instance.client.rpc(
+      'platform_create_child_spot',
+      params: {
+        'p_parent_org_id': parentOrgId,
+        'p_spot_id': spotId.trim().toLowerCase(),
+        'p_name': name.trim(),
+        'p_org_type': orgType,
+        'p_slug': slug?.trim().toLowerCase(),
+      },
+    );
+    if (res is! Map) {
+      throw Exception('Unexpected response creating child spot.');
+    }
+    final data = Map<String, dynamic>.from(res);
+    final status = data['status'] as String? ?? 'error';
+    if (status != 'ok') {
+      throw Exception(spotRpcErrorMessage(status, data['message'] as String?));
+    }
+    return data;
+  }
 }
+
+/// Optional global active-org safety cap shown on `/admin/shops`.
+final platformGlobalOrgCapProvider = FutureProvider<int?>(
+  (ref) => ref.read(platformShopActionsProvider).fetchGlobalOrgCap(),
+);
 
 /// Lifecycle audit events for one shop, newest first.
 final platformShopLifecycleEventsProvider =

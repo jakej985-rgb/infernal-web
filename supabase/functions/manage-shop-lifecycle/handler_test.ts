@@ -100,6 +100,14 @@ Deno.test("manage-shop-lifecycle validates orgId, action, ADMIN protection, and 
   assertEquals(capturedParams?.["p_actor_id"], "su-1");
   assertEquals(String(capturedParams?.["p_reason"]).length, 500);
 
+  const detachRes = await handleManageShopLifecycle(
+    makeReq({ body: { action: "detach", orgId: "contractor-a", reason: "moving standalone" } }),
+    deps,
+  );
+  assertEquals(detachRes.status, 200);
+  assertEquals(capturedParams?.["p_action"], "detach");
+  assertEquals(capturedParams?.["p_org_id"], "contractor-a");
+
   const notFound = makeDeps({ setOrganizationStatus: async () => ({ data: { status: "not_found" }, error: null }) });
   assertEquals((await handleManageShopLifecycle(makeReq(), notFound)).status, 404);
 

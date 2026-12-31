@@ -1,6 +1,11 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { getActiveGoogleToken, getOrCreateCalendar } from "../shared/google-client.ts";
+import {
+  getActiveGoogleToken,
+  getOrCreateCalendar,
+  resolveGoogleShopLabel,
+} from "../shared/google-client.ts";
+import { buildCalendarEventPayload } from "../shared/google_labels.ts";
 import {
   buildIntegrationCorsHeaders,
   fetchOrganizationStatus,
@@ -91,7 +96,9 @@ serve(async (req: Request) => {
     }
 
     const credentials = await getActiveGoogleToken(orgId);
-    const calendarId = await getOrCreateCalendar(orgId, credentials.accessToken, credentials.calendarId);
+    const shopName = await resolveGoogleShopLabel(orgId);
+    const cal = await getOrCreateCalendar(orgId, credentials.accessToken, credentials.calendarId, shopName);
+    const calendarId = cal.calendarId;
     if (!isValidGoogleCalendarId(calendarId)) {
       throw new Error("invalid_calendar_id");
     }
@@ -99,7 +106,7 @@ serve(async (req: Request) => {
 
     const { data: appointments, error: apptError } = await supabaseAdmin
       .from("appointments")
-      .select("id, title, notes, start_time, end_time, google_event_id")
+      .select("id, client_name, title, notes, start_time, end_time, google_event_id")
       .eq("org_id", orgId)
       .eq("is_deleted", false);
 
@@ -119,12 +126,16 @@ serve(async (req: Request) => {
         continue;
       }
 
-      const event = {
-        summary: appt.title || "Tattoo Appointment",
-        description: appt.notes || "",
-        start: { dateTime: startDate.toISOString() },
-        end: { dateTime: endDate.toISOString() },
-      };
+      const event = buildCalendarEventPayload({
+        apptId: String(appt.id),
+        orgId,
+        shopName,
+        clientName: typeof appt.client_name === "string" ? appt.client_name : null,
+        title: typeof appt.title === "string" ? appt.title : null,
+        notes: typeof appt.notes === "string" ? appt.notes : null,
+        startIso: startDate.toISOString(),
+        endIso: endDate.toISOString(),
+      });
 
       try {
         if (appt.google_event_id) {
@@ -188,7 +199,12 @@ serve(async (req: Request) => {
 
     return safeJsonResponse(
       200,
-      { success: true, synced: successCount, failed: failureCount },
+      {
+        success: true,
+        synced: successCount,
+        failed: failureCount,
+        calendarName: cal.calendarName,
+      },
       corsHeaders,
     );
   } catch (error) {

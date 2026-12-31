@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:infernal_ink_steel/features/settings/presentation/integrations_page.dart';
 import 'package:infernal_ink_steel/shared/core/services/integration_service.dart';
 import 'package:infernal_ink_steel/shared/data/org_provider.dart';
@@ -17,6 +18,8 @@ void main() {
       'google_connected',
       'google_email',
       'google_scopes',
+      'google_calendar_name',
+      'google_contact_group_name',
       'smtp_connected',
       'smtp_host',
       'smtp_port',
@@ -36,6 +39,8 @@ void main() {
       'google_connected': false,
       'google_email': null,
       'google_scopes': null,
+      'google_calendar_name': 'Alex Booth',
+      'google_contact_group_name': 'Alex Booth Label',
       'smtp_connected': true,
       'smtp_host': 'smtp.example.invalid',
       'smtp_port': 587,
@@ -52,7 +57,223 @@ void main() {
     expect(config.smtp.user, 'mailer@example.invalid');
     expect(config.google.connected, isFalse);
     expect(config.google.scopes, isEmpty);
+    expect(config.google.calendarName, 'Alex Booth');
+    expect(config.google.contactGroupName, 'Alex Booth Label');
   });
+
+  test('formatFunctionError extracts clean details.error and redacts URLs', () {
+    expect(
+      IntegrationService.formatFunctionError(
+        FunctionException(
+          status: 403,
+          details: {'error': 'Google People API access denied.'},
+        ),
+      ),
+      'Google People API access denied.',
+    );
+    expect(
+      IntegrationService.formatFunctionError(
+        FunctionException(
+          status: 502,
+          reasonPhrase: 'Bad Gateway',
+        ),
+      ),
+      'Bad Gateway (HTTP 502)',
+    );
+    expect(
+      IntegrationService.formatFunctionError(
+        Exception('Failed with https://example.com?token=secret123'),
+      ),
+      isNot(contains('secret123')),
+    );
+  });
+
+  test('isValidGoogleAuthUrl enforces https://accounts.google.com', () {
+    expect(
+      IntegrationService.isValidGoogleAuthUrl(
+        'https://accounts.google.com/o/oauth2/v2/auth?client_id=abc',
+      ),
+      isTrue,
+    );
+    expect(
+      IntegrationService.isValidGoogleAuthUrl(
+        'http://accounts.google.com/o/oauth2/v2/auth',
+      ),
+      isFalse,
+    );
+    expect(
+      IntegrationService.isValidGoogleAuthUrl('https://evil.example.com/auth'),
+      isFalse,
+    );
+    expect(IntegrationService.isValidGoogleAuthUrl('javascript:alert(1)'), isFalse);
+  });
+
+  testWidgets(
+    'IntegrationsPage disconnected Google card shows Connect and handles 503',
+    (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            orgIdProvider.overrideWith((ref) => 'staging-shop-a'),
+            integrationServiceProvider.overrideWith(
+              (ref) => IntegrationService(
+                ref,
+                fetchConfig: (orgId, columns) async => {
+                  'org_id': orgId,
+                  'type': 'smtp',
+                  'google_connected': false,
+                  'smtp_connected': true,
+                  'smtp_host': 'smtp.shop-a.invalid',
+                  'smtp_port': 587,
+                  'smtp_user': 'studio@shop-a.invalid',
+                },
+                subscribeChanges: (_, _) => () {},
+                startGoogleOAuthFn: (_, _) async =>
+                    throw const GoogleOAuthNotConfiguredException(),
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: IntegrationsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('COMING SOON'), findsNothing);
+      expect(find.text('GOOGLE WORKSPACE'), findsOneWidget);
+      expect(
+        find.text(
+          'Connecting Google will replace your active SMTP gateway for outbound email.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('google-connect-button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('google-not-configured-banner')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'IntegrationsPage connected Google card shows labels, syncs appointments, filters contacts, and disconnects',
+    (tester) async {
+      var syncCalls = 0;
+      var disconnectCalls = 0;
+      final contactFilterCalls = <bool>[];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            orgIdProvider.overrideWith((ref) => 'staging-shop-a'),
+            integrationServiceProvider.overrideWith(
+              (ref) => IntegrationService(
+                ref,
+                fetchConfig: (orgId, columns) async => {
+                  'org_id': orgId,
+                  'type': 'google',
+                  'google_connected': true,
+                  'google_email': 'studio@example.com',
+                  'google_scopes': [
+                    'https://www.googleapis.com/auth/gmail.send',
+                    'https://www.googleapis.com/auth/calendar',
+                    'https://www.googleapis.com/auth/contacts',
+                  ],
+                  'google_calendar_name': 'Alex Booth',
+                  'google_contact_group_name': 'Alex Booth',
+                  'smtp_connected': false,
+                },
+                subscribeChanges: (_, _) => () {},
+                syncAllAppointmentsFn: (orgId) async {
+                  syncCalls++;
+                  expect(orgId, 'staging-shop-a');
+                  return {
+                    'success': true,
+                    'synced': 3,
+                    'failed': 0,
+                    'calendarName': 'Alex Booth',
+                  };
+                },
+                getGoogleContactsFn: (orgId, shopGroupOnly) async {
+                  expect(orgId, 'staging-shop-a');
+                  contactFilterCalls.add(shopGroupOnly);
+                  if (shopGroupOnly) {
+                    return [
+                      GoogleContact(
+                        name: 'Shop Client',
+                        email: 'client@example.com',
+                        phone: '555-0100',
+                      ),
+                    ];
+                  }
+                  return [
+                    GoogleContact(
+                      name: 'Shop Client',
+                      email: 'client@example.com',
+                      phone: '555-0100',
+                    ),
+                    GoogleContact(
+                      name: 'Personal Friend',
+                      email: 'friend@example.com',
+                      phone: '',
+                    ),
+                  ];
+                },
+                disconnectFn: (orgId) async {
+                  disconnectCalls++;
+                  expect(orgId, 'staging-shop-a');
+                },
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: IntegrationsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('studio@example.com'), findsOneWidget);
+      expect(find.text('Alex Booth'), findsNWidgets(2));
+      expect(find.text('GMAIL'), findsOneWidget);
+      expect(find.text('CALENDAR'), findsOneWidget);
+      expect(find.text('CONTACTS'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('google-sync-appointments-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(syncCalls, 1);
+      expect(
+        find.text('Synced 3 appointments to Alex Booth.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('google-contacts-preview-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(contactFilterCalls, [true]);
+      expect(find.text('Shop Client'), findsOneWidget);
+      expect(find.text('Personal Friend'), findsNothing);
+
+      await tester.tap(
+        find.byKey(const ValueKey('google-contacts-shop-only-switch')),
+      );
+      await tester.pumpAndSettle();
+      expect(contactFilterCalls, [true, false]);
+      expect(find.text('Personal Friend'), findsOneWidget);
+
+      await tester.tap(find.text('CLOSE'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('google-disconnect-button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DISCONNECT'));
+      await tester.pumpAndSettle();
+      expect(disconnectCalls, 1);
+    },
+  );
 
   test(
     'watchConfig fetches explicit projection, reacts to Realtime, scopes org, and unsubscribes on cancel',

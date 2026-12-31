@@ -27,6 +27,7 @@ export interface PurgeRpcResponse {
   org_id?: string;
   org_status?: string;
   scheduled_delete_at?: string | null;
+  child_count?: number;
   media_count?: number;
   doc_count?: number;
   id_scan_count?: number;
@@ -176,6 +177,15 @@ export async function handlePurgeDeletedShops(
     if (rpcErr || !rpcRes || typeof rpcRes.status !== "string") {
       deps.logError?.(`purge-deleted-shops: atomic purge RPC failed for org=${orgId}`);
       results.push({ orgId, action: "failed_org_purge" });
+      continue;
+    }
+
+    if (rpcRes.status === "skipped_child_orgs_remaining") {
+      results.push({
+        orgId,
+        action: "skipped_child_orgs_remaining",
+        childCount: rpcRes.child_count ?? 0,
+      });
       continue;
     }
 

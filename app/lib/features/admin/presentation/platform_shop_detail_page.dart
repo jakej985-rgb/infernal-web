@@ -9,9 +9,11 @@ import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/byte_size_format.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../../spots/domain/spot_models.dart';
 import '../data/platform_admin_providers.dart';
 import '../data/storage_admin_providers.dart';
 import 'platform_shop_user_actions.dart';
+import 'widgets/edit_spot_caps_dialog.dart';
 import 'widgets/shop_storage_usage_section.dart';
 
 /// Detail page for one shop, shown to platform admins (role su). It lists the
@@ -85,6 +87,7 @@ class _PlatformShopDetailPageState
         'reactivate' => 'REACTIVATE SHOP?',
         'cancel-delete' => 'CANCEL SCHEDULED DELETION?',
         'restore' => 'RESTORE & REACTIVATE SHOP?',
+        'detach' => 'DETACH FROM PARENT SHOP?',
         _ => 'CONFIRM ACTION',
       };
       final confirmed = await showDialog<bool>(
@@ -95,7 +98,9 @@ class _PlatformShopDetailPageState
           content: Text(
             action == 'cancel-delete'
                 ? 'Cancels the 30-day deletion countdown. The shop will remain suspended.'
-                : 'Restores full access for active members of "${_shop.name.isEmpty ? _shop.id : _shop.name}".',
+                : action == 'detach'
+                    ? 'Promotes "${_shop.name.isEmpty ? _shop.id : _shop.name}" to a standalone shop with no parent link. Its data stays completely isolated.'
+                    : 'Restores full access for active members of "${_shop.name.isEmpty ? _shop.id : _shop.name}".',
           ),
           actions: [
             TextButton(
@@ -130,9 +135,15 @@ class _PlatformShopDetailPageState
       final nextDeleteAt = res['scheduled_delete_at'] is String
           ? DateTime.tryParse(res['scheduled_delete_at'] as String)?.toLocal()
           : null;
+      final nextOrgType = res['org_type'] as String? ?? _shop.orgType;
+      final hasParentKey = res.containsKey('parent_org_id');
+      final nextParentOrgId = res['parent_org_id'] as String?;
       setState(() {
         _shop = _shop.copyWith(
           status: nextStatus,
+          orgType: nextOrgType,
+          parentOrgId: nextParentOrgId,
+          clearParentOrgId: hasParentKey && nextParentOrgId == null,
           suspendedAt: nextSuspendedAt,
           clearSuspendedAt: nextSuspendedAt == null,
           suspendReason: res['suspend_reason'] as String?,
@@ -145,7 +156,11 @@ class _PlatformShopDetailPageState
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Shop status updated to ${nextStatus.toUpperCase()}.'),
+          content: Text(
+            action == 'detach'
+                ? 'Spot detached into standalone shop.'
+                : 'Shop status updated to ${nextStatus.toUpperCase()}.',
+          ),
           backgroundColor: InfernalColors.success,
         ),
       );
@@ -155,6 +170,91 @@ class _PlatformShopDetailPageState
         SnackBar(
           content: Text('Could not update shop status: $error'),
           backgroundColor: InfernalColors.error,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _lifecycleBusy = false);
+    }
+  }
+
+  Future<void> _editSpotCaps() async {
+    final result = await showDialog<({int maxSubShops, int maxContractors})>(
+      context: context,
+      builder: (_) => EditSpotCapsDialog(
+        initialSubShops: _shop.maxSubShops,
+        initialContractors: _shop.maxContractors,
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _lifecycleBusy = true);
+    try {
+      final res = await ref.read(platformShopActionsProvider).updateSpotCaps(
+        parentOrgId: _shop.id,
+        maxSubShops: result.maxSubShops,
+        maxContractors: result.maxContractors,
+      );
+      if (!mounted) return;
+      setState(() {
+        _shop = _shop.copyWith(
+          maxSubShops: res.maxSubShops,
+          maxContractors: res.maxContractors,
+        );
+      });
+      await _refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text('Child spot caps updated.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.error,
+          content: Text('Could not update caps: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _lifecycleBusy = false);
+    }
+  }
+
+  Future<void> _createChildSpot() async {
+    final result = await showDialog<
+      ({String spotId, String name, String orgType, String slug})
+    >(
+      context: context,
+      builder: (_) => const _CreateChildSpotDialog(),
+    );
+    if (result == null || !mounted) return;
+    setState(() => _lifecycleBusy = true);
+    try {
+      await ref.read(platformShopActionsProvider).createChildSpot(
+        parentOrgId: _shop.id,
+        spotId: result.spotId,
+        name: result.name,
+        orgType: result.orgType,
+        slug: result.slug.isEmpty ? null : result.slug,
+      );
+      if (!mounted) return;
+      await _refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text('Created ${result.orgType} "${result.name}".'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.error,
+          content: Text(
+            e.toString().replaceFirst(RegExp(r'^Exception:\s*'), ''),
+          ),
         ),
       );
     } finally {
@@ -275,6 +375,17 @@ class _PlatformShopDetailPageState
                   platformShopLifecycleEventsProvider(shopId),
                 ),
                 onAction: _runLifecycleAction,
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              _SpotHierarchySection(
+                shop: _shop,
+                busy: _lifecycleBusy,
+                allShops:
+                    ref.watch(platformShopsProvider).value ??
+                    const <PlatformShop>[],
+                onEditCaps: _editSpotCaps,
+                onCreateChild: _createChildSpot,
+                onDetach: () => _runLifecycleAction('detach'),
               ),
             ],
             const SizedBox(height: InfernalSpacing.md),
@@ -1232,3 +1343,235 @@ String _formatNumber(double value) => value == value.roundToDouble()
     : value.toString();
 
 String _formatMoney(double value) => '\$${_formatNumber(value)}';
+
+class _SpotHierarchySection extends StatelessWidget {
+  const _SpotHierarchySection({
+    required this.shop,
+    required this.busy,
+    required this.allShops,
+    required this.onEditCaps,
+    required this.onCreateChild,
+    required this.onDetach,
+  });
+
+  final PlatformShop shop;
+  final bool busy;
+  final List<PlatformShop> allShops;
+  final VoidCallback onEditCaps;
+  final VoidCallback onCreateChild;
+  final VoidCallback onDetach;
+
+  @override
+  Widget build(BuildContext context) {
+    if (shop.isChildSpot) {
+      return NeonPlate(
+        key: const ValueKey('shop-parent-spot-section'),
+        color: InfernalColors.arcane,
+        padding: const EdgeInsets.all(InfernalSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(child: _SectionTitle('LINKED SPOT')),
+                _Pill(label: shop.typeLabel, color: InfernalColors.arcane),
+              ],
+            ),
+            const SizedBox(height: InfernalSpacing.xs),
+            Text(
+              'Parent shop: ${shop.parentOrgId}',
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            OutlinedButton.icon(
+              key: const ValueKey('shop-detach-button'),
+              onPressed: busy ? null : onDetach,
+              icon: const Icon(Icons.link_off, size: 16),
+              label: const Text('DETACH SPOT'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final children = allShops
+        .where((s) => s.parentOrgId == shop.id)
+        .toList();
+
+    return NeonPlate(
+      key: const ValueKey('shop-spots-caps-section'),
+      color: InfernalColors.arcane,
+      padding: const EdgeInsets.all(InfernalSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const _SectionTitle('SPOTS & CAPS'),
+          const SizedBox(height: InfernalSpacing.xs),
+          Text(
+            'Sub-shop cap: ${shop.maxSubShops} · Contractor cap: ${shop.maxContractors}',
+            style: const TextStyle(
+              color: InfernalColors.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          if (children.isNotEmpty) ...[
+            const SizedBox(height: InfernalSpacing.sm),
+            for (final child in children)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '• ${child.name.isEmpty ? child.id : child.name} (${child.typeLabel}, ${child.status})',
+                  style: const TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+          ],
+          const SizedBox(height: InfernalSpacing.sm),
+          Wrap(
+            spacing: InfernalSpacing.sm,
+            runSpacing: InfernalSpacing.xs,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('shop-edit-caps-button'),
+                onPressed: busy ? null : onEditCaps,
+                icon: const Icon(Icons.tune, size: 16),
+                label: const Text('EDIT CAPS'),
+              ),
+              ElevatedButton.icon(
+                key: const ValueKey('shop-create-child-spot-button'),
+                onPressed: busy || !shop.isActive ? null : onCreateChild,
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('CREATE CHILD SPOT'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CreateChildSpotDialog extends StatefulWidget {
+  const _CreateChildSpotDialog();
+
+  @override
+  State<_CreateChildSpotDialog> createState() => _CreateChildSpotDialogState();
+}
+
+class _CreateChildSpotDialogState extends State<_CreateChildSpotDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _idCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _slugCtrl = TextEditingController();
+  String _orgType = 'contractor';
+
+  @override
+  void dispose() {
+    _idCtrl.dispose();
+    _nameCtrl.dispose();
+    _slugCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text('CREATE CHILD SPOT'),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              key: const ValueKey('child-spot-type-dropdown'),
+              initialValue: _orgType,
+              dropdownColor: InfernalColors.surface,
+              decoration: const InputDecoration(labelText: 'Type'),
+              items: const [
+                DropdownMenuItem(
+                  value: 'contractor',
+                  child: Text('Independent Contractor'),
+                ),
+                DropdownMenuItem(
+                  value: 'sub_shop',
+                  child: Text('Sub-Shop'),
+                ),
+              ],
+              onChanged: (v) {
+                if (v != null) setState(() => _orgType = v);
+              },
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            TextFormField(
+              key: const ValueKey('child-spot-id-input'),
+              controller: _idCtrl,
+              decoration: const InputDecoration(labelText: 'Spot ID (e.g. booth-1)'),
+              validator: (v) {
+                final clean = (v ?? '').trim().toLowerCase();
+                if (!kSpotIdPattern.hasMatch(clean) || clean == 'admin') {
+                  return '2-63 lowercase letters, digits, - or _';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            TextFormField(
+              key: const ValueKey('child-spot-name-input'),
+              controller: _nameCtrl,
+              decoration: const InputDecoration(labelText: 'Display Name'),
+              validator: (v) {
+                final clean = (v ?? '').trim();
+                if (clean.isEmpty || clean.length > 100) {
+                  return 'Name required (max 100 chars)';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            TextFormField(
+              key: const ValueKey('child-spot-slug-input'),
+              controller: _slugCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Public Slug (optional)',
+                prefixText: '/s/',
+              ),
+              validator: (v) {
+                final clean = (v ?? '').trim().toLowerCase();
+                if (clean.isEmpty) return null;
+                if (!kSpotSlugPattern.hasMatch(clean)) {
+                  return 'Lowercase letters, digits, hyphens only';
+                }
+                return null;
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          key: const ValueKey('child-spot-create-button'),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            Navigator.pop(context, (
+              spotId: _idCtrl.text.trim().toLowerCase(),
+              name: _nameCtrl.text.trim(),
+              orgType: _orgType,
+              slug: _slugCtrl.text.trim().toLowerCase(),
+            ));
+          },
+          child: const Text('CREATE'),
+        ),
+      ],
+    );
+  }
+}
