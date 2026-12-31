@@ -149,12 +149,6 @@ ThemeData createInfernalTheme() {
       ),
     ),
 
-    // Floating action button
-    floatingActionButtonTheme: const FloatingActionButtonThemeData(
-      backgroundColor: InfernalColors.blood,
-      foregroundColor: InfernalColors.textPrimary,
-    ),
-
     // Chip
     chipTheme: ChipThemeData(
       backgroundColor: InfernalColors.surfaceVariant,
