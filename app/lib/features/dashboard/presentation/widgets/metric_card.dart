@@ -33,7 +33,7 @@ class MetricCard extends StatelessWidget {
         children: [
           Center(
             child: Padding(
-              padding: EdgeInsets.only(bottom: onActionTap != null ? 24 : 0),
+              padding: const EdgeInsets.only(bottom: 24),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
                 child: Column(
