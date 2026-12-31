@@ -13,9 +13,18 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../data/settings_provider.dart';
-import '../../spots/presentation/linked_spots_section.dart';
-import '../../spots/presentation/public_spot_editor_section.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+
+String formatDepositSubtitle(ShopSettings? settings) {
+  final amount = settings?.depositAmount ?? 0;
+  final formatted = amount == amount.roundToDouble()
+      ? amount.toInt().toString()
+      : amount.toStringAsFixed(2);
+  if ((settings?.depositType ?? 'percentage') == 'fixed') {
+    return '\$$formatted flat deposit';
+  }
+  return '$formatted% deposit';
+}
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -82,7 +91,7 @@ class SettingsPage extends ConsumerWidget {
           const SizedBox(height: InfernalSpacing.lg),
         ],
         _SettingsSection(
-          title: 'Shop Configuration',
+          title: 'Studio & Branding',
           icon: Icons.storefront,
           color: InfernalColors.blood,
           items: [
@@ -98,112 +107,13 @@ class SettingsPage extends ConsumerWidget {
                 canManageOrgSettings,
               ),
             ),
-            _SettingsItem(
-              title: 'Pricing',
-              subtitle: 'Hourly rates, minimums',
-              icon: Icons.attach_money,
-              readOnly: !canManageOrgSettings,
-              onTap: () => _showPricingDialog(
-                context,
-                ref,
-                settings,
-                canManageOrgSettings,
-              ),
-            ),
-            _SettingsItem(
-              title: 'Deposits',
-              subtitle:
-                  '${settings?.depositType ?? 'percentage'}: ${settings?.depositAmount ?? 0}',
-              icon: Icons.payments,
-              readOnly: !canManageOrgSettings,
-              onTap: () => _showDepositDialog(
-                context,
-                ref,
-                settings,
-                canManageOrgSettings,
-              ),
-            ),
-            _SettingsItem(
-              title: isSystemAdmin ? 'Email Settings' : 'Integrations',
-              subtitle: isSystemAdmin
-                  ? 'Platform SMTP sender settings'
-                  : 'Google Workspace, SMTP & Portfolio storage',
-              icon: Icons.email_outlined,
-              onTap: () => context.go(
-                isSystemAdmin
-                    ? AppRoutes.platformEmail
-                    : AppRoutes.settingsIntegrations,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: InfernalSpacing.lg),
-        if (!isSystemAdmin && canManageOrgSettings) ...[
-          const PublicSpotEditorSection(),
-          const SizedBox(height: InfernalSpacing.lg),
-          const LinkedSpotsSection(),
-          const SizedBox(height: InfernalSpacing.lg),
-        ],
-        _SettingsSection(
-          title: 'Administration',
-          icon: Icons.admin_panel_settings,
-          color: InfernalColors.arcane,
-          items: [
-            if (isSystemAdmin)
+            if (!isSystemAdmin && canManageOrgSettings)
               _SettingsItem(
-                title: 'Shops',
-                subtitle: 'View and edit existing shops',
-                icon: Icons.storefront,
-                onTap: () => context.go(AppRoutes.adminShops),
+                title: 'Public Storefront',
+                subtitle: 'URL slug, bio, hours & booking link',
+                icon: Icons.public,
+                onTap: () => context.go(AppRoutes.settingsStorefront),
               ),
-            if (isSystemAdmin)
-              _SettingsItem(
-                title: 'Shop Requests',
-                subtitle: 'Review & approve new tenant requests',
-                icon: Icons.reviews,
-                onTap: () => context.go(AppRoutes.adminRequests),
-              ),
-            if (isSystemAdmin)
-              _SettingsItem(
-                title: 'Platform Admins',
-                subtitle: 'App-wide admin team',
-                icon: Icons.shield_outlined,
-                onTap: () => context.go(AppRoutes.platformAdmins),
-              ),
-            if (isSystemAdmin)
-              _SettingsItem(
-                title: 'Storage',
-                subtitle: 'Media storage quotas, usage and reconciliation',
-                icon: Icons.cloud_queue_outlined,
-                onTap: () => context.go(AppRoutes.adminStorage),
-              ),
-            if (isSystemAdmin)
-              _SettingsItem(
-                title: 'Crash Reports',
-                subtitle: 'Errors and crashes from the app',
-                icon: Icons.bug_report_outlined,
-                onTap: () => context.go(AppRoutes.crashReports),
-              ),
-            _SettingsItem(
-              title: 'User Management',
-              subtitle: 'Artists and admins',
-              icon: Icons.group,
-              onTap: () => context.go(AppRoutes.adminUsers),
-            ),
-            _SettingsItem(
-              title: 'System Status',
-              subtitle: 'Audit logs & machine health',
-              icon: Icons.analytics,
-              onTap: () => context.go(AppRoutes.systemStatus),
-            ),
-          ],
-        ),
-        const SizedBox(height: InfernalSpacing.lg),
-        _SettingsSection(
-          title: 'Theme',
-          icon: Icons.palette,
-          color: InfernalColors.ember,
-          items: [
             _SettingsItem(
               title: 'Studio Terminology',
               subtitle: _getSubtitleForMode(ref.watch(labelModeProvider)),
@@ -246,16 +156,137 @@ class SettingsPage extends ConsumerWidget {
         ),
         const SizedBox(height: InfernalSpacing.lg),
         _SettingsSection(
-          title: 'System',
-          icon: Icons.settings,
+          title: 'Booking & Payments',
+          icon: Icons.payments_outlined,
+          color: InfernalColors.gold,
+          items: [
+            _SettingsItem(
+              title: 'Pricing',
+              subtitle: 'Hourly rates, minimums',
+              icon: Icons.attach_money,
+              readOnly: !canManageOrgSettings,
+              onTap: () => _showPricingDialog(
+                context,
+                ref,
+                settings,
+                canManageOrgSettings,
+              ),
+            ),
+            _SettingsItem(
+              title: 'Deposits',
+              subtitle: formatDepositSubtitle(settings),
+              icon: Icons.payments,
+              readOnly: !canManageOrgSettings,
+              onTap: () => _showDepositDialog(
+                context,
+                ref,
+                settings,
+                canManageOrgSettings,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: InfernalSpacing.lg),
+        _SettingsSection(
+          title: 'Connections',
+          icon: Icons.hub_outlined,
+          color: InfernalColors.arcane,
+          items: [
+            _SettingsItem(
+              title: isSystemAdmin ? 'Email Settings' : 'Integrations',
+              subtitle: isSystemAdmin
+                  ? 'Platform SMTP sender settings'
+                  : 'Google Workspace, SMTP & Portfolio storage',
+              icon: Icons.email_outlined,
+              onTap: () => context.go(
+                isSystemAdmin
+                    ? AppRoutes.platformEmail
+                    : AppRoutes.settingsIntegrations,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: InfernalSpacing.lg),
+        _SettingsSection(
+          title: 'Team & Spots',
+          icon: Icons.group_outlined,
+          color: InfernalColors.ember,
+          items: [
+            _SettingsItem(
+              title: 'User Management',
+              subtitle: 'Artists and admins',
+              icon: Icons.group,
+              onTap: () => context.go(AppRoutes.adminUsers),
+            ),
+            if (!isSystemAdmin && canManageOrgSettings)
+              _SettingsItem(
+                title: 'Linked Spots',
+                subtitle: 'Sub-shops & independent contractors',
+                icon: Icons.workspaces_outline,
+                onTap: () => context.go(AppRoutes.settingsSpots),
+              ),
+            _SettingsItem(
+              title: 'System Status',
+              subtitle: 'Audit logs & machine health',
+              icon: Icons.analytics,
+              onTap: () => context.go(AppRoutes.systemStatus),
+            ),
+          ],
+        ),
+        if (isSystemAdmin) ...[
+          const SizedBox(height: InfernalSpacing.lg),
+          _SettingsSection(
+            title: 'Platform Admin',
+            icon: Icons.admin_panel_settings,
+            color: InfernalColors.arcane,
+            items: [
+              _SettingsItem(
+                title: 'Shops',
+                subtitle: 'View and edit existing shops',
+                icon: Icons.storefront,
+                onTap: () => context.go(AppRoutes.adminShops),
+              ),
+              _SettingsItem(
+                title: 'Shop Requests',
+                subtitle: 'Review & approve new tenant requests',
+                icon: Icons.reviews,
+                onTap: () => context.go(AppRoutes.adminRequests),
+              ),
+              _SettingsItem(
+                title: 'Platform Admins',
+                subtitle: 'App-wide admin team',
+                icon: Icons.shield_outlined,
+                onTap: () => context.go(AppRoutes.platformAdmins),
+              ),
+              _SettingsItem(
+                title: 'Storage',
+                subtitle: 'Media storage quotas, usage and reconciliation',
+                icon: Icons.cloud_queue_outlined,
+                onTap: () => context.go(AppRoutes.adminStorage),
+              ),
+              _SettingsItem(
+                title: 'Crash Reports',
+                subtitle: 'Errors and crashes from the app',
+                icon: Icons.bug_report_outlined,
+                onTap: () => context.go(AppRoutes.crashReports),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: InfernalSpacing.lg),
+        _SettingsSection(
+          title: 'Advanced',
+          icon: Icons.tune,
           color: InfernalColors.voidColor,
           items: [
             _SettingsItem(
               title: 'Reset to Defaults',
               subtitle: canManageOrgSettings
-                  ? 'Revert all settings to factory defaults'
+                  ? 'Revert all shop settings to factory defaults'
                   : 'Only shop admins can reset shop settings.',
               icon: Icons.restore,
+              iconColor: canManageOrgSettings ? InfernalColors.error : null,
+              titleColor: canManageOrgSettings ? InfernalColors.error : null,
               readOnly: !canManageOrgSettings,
               onTap: canManageOrgSettings
                   ? () => _showResetConfirmation(context, ref)
@@ -628,6 +659,8 @@ class _SettingsItem extends StatelessWidget {
     required this.onTap,
     this.trailing,
     this.readOnly = false,
+    this.iconColor,
+    this.titleColor,
   });
 
   final String title;
@@ -636,15 +669,21 @@ class _SettingsItem extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? trailing;
   final bool readOnly;
+  final Color? iconColor;
+  final Color? titleColor;
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      leading: Icon(icon, color: InfernalColors.textSecondary, size: 20),
+      leading: Icon(
+        icon,
+        color: iconColor ?? InfernalColors.textSecondary,
+        size: 20,
+      ),
       title: Text(
         title,
-        style: const TextStyle(
-          color: InfernalColors.textPrimary,
+        style: TextStyle(
+          color: titleColor ?? InfernalColors.textPrimary,
           fontWeight: FontWeight.w600,
         ),
       ),
