@@ -845,7 +845,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                 _buildSmtpForm(),
               ] else ...[
                 const Text(
-                  'Fallback option to dispatch outbound notification and confirmations utilizing custom SMTP configurations.',
+                  'Send outbound notifications and confirmations with a custom SMTP server. Google Calendar & Contacts stay connected when you uncheck the Gmail email toggle above.',
                   style: TextStyle(color: InfernalColors.textSecondary, fontSize: 12, height: 1.4),
                 ),
                 const SizedBox(height: InfernalSpacing.md),
