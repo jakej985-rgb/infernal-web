@@ -145,3 +145,32 @@ export function personBelongsToContactGroup(
     return rec?.contactGroupMembership?.contactGroupResourceName === groupResourceName;
   });
 }
+
+/**
+ * Resolves the active outbound email provider from `integration_settings`.
+ * When Google is connected with `google_email_enabled = true`, Gmail wins and
+ * SMTP is not used. When unchecked, SMTP sends while Google Calendar/Contacts
+ * stay connected.
+ */
+export function resolveOutboundEmailProvider(settings: {
+  type?: string | null;
+  google_connected?: boolean | null;
+  google_email_enabled?: boolean | null;
+  smtp_connected?: boolean | null;
+}): "google" | "smtp" | null {
+  const hasNewFlags = typeof settings.google_connected === "boolean" ||
+    typeof settings.smtp_connected === "boolean";
+  if (hasNewFlags) {
+    if (settings.google_connected === true && settings.google_email_enabled !== false) {
+      return "google";
+    }
+    if (settings.smtp_connected === true) {
+      return "smtp";
+    }
+    return null;
+  }
+  if (settings.type === "google" || settings.type === "smtp") {
+    return settings.type;
+  }
+  return null;
+}
