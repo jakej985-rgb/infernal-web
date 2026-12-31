@@ -17,6 +17,7 @@ const List<String> kIntegrationSettingsPublicColumns = [
   'google_connected',
   'google_email',
   'google_scopes',
+  'google_email_enabled',
   'google_calendar_name',
   'google_contact_group_name',
   'smtp_connected',
@@ -55,6 +56,7 @@ class GoogleIntegrationStatus {
   final bool connected;
   final String email;
   final List<String> scopes;
+  final bool emailEnabled;
   final String calendarName;
   final String contactGroupName;
 
@@ -62,6 +64,7 @@ class GoogleIntegrationStatus {
     this.connected = false,
     this.email = '',
     this.scopes = const [],
+    this.emailEnabled = true,
     this.calendarName = '',
     this.contactGroupName = '',
   });
@@ -71,6 +74,7 @@ class GoogleIntegrationStatus {
       connected: json['connected'] as bool? ?? false,
       email: json['email'] as String? ?? '',
       scopes: List<String>.from(json['scopes'] ?? const []),
+      emailEnabled: json['emailEnabled'] as bool? ?? true,
       calendarName: json['calendarName'] as String? ?? '',
       contactGroupName: json['contactGroupName'] as String? ?? '',
     );
@@ -110,6 +114,23 @@ class IntegrationConfig {
     required this.google,
     required this.smtp,
   });
+
+  /// Returns `'google'`, `'smtp'`, or `null` matching `send-email` routing.
+  String? get activeEmailProvider {
+    if (google.connected && google.emailEnabled) return 'google';
+    if (smtp.connected) return 'smtp';
+    if (!google.connected && !smtp.connected && (type == 'google' || type == 'smtp')) {
+      return type;
+    }
+    return null;
+  }
+
+  /// True when an email address uses `@gmail.com` or `@googlemail.com`.
+  static bool isGmailAddress(String email) {
+    final normalized = email.trim().toLowerCase();
+    return normalized.endsWith('@gmail.com') ||
+        normalized.endsWith('@googlemail.com');
+  }
 
   factory IntegrationConfig.empty() {
     return IntegrationConfig(
@@ -170,7 +191,9 @@ class IntegrationService {
   _syncAllAppointmentsFn;
   final Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
   _getGoogleContactsFn;
-  final Future<void> Function(String orgId)? _disconnectFn;
+  final Future<void> Function(String orgId, String target)? _disconnectFn;
+  final Future<void> Function(String orgId, bool enabled)?
+  _setGoogleEmailEnabledFn;
 
   IntegrationService(
     this._ref, {
@@ -181,13 +204,15 @@ class IntegrationService {
     Future<Map<String, dynamic>> Function(String orgId)? syncAllAppointmentsFn,
     Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
     getGoogleContactsFn,
-    Future<void> Function(String orgId)? disconnectFn,
+    Future<void> Function(String orgId, String target)? disconnectFn,
+    Future<void> Function(String orgId, bool enabled)? setGoogleEmailEnabledFn,
   }) : _fetchConfig = fetchConfig,
        _subscribeChanges = subscribeChanges,
        _startGoogleOAuthFn = startGoogleOAuthFn,
        _syncAllAppointmentsFn = syncAllAppointmentsFn,
        _getGoogleContactsFn = getGoogleContactsFn,
-       _disconnectFn = disconnectFn;
+       _disconnectFn = disconnectFn,
+       _setGoogleEmailEnabledFn = setGoogleEmailEnabledFn;
 
   String get _orgId => _ref.read(orgIdProvider);
 
@@ -232,6 +257,7 @@ class IntegrationService {
         'scopes': rawScopes is List
             ? List<String>.from(rawScopes)
             : const <String>[],
+        'emailEnabled': row['google_email_enabled'] as bool? ?? true,
         'calendarName': row['google_calendar_name'],
         'contactGroupName': row['google_contact_group_name'],
       },
@@ -423,16 +449,37 @@ class IntegrationService {
     }
   }
 
-  Future<void> disconnectIntegration() async {
+  Future<void> setGoogleEmailEnabled(bool enabled) async {
+    final custom = _setGoogleEmailEnabledFn;
+    if (custom != null) {
+      await custom(_orgId, enabled);
+      return;
+    }
+    try {
+      final client = sb.Supabase.instance.client;
+      final res = await client.rpc(
+        'set_google_email_enabled',
+        params: {'p_org_id': _orgId, 'p_enabled': enabled},
+      );
+      if (res is Map && res['status'] != 'ok') {
+        throw Exception('Could not update email setting (${res['status']}).');
+      }
+    } catch (e) {
+      throw Exception(formatFunctionError(e));
+    }
+  }
+
+  Future<void> disconnectIntegration({String target = 'all'}) async {
     final custom = _disconnectFn;
     if (custom != null) {
-      await custom(_orgId);
+      await custom(_orgId, target);
       return;
     }
     try {
       final client = sb.Supabase.instance.client;
       await client.functions.invoke('disconnect-integration', body: {
         'orgId': _orgId,
+        'target': target,
       });
     } catch (e) {
       throw Exception(formatFunctionError(e));

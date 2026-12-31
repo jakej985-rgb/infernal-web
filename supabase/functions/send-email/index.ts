@@ -3,6 +3,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { Buffer } from "node:buffer";
 import nodemailer from "npm:nodemailer@^6.9.0";
 import { getActiveGoogleToken } from "../shared/google-client.ts";
+import { resolveOutboundEmailProvider } from "../shared/google_labels.ts";
 import {
   buildPinnedSmtpTransportOptions,
   decryptSecretGcm,
@@ -188,18 +189,35 @@ serve(async (req: Request) => {
 
     const { data: integration, error: integrationError } = await supabaseAdmin
       .from("integration_settings")
-      .select("type, google_email, smtp_host, smtp_port, smtp_user")
+      .select(
+        "type, google_connected, google_email_enabled, google_email, " +
+        "smtp_connected, smtp_host, smtp_port, smtp_user",
+      )
       .eq("org_id", orgId)
       .maybeSingle();
 
-    if (integrationError || !integration || !integration.type) {
+    const integrationRow = integration as unknown as {
+      type?: string | null;
+      google_connected?: boolean | null;
+      google_email_enabled?: boolean | null;
+      google_email?: string | null;
+      smtp_connected?: boolean | null;
+      smtp_host?: string | null;
+      smtp_port?: number | null;
+      smtp_user?: string | null;
+    } | null;
+
+    const emailProvider = integrationRow
+      ? resolveOutboundEmailProvider(integrationRow)
+      : null;
+    if (integrationError || !integrationRow || !emailProvider) {
       throw new Error("No active email integration configured.");
     }
 
-    if (integration.type === "google") {
+    if (emailProvider === "google") {
       const credentials = await getActiveGoogleToken(orgId);
-      const fromEmail = isValidEmailAddress(integration.google_email)
-        ? integration.google_email.trim()
+      const fromEmail = isValidEmailAddress(integrationRow.google_email)
+        ? integrationRow.google_email.trim()
         : "me";
       if (fromEmail !== "me" && !isValidEmailAddress(fromEmail)) {
         throw new Error("Invalid Google sender email.");
@@ -224,10 +242,10 @@ serve(async (req: Request) => {
         throw new Error(`Gmail API uncertain outcome (${sendRes.status}).`);
       }
       sendAcceptedByProvider = true;
-    } else if (integration.type === "smtp") {
-      const hostCheck = await validateSmtpHostAndResolve(integration.smtp_host);
-      const port = parseAndValidateSmtpPort(integration.smtp_port);
-      const smtpUser = sanitizeHeaderValue(integration.smtp_user, 254);
+    } else if (emailProvider === "smtp") {
+      const hostCheck = await validateSmtpHostAndResolve(integrationRow.smtp_host);
+      const port = parseAndValidateSmtpPort(integrationRow.smtp_port);
+      const smtpUser = sanitizeHeaderValue(integrationRow.smtp_user, 254);
       if (!hostCheck.ok || port === null || !smtpUser) {
         throw new Error("Invalid SMTP configuration.");
       }
