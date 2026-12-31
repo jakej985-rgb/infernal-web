@@ -32,6 +32,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(shopSettingsProvider);
+    final labelMode = ref.watch(labelModeProvider);
     final authState = ref.watch(authServiceProvider).value;
     final user = authState?.maybeWhen(
       authenticated: (user) => user,
@@ -48,7 +49,7 @@ class SettingsPage extends ConsumerWidget {
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: Text(
-          UiLabels.get('settings_title', ref.watch(labelModeProvider)),
+          UiLabels.get('settings_title', labelMode),
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
             color: InfernalColors.blood,
             letterSpacing: 4,
@@ -68,6 +69,7 @@ class SettingsPage extends ConsumerWidget {
         context,
         ref,
         settings,
+        labelMode,
         isSystemAdmin,
         canManageOrgSettings,
       ),
@@ -78,6 +80,7 @@ class SettingsPage extends ConsumerWidget {
     BuildContext context,
     WidgetRef ref,
     ShopSettings? settings,
+    String labelMode,
     bool isSystemAdmin,
     bool canManageOrgSettings,
   ) {
@@ -116,17 +119,41 @@ class SettingsPage extends ConsumerWidget {
               ),
             _SettingsItem(
               title: 'Studio Terminology',
-              subtitle: _getSubtitleForMode(ref.watch(labelModeProvider)),
+              subtitle: _getSubtitleForMode(labelMode),
               icon: Icons.auto_awesome,
               trailing: DropdownButton<String>(
-                value: ref.watch(labelModeProvider),
+                value: labelMode,
                 dropdownColor: InfernalColors.surface,
                 underline: const SizedBox(),
                 items: const [
-                  DropdownMenuItem(value: kLabelModeStandard, child: Text('Standard', style: TextStyle(color: InfernalColors.textPrimary))),
-                  DropdownMenuItem(value: kLabelModeStudio, child: Text('Studio', style: TextStyle(color: InfernalColors.textPrimary))),
-                  DropdownMenuItem(value: kLabelModeInfernal, child: Text('Infernal', style: TextStyle(color: InfernalColors.textPrimary))),
-                  DropdownMenuItem(value: kLabelModeCustom, child: Text('Custom (Override)', style: TextStyle(color: InfernalColors.gold))),
+                  DropdownMenuItem(
+                    value: kLabelModeStandard,
+                    child: Text(
+                      'Standard',
+                      style: TextStyle(color: InfernalColors.textPrimary),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: kLabelModeStudio,
+                    child: Text(
+                      'Studio',
+                      style: TextStyle(color: InfernalColors.textPrimary),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: kLabelModeInfernal,
+                    child: Text(
+                      'Infernal',
+                      style: TextStyle(color: InfernalColors.textPrimary),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: kLabelModeCustom,
+                    child: Text(
+                      'Custom (Override)',
+                      style: TextStyle(color: InfernalColors.gold),
+                    ),
+                  ),
                 ],
                 onChanged: (val) {
                   if (val != null) {
@@ -136,7 +163,7 @@ class SettingsPage extends ConsumerWidget {
               ),
               onTap: () {},
             ),
-            if (ref.watch(labelModeProvider) == kLabelModeCustom)
+            if (labelMode == kLabelModeCustom)
               _SettingsItem(
                 title: canManageOrgSettings
                     ? 'Edit Custom Labels'

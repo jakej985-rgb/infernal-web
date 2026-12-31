@@ -46,7 +46,9 @@ class LinkedSpotsPage extends ConsumerWidget {
           const NeonDivider(blurRadius: 10, thickness: 0.5),
           const SizedBox(height: InfernalSpacing.md),
           const Text(
-            'View sub-shops and independent contractors linked to your studio. Each keeps isolated clients, documents, ID scans, and external drives.',
+            'View sub-shops and independent contractors linked to your studio. '
+            'Each keeps isolated clients, documents, ID scans, and external '
+            'drives.',
             style: TextStyle(
               color: InfernalColors.textSecondary,
               fontSize: 13,
