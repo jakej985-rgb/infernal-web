@@ -30,7 +30,7 @@ class InventoryHubPage extends ConsumerWidget {
           'ALCHEMICAL SUPPLIES',
           style: TextStyle(letterSpacing: 4),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
       ),

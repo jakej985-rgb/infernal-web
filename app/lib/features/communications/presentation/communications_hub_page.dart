@@ -73,7 +73,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
           'RITUAL INVOCATIONS',
           style: TextStyle(letterSpacing: 4),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
       ),
