@@ -76,6 +76,7 @@ class _GoogleContactsModalState extends State<GoogleContactsModal> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             SwitchListTile(
+              key: const ValueKey('google-contacts-shop-only-switch'),
               contentPadding: EdgeInsets.zero,
               activeThumbColor: InfernalColors.gold,
               title: const Text(
