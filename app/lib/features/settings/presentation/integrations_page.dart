@@ -26,6 +26,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   bool _isDisconnecting = false;
   bool _isConnectingGoogle = false;
   bool _isSyncingAppointments = false;
+  bool _isTogglingGoogleEmail = false;
   bool _googleNotConfigured = false;
   bool _showSmtpForm = false;
 
@@ -198,18 +199,68 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     );
   }
 
-  Future<void> _disconnect() async {
+  Future<void> _toggleGoogleEmail(bool enabled, bool smtpConnected) async {
+    setState(() => _isTogglingGoogleEmail = true);
+    try {
+      await ref
+          .read(integrationServiceProvider)
+          .setGoogleEmailEnabled(enabled);
+      if (!mounted) return;
+      final message = enabled
+          ? 'Outbound email switched to Gmail (SMTP is not used).'
+          : (smtpConnected
+              ? 'Outbound email switched to SMTP. Google Calendar & Contacts stay synced.'
+              : 'Gmail email disabled. Configure SMTP below to send emails.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text(message),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: InfernalColors.error,
+            content: Text('Could not update email toggle: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isTogglingGoogleEmail = false);
+    }
+  }
+
+  Future<void> _disconnect({
+    required String target,
+    required bool otherConnected,
+  }) async {
+    final title = switch (target) {
+      'google' => 'SEVER GOOGLE GATEWAY?',
+      'smtp' => 'SEVER SMTP GATEWAY?',
+      _ => 'SEVER INTEGRATION?',
+    };
+    final detail = switch (target) {
+      'google' => otherConnected
+          ? 'Removes Google tokens, Calendar, and Contacts sync. Your SMTP email configuration stays active.'
+          : 'Removes Google tokens, Calendar, and Contacts sync from the database.',
+      'smtp' => otherConnected
+          ? 'Removes your SMTP credentials. Google Calendar & Contacts stay connected.'
+          : 'Removes your SMTP credentials from the database.',
+      _ =>
+        'This will wipe all active tokens and credentials from the system database. Invocations will be disabled.',
+    };
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
-        title: const Text(
-          'SEVER INTEGRATION?',
-          style: TextStyle(color: InfernalColors.error, fontWeight: FontWeight.bold, letterSpacing: 2),
+        title: Text(
+          title,
+          style: const TextStyle(color: InfernalColors.error, fontWeight: FontWeight.bold, letterSpacing: 2),
         ),
-        content: const Text(
-          'This will wipe all active tokens and credentials from the system database. Invocations will be disabled.',
-          style: TextStyle(color: InfernalColors.textPrimary),
+        content: Text(
+          detail,
+          style: const TextStyle(color: InfernalColors.textPrimary),
         ),
         actions: [
           TextButton(
@@ -229,7 +280,9 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
 
     setState(() => _isDisconnecting = true);
     try {
-      await ref.read(integrationServiceProvider).disconnectIntegration();
+      await ref
+          .read(integrationServiceProvider)
+          .disconnectIntegration(target: target);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -306,6 +359,10 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   Widget _buildGateways(IntegrationConfig config) {
     final activeType = config.type;
     final googleActive = activeType == 'google' || config.google.connected;
+    final smtpActive = activeType == 'smtp' || config.smtp.connected;
+    final activeEmailProvider = config.activeEmailProvider;
+    final smtpIsGmail = smtpActive &&
+        IntegrationConfig.isGmailAddress(config.smtp.user);
     final activeServices = _parseGoogleServices(config.google.scopes);
 
     return Column(
@@ -376,6 +433,52 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   config.google.contactGroupName.isNotEmpty
                       ? config.google.contactGroupName
                       : 'Auto-created on first sync',
+                ),
+                const SizedBox(height: InfernalSpacing.xs),
+                Material(
+                  color: InfernalColors.background.withValues(alpha: 0.4),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    side: const BorderSide(
+                      color: InfernalColors.border,
+                      width: 0.5,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: CheckboxListTile(
+                    key: const ValueKey('google-email-enabled-checkbox'),
+                    dense: true,
+                    activeColor: InfernalColors.success,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: config.google.emailEnabled,
+                    onChanged: _isTogglingGoogleEmail || _isDisconnecting
+                        ? null
+                        : (next) {
+                            if (next != null) {
+                              _toggleGoogleEmail(next, smtpActive);
+                            }
+                          },
+                    title: const Text(
+                      'Use Gmail for outbound email',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    subtitle: Text(
+                      config.google.emailEnabled
+                          ? 'Checked: emails send through Gmail and SMTP is not used. Uncheck to use SMTP while keeping Calendar & Contacts synced.'
+                          : (smtpActive
+                              ? 'Unchecked: emails send through SMTP (${config.smtp.user}). Google Calendar & Contacts stay synced.'
+                              : 'Unchecked: SMTP is not configured yet — configure SMTP below to send emails.'),
+                      style: const TextStyle(
+                        color: InfernalColors.textMuted,
+                        fontSize: 11,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
                 ),
                 if (activeServices.isNotEmpty) ...[
                   const SizedBox(height: InfernalSpacing.xs),
@@ -517,7 +620,12 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                         letterSpacing: 1.5,
                       ),
                     ),
-                    onPressed: _isDisconnecting ? null : _disconnect,
+                    onPressed: _isDisconnecting
+                        ? null
+                        : () => _disconnect(
+                              target: 'google',
+                              otherConnected: smtpActive,
+                            ),
                   ),
                 ),
               ] else ...[
@@ -529,11 +637,13 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                     height: 1.4,
                   ),
                 ),
-                if (activeType == 'smtp') ...[
+                if (smtpActive) ...[
                   const SizedBox(height: InfernalSpacing.sm),
-                  const Text(
-                    'Connecting Google will replace your active SMTP gateway for outbound email.',
-                    style: TextStyle(
+                  Text(
+                    smtpIsGmail
+                        ? 'Your SMTP uses a Gmail address, so Gmail email will be checked by default (uncheck anytime to use SMTP instead).'
+                        : 'Your custom SMTP (${config.smtp.user}) will stay active for email; Gmail email stays unchecked by default.',
+                    style: const TextStyle(
                       color: InfernalColors.gold,
                       fontSize: 11,
                       height: 1.35,
@@ -609,7 +719,9 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
 
         // 2. SMTP Gateway
         NeonPlate(
-          color: activeType == 'smtp' ? InfernalColors.success : InfernalColors.arcane,
+          color: activeEmailProvider == 'smtp'
+              ? InfernalColors.success
+              : (smtpActive ? InfernalColors.gold : InfernalColors.arcane),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -617,7 +729,11 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                 children: [
                   Icon(
                     Icons.dns_outlined,
-                    color: activeType == 'smtp' ? InfernalColors.success : InfernalColors.arcane,
+                    color: activeEmailProvider == 'smtp'
+                        ? InfernalColors.success
+                        : (smtpActive
+                            ? InfernalColors.gold
+                            : InfernalColors.arcane),
                     size: 32,
                   ),
                   const SizedBox(width: InfernalSpacing.md),
@@ -626,7 +742,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'SMTP FALLBACK',
+                          'SMTP EMAIL',
                           style: TextStyle(
                             color: InfernalColors.textPrimary,
                             fontWeight: FontWeight.bold,
@@ -636,20 +752,30 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'Outbound custom email only (No Calendar/Contacts)',
+                          'Outbound custom email (used when Gmail toggle is unchecked)',
                           style: TextStyle(color: InfernalColors.textMuted, fontSize: 11),
                         ),
                       ],
                     ),
                   ),
-                  if (activeType == 'smtp')
-                    const Icon(Icons.check_circle, color: InfernalColors.success, size: 20),
+                  if (activeEmailProvider == 'smtp')
+                    const Icon(Icons.check_circle, color: InfernalColors.success, size: 20)
+                  else if (smtpActive && activeEmailProvider == 'google')
+                    const Text(
+                      'PAUSED (GMAIL ON)',
+                      style: TextStyle(
+                        color: InfernalColors.gold,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: InfernalSpacing.md),
               const Divider(color: InfernalColors.border, height: 1),
               const SizedBox(height: InfernalSpacing.md),
-              if (activeType == 'smtp' && _showSmtpForm) ...[
+              if (smtpActive && _showSmtpForm) ...[
                 const Text(
                   'Re-enter the SMTP password to test or update settings. '
                   'Stored passwords are never sent back to the browser.',
@@ -657,10 +783,21 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                 ),
                 const SizedBox(height: InfernalSpacing.sm),
                 _buildSmtpForm(),
-              ] else if (activeType == 'smtp') ...[
+              ] else if (smtpActive) ...[
                 _buildGatewayInfo('Server Host', config.smtp.host),
                 _buildGatewayInfo('Port', config.smtp.port.toString()),
                 _buildGatewayInfo('Authentication', config.smtp.user),
+                if (activeEmailProvider == 'google') ...[
+                  const SizedBox(height: InfernalSpacing.xs),
+                  const Text(
+                    'Not currently used because "Use Gmail for outbound email" is checked above. Uncheck it to send via SMTP.',
+                    style: TextStyle(
+                      color: InfernalColors.gold,
+                      fontSize: 11,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: InfernalSpacing.md),
                 SizedBox(
                   width: double.infinity,
@@ -696,7 +833,12 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                         ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: InfernalColors.textPrimary))
                         : const Icon(Icons.link_off, color: InfernalColors.error, size: 16),
                     label: const Text('SEVER SMTP GATEWAY', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5)),
-                    onPressed: _isDisconnecting ? null : _disconnect,
+                    onPressed: _isDisconnecting
+                        ? null
+                        : () => _disconnect(
+                              target: 'smtp',
+                              otherConnected: googleActive,
+                            ),
                   ),
                 ),
               ] else if (_showSmtpForm) ...[

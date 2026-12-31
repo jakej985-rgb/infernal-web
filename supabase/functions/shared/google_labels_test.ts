@@ -7,6 +7,7 @@ import {
   isValidGoogleContactGroupResourceName,
   personBelongsToContactGroup,
   pickShopLabel,
+  resolveOutboundEmailProvider,
 } from "./google_labels.ts";
 
 Deno.test("pickShopLabel prefers sub-shop name, falls back to main shop, then default", () => {
@@ -106,4 +107,44 @@ Deno.test("contact group validators and membership matching", () => {
     ),
     false,
   );
+});
+
+Deno.test("resolveOutboundEmailProvider respects google_email_enabled toggle", () => {
+  assertEquals(
+    resolveOutboundEmailProvider({
+      type: "google",
+      google_connected: true,
+      google_email_enabled: true,
+      smtp_connected: true,
+    }),
+    "google",
+  );
+  assertEquals(
+    resolveOutboundEmailProvider({
+      type: "google",
+      google_connected: true,
+      google_email_enabled: false,
+      smtp_connected: true,
+    }),
+    "smtp",
+  );
+  assertEquals(
+    resolveOutboundEmailProvider({
+      type: "google",
+      google_connected: true,
+      google_email_enabled: false,
+      smtp_connected: false,
+    }),
+    null,
+  );
+  assertEquals(
+    resolveOutboundEmailProvider({
+      type: "smtp",
+      google_connected: false,
+      google_email_enabled: false,
+      smtp_connected: true,
+    }),
+    "smtp",
+  );
+  assertEquals(resolveOutboundEmailProvider({ type: "smtp" }), "smtp");
 });

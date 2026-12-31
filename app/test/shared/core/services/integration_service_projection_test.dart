@@ -18,6 +18,7 @@ void main() {
       'google_connected',
       'google_email',
       'google_scopes',
+      'google_email_enabled',
       'google_calendar_name',
       'google_contact_group_name',
       'smtp_connected',
@@ -142,7 +143,7 @@ void main() {
       expect(find.text('GOOGLE WORKSPACE'), findsOneWidget);
       expect(
         find.text(
-          'Connecting Google will replace your active SMTP gateway for outbound email.',
+          'Your custom SMTP (studio@shop-a.invalid) will stay active for email; Gmail email stays unchecked by default.',
         ),
         findsOneWidget,
       );
@@ -221,9 +222,10 @@ void main() {
                     ),
                   ];
                 },
-                disconnectFn: (orgId) async {
+                disconnectFn: (orgId, target) async {
                   disconnectCalls++;
                   expect(orgId, 'staging-shop-a');
+                  expect(target, 'google');
                 },
               ),
             ),
@@ -267,11 +269,99 @@ void main() {
       await tester.tap(find.text('CLOSE'));
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('google-disconnect-button')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('google-disconnect-button')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('DISCONNECT'));
       await tester.pumpAndSettle();
       expect(disconnectCalls, 1);
+    },
+  );
+
+  test('isGmailAddress and activeEmailProvider match email toggle rules', () {
+    expect(IntegrationConfig.isGmailAddress('shop@gmail.com'), isTrue);
+    expect(IntegrationConfig.isGmailAddress('SHOP@GoogleMail.com '), isTrue);
+    expect(IntegrationConfig.isGmailAddress('hello@inkandsteel.xyz'), isFalse);
+
+    final bothGmailOn = IntegrationService.mapRowToConfig({
+      'type': 'google',
+      'google_connected': true,
+      'google_email_enabled': true,
+      'smtp_connected': true,
+      'smtp_user': 'hello@inkandsteel.xyz',
+    });
+    expect(bothGmailOn.activeEmailProvider, 'google');
+
+    final bothGmailOff = IntegrationService.mapRowToConfig({
+      'type': 'smtp',
+      'google_connected': true,
+      'google_email_enabled': false,
+      'smtp_connected': true,
+      'smtp_user': 'hello@inkandsteel.xyz',
+    });
+    expect(bothGmailOff.activeEmailProvider, 'smtp');
+
+    final neitherActive = IntegrationService.mapRowToConfig({
+      'type': 'google',
+      'google_connected': true,
+      'google_email_enabled': false,
+      'smtp_connected': false,
+    });
+    expect(neitherActive.activeEmailProvider, isNull);
+  });
+
+  testWidgets(
+    'IntegrationsPage shows Gmail toggle alongside connected SMTP and switches cleanly',
+    (tester) async {
+      final toggleCalls = <bool>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            orgIdProvider.overrideWith((ref) => 'staging-shop-a'),
+            integrationServiceProvider.overrideWith(
+              (ref) => IntegrationService(
+                ref,
+                fetchConfig: (orgId, columns) async => {
+                  'org_id': orgId,
+                  'type': 'google',
+                  'google_connected': true,
+                  'google_email': 'studio@gmail.com',
+                  'google_email_enabled': true,
+                  'google_scopes': ['https://www.googleapis.com/auth/gmail.send'],
+                  'smtp_connected': true,
+                  'smtp_host': 'smtp.custom.invalid',
+                  'smtp_port': 587,
+                  'smtp_user': 'hello@custom.invalid',
+                },
+                subscribeChanges: (_, _) => () {},
+                setGoogleEmailEnabledFn: (orgId, enabled) async {
+                  expect(orgId, 'staging-shop-a');
+                  toggleCalls.add(enabled);
+                },
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: IntegrationsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('PAUSED (GMAIL ON)'), findsOneWidget);
+      expect(find.text('hello@custom.invalid'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('google-email-enabled-checkbox')),
+      );
+      await tester.pumpAndSettle();
+      expect(toggleCalls, [false]);
+      expect(
+        find.text(
+          'Outbound email switched to SMTP. Google Calendar & Contacts stay synced.',
+        ),
+        findsOneWidget,
+      );
     },
   );
 
