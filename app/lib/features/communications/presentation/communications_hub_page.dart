@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/url_launcher_helper.dart';
 import '../data/communications_provider.dart';
+import '../domain/message_templates.dart';
 import '../../clients/data/clients_provider.dart';
 import '../../../../shared/domain/client.dart' as domain;
 import '../../../../shared/domain/communication.dart';
@@ -21,6 +23,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
   final TextEditingController _messageController = TextEditingController();
   domain.Client? _selectedClient;
   String _selectedType = 'SMS';
+  bool _filterBySelectedClient = false;
 
   @override
   void dispose() {
@@ -70,8 +73,8 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: const Text(
-          'RITUAL INVOCATIONS',
-          style: TextStyle(letterSpacing: 4),
+          'COMMUNICATIONS',
+          style: TextStyle(letterSpacing: 3),
         ),
         centerTitle: false,
         backgroundColor: InfernalColors.surface,
@@ -82,9 +85,17 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
           const NeonDivider(blurRadius: 8),
           Expanded(
             child: communicationsAsync.when(
-              data: (rituals) => rituals.isEmpty
-                  ? _buildEmptyState()
-                  : _buildRitualList(rituals),
+              data: (rituals) {
+                final filtered = _filterBySelectedClient &&
+                        _selectedClient != null
+                    ? rituals
+                        .where((r) => r.clientId == _selectedClient!.id)
+                        .toList()
+                    : rituals;
+                return filtered.isEmpty
+                    ? _buildEmptyState()
+                    : _buildRitualList(filtered);
+              },
               loading: () => const Center(
                 child: CircularProgressIndicator(color: InfernalColors.blood),
               ),
@@ -241,13 +252,23 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
             ),
           ),
           const Spacer(),
+          FilterChip(
+            label: const Text('Filter', style: TextStyle(fontSize: 10)),
+            selected: _filterBySelectedClient,
+            onSelected: (val) =>
+                setState(() => _filterBySelectedClient = val),
+          ),
+          const SizedBox(width: InfernalSpacing.xs),
           IconButton(
             icon: const Icon(
               Icons.close,
               size: 16,
               color: InfernalColors.textMuted,
             ),
-            onPressed: () => setState(() => _selectedClient = null),
+            onPressed: () => setState(() {
+              _selectedClient = null;
+              _filterBySelectedClient = false;
+            }),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
           ),
@@ -266,6 +287,84 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final tpl in kQuickMessageTemplates)
+                    Padding(
+                      padding: const EdgeInsets.only(right: InfernalSpacing.xs),
+                      child: ActionChip(
+                        key: ValueKey('comm-template-${tpl.id}'),
+                        label: Text(
+                          tpl.label,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        backgroundColor: InfernalColors.surfaceElevated,
+                        side: const BorderSide(color: InfernalColors.border),
+                        onPressed: () {
+                          setState(() {
+                            if (_selectedType == 'Email') {
+                              _subjectController.text = tpl.subject;
+                            }
+                            _messageController.text = tpl.body;
+                          });
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: InfernalSpacing.xs),
+          if (_selectedType == 'SMS')
+            Padding(
+              padding: const EdgeInsets.only(bottom: InfernalSpacing.xs),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Logs message in studio history (automated SMS gateway '
+                      'not configured yet).',
+                      style: TextStyle(
+                        color: InfernalColors.textMuted,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                  if (_selectedClient != null &&
+                      _selectedClient!.phone.trim().isNotEmpty)
+                    TextButton.icon(
+                      key: const ValueKey('comm-open-sms-app'),
+                      onPressed: () {
+                        final uri = buildSmsLaunchUri(
+                          phone: _selectedClient!.phone,
+                          body: _messageController.text,
+                        );
+                        if (uri == null) return;
+                        try {
+                          openUrl(uri.toString());
+                        } on UnsupportedError {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'SMS launch is not supported on this platform.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.open_in_new, size: 14),
+                      label: const Text(
+                        'OPEN SMS APP',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           if (_selectedType == 'Email') ...[
             TextField(
               key: const ValueKey('comm-email-subject'),
