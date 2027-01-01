@@ -148,8 +148,41 @@ Future<void> _pumpHub(
 
 void main() {
   test('category list excludes Machines & Power and helpers behave cleanly', () {
-    expect(kInventoryCategories, hasLength(9));
+    expect(kInventoryCategories, hasLength(11));
     expect(kInventoryCategories, isNot(contains('Machines & Power')));
+    expect(
+      kInventoryCategories,
+      containsAll(['Piercing Needles & Tools', 'Piercing Jewelry']),
+    );
+    expect(
+      formatInventorySpecSummary(
+        brand: 'Neometal',
+        subcategory: 'Labret / Flatback',
+        attributes: {
+          'gauge': '16G',
+          'length_diameter': '8mm',
+          'material': 'ASTM F136 Titanium',
+          'threading': 'Threadless',
+          'color_gem': 'Opal',
+        },
+      ),
+      'Neometal · Labret / Flatback · 16G · 8mm · ASTM F136 Titanium · '
+      'Threadless · Opal',
+    );
+    expect(
+      categorySpecFor('Aftercare').subcategories,
+      contains('Saline Spray / Mist'),
+    );
+    expect(
+      categorySpecFor('Cleaning & Sterilization').subcategories,
+      contains('Spore Test Strips'),
+    );
+    for (final cat in kInventoryCategories) {
+      expect(cat.length, lessThanOrEqualTo(40));
+      for (final sub in categorySpecFor(cat).subcategories) {
+        expect(sub.length, lessThanOrEqualTo(40));
+      }
+    }
     expect(
       formatInventorySpecSummary(
         brand: 'Kwadron',
@@ -418,6 +451,21 @@ void main() {
     expect(find.text('RECOMMENDED'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('inventory-form-attr-taper')),
+      findsOneWidget,
+    );
+
+    // Switching to Piercing Jewelry shows gauge, threading & RECOMMENDED.
+    await tester.tap(
+      find.byKey(const ValueKey('inventory-form-cat-Piercing Jewelry')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('RECOMMENDED'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('inventory-form-attr-gauge-16G')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('inventory-form-attr-threading-Threadless')),
       findsOneWidget,
     );
 
