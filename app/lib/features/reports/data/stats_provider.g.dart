@@ -48,4 +48,4 @@ final class ShopOverviewStatsProvider
   }
 }
 
-String _$shopOverviewStatsHash() => r'27f00121631c4d840439748f29c40a4b7d3b5fa6';
+String _$shopOverviewStatsHash() => r'e14c260213d3e8dc03bdc8ff7b7e98cb6452a33d';

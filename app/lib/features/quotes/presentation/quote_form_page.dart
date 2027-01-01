@@ -34,6 +34,8 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
   final _heightCtrl = TextEditingController();
 
   bool _isCoverUp = false;
+  String _depositStatus = 'pending';
+  double _depositAmountPaid = 0.0;
 
   // Complexity (1-5)
   double _coverage = 3;
@@ -154,6 +156,8 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
             _priceLowCtrl.text = quote.priceLow.toString();
             _priceHighCtrl.text = quote.priceHigh.toString();
             _depositCtrl.text = quote.recommendedDeposit.toString();
+            _depositStatus = quote.depositStatus;
+            _depositAmountPaid = quote.depositAmountPaid;
             _notesCtrl.text = quote.notes ?? '';
           });
         }
@@ -227,6 +231,8 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         similarJobsCount: 0,
         notes: _notesCtrl.text,
         photoPath: null,
+        depositStatus: _depositStatus,
+        depositAmountPaid: _depositAmountPaid,
         createdAt: DateTime.now(), // Ignored on update usually
       );
 

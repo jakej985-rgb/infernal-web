@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../shared/domain/enums.dart';
 import '../data/quotes_provider.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
@@ -182,6 +183,45 @@ class QuoteDetailsPage extends ConsumerWidget {
                       'Recommended Deposit: \$${quote.recommendedDeposit.toStringAsFixed(0)}',
                       style: const TextStyle(color: InfernalColors.textMuted),
                     ),
+                    const SizedBox(height: InfernalSpacing.sm),
+                    _DepositStatusRow(
+                      quoteId: quote.id,
+                      recommendedDeposit: quote.recommendedDeposit,
+                      depositStatus: quote.depositStatus,
+                      depositAmountPaid: quote.depositAmountPaid,
+                    ),
+                    const SizedBox(height: InfernalSpacing.md),
+                    Wrap(
+                      alignment: WrapAlignment.center,
+                      spacing: InfernalSpacing.sm,
+                      runSpacing: InfernalSpacing.sm,
+                      children: [
+                        if (quote.isConverted)
+                          Chip(
+                            key: const ValueKey('quote-converted-chip'),
+                            avatar: const Icon(
+                              Icons.event_available,
+                              size: 16,
+                              color: Colors.green,
+                            ),
+                            label: const Text('BOOKED'),
+                            backgroundColor: InfernalColors.surfaceElevated,
+                            side: const BorderSide(color: Colors.green),
+                          ),
+                        ElevatedButton.icon(
+                          key: const ValueKey('convert-quote-to-appointment'),
+                          onPressed: () => context.push(
+                            '${AppRoutes.appointments}/new?quoteId=${quote.id}',
+                          ),
+                          icon: const Icon(Icons.event_outlined, size: 18),
+                          label: Text(
+                            quote.isConverted
+                                ? 'BOOK ANOTHER SESSION'
+                                : 'CONVERT TO APPOINTMENT',
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               ),
@@ -330,6 +370,103 @@ class _Factor extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _DepositStatusRow extends ConsumerWidget {
+  final int quoteId;
+  final double recommendedDeposit;
+  final String depositStatus;
+  final double depositAmountPaid;
+
+  const _DepositStatusRow({
+    required this.quoteId,
+    required this.recommendedDeposit,
+    required this.depositStatus,
+    required this.depositAmountPaid,
+  });
+
+  Color _colorFor(DepositStatus status) {
+    switch (status) {
+      case DepositStatus.paid:
+        return Colors.green;
+      case DepositStatus.pending:
+        return InfernalColors.gold;
+      case DepositStatus.waived:
+        return InfernalColors.arcane;
+      case DepositStatus.refunded:
+        return InfernalColors.error;
+      case DepositStatus.none:
+        return InfernalColors.textMuted;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = DepositStatus.parse(
+      depositStatus,
+      fallback: DepositStatus.pending,
+    );
+    final accent = _colorFor(current);
+    final options = const [
+      DepositStatus.pending,
+      DepositStatus.paid,
+      DepositStatus.waived,
+      DepositStatus.refunded,
+    ];
+
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: InfernalSpacing.xs,
+      runSpacing: InfernalSpacing.xs,
+      children: [
+        for (final option in options)
+          ChoiceChip(
+            key: ValueKey('quote-deposit-status-${option.dbValue}'),
+            label: Text(
+              option == DepositStatus.paid &&
+                      current == DepositStatus.paid &&
+                      depositAmountPaid > 0
+                  ? 'Paid (\$${depositAmountPaid.toStringAsFixed(0)})'
+                  : option.displayName,
+            ),
+            selected: current == option,
+            selectedColor: accent.withValues(alpha: 0.2),
+            side: BorderSide(
+              color: current == option ? accent : InfernalColors.border,
+            ),
+            labelStyle: TextStyle(
+              color: current == option ? accent : InfernalColors.textSecondary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+            onSelected: (selected) async {
+              if (!selected || option == current) return;
+              final amountPaid = option == DepositStatus.paid
+                  ? (depositAmountPaid > 0
+                        ? depositAmountPaid
+                        : recommendedDeposit)
+                  : 0.0;
+              try {
+                await ref
+                    .read(quotesServiceProvider)
+                    .updateDepositStatus(
+                      quoteId: quoteId,
+                      status: option.dbValue,
+                      amountPaid: amountPaid,
+                    );
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text('Error: $e')));
+                }
+              }
+            },
+          ),
       ],
     );
   }

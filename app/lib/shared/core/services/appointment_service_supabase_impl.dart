@@ -56,6 +56,13 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
 
   @override
   Future<void> createAppointment(domain.Appointment appointment) async {
+    await createAppointmentReturningUuid(appointment);
+  }
+
+  @override
+  Future<String> createAppointmentReturningUuid(
+    domain.Appointment appointment,
+  ) async {
     try {
       final clientUuid = _idMapper.getUuid('client', appointment.clientId);
       if (clientUuid == null) {
@@ -80,12 +87,19 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
         'status': appointment.status,
         'price_charged': appointment.priceCharged,
         'final_price': appointment.finalPrice,
+        'deposit_amount': appointment.depositAmount < 0
+            ? 0.0
+            : appointment.depositAmount,
+        'deposit_status': appointment.depositStatus,
+        if ((appointment.sourceQuoteUuid ?? '').trim().isNotEmpty)
+          'source_quote_id': appointment.sourceQuoteUuid!.trim(),
         'is_deleted': false,
         'created_at': DateTime.now().toUtc().toIso8601String(),
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
 
       await _idMapper.registerUuid('appointment', uuidVal);
+      return uuidVal;
     } catch (e) {
       throw Exception('Failed to create appointment: $e');
     }
@@ -114,6 +128,10 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
         'status': appointment.status,
         'price_charged': appointment.priceCharged,
         'final_price': appointment.finalPrice,
+        'deposit_amount': appointment.depositAmount < 0
+            ? 0.0
+            : appointment.depositAmount,
+        'deposit_status': appointment.depositStatus,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', uuidVal);
     } catch (e) {
@@ -202,6 +220,9 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
     final status = row['status'] as String? ?? 'Scheduled';
     final priceCharged = (row['price_charged'] as num?)?.toDouble() ?? 0.0;
     final finalPrice = (row['final_price'] as num?)?.toDouble();
+    final depositAmount = (row['deposit_amount'] as num?)?.toDouble() ?? 0.0;
+    final depositStatus = row['deposit_status'] as String? ?? 'none';
+    final sourceQuoteUuid = row['source_quote_id'] as String?;
 
     final updatedAt = DateTime.parse(row['updated_at'] as String? ?? row['created_at'] as String);
 
@@ -218,6 +239,9 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
       status: status,
       priceCharged: priceCharged,
       finalPrice: finalPrice,
+      depositAmount: depositAmount,
+      depositStatus: depositStatus,
+      sourceQuoteUuid: sourceQuoteUuid,
       lastModifiedUtc: updatedAt.toUtc(),
       isDeleted: row['is_deleted'] as bool? ?? false,
     );

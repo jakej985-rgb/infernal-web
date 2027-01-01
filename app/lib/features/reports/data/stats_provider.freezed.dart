@@ -14,7 +14,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$ShopOverviewStats {
 
- double get totalRevenue; int get totalClients; int get completedAppointments; int get upcomingAppointments; Map<String, int> get appointmentsByStatus; List<RevenueDataPoint> get revenueOverTime;
+ double get totalRevenue; int get totalClients; int get completedAppointments; int get upcomingAppointments; double get depositsCollected; double get pendingDeposits; Map<String, int> get appointmentsByStatus; List<RevenueDataPoint> get revenueOverTime;
 /// Create a copy of ShopOverviewStats
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -25,16 +25,16 @@ $ShopOverviewStatsCopyWith<ShopOverviewStats> get copyWith => _$ShopOverviewStat
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is ShopOverviewStats&&(identical(other.totalRevenue, totalRevenue) || other.totalRevenue == totalRevenue)&&(identical(other.totalClients, totalClients) || other.totalClients == totalClients)&&(identical(other.completedAppointments, completedAppointments) || other.completedAppointments == completedAppointments)&&(identical(other.upcomingAppointments, upcomingAppointments) || other.upcomingAppointments == upcomingAppointments)&&const DeepCollectionEquality().equals(other.appointmentsByStatus, appointmentsByStatus)&&const DeepCollectionEquality().equals(other.revenueOverTime, revenueOverTime));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is ShopOverviewStats&&(identical(other.totalRevenue, totalRevenue) || other.totalRevenue == totalRevenue)&&(identical(other.totalClients, totalClients) || other.totalClients == totalClients)&&(identical(other.completedAppointments, completedAppointments) || other.completedAppointments == completedAppointments)&&(identical(other.upcomingAppointments, upcomingAppointments) || other.upcomingAppointments == upcomingAppointments)&&(identical(other.depositsCollected, depositsCollected) || other.depositsCollected == depositsCollected)&&(identical(other.pendingDeposits, pendingDeposits) || other.pendingDeposits == pendingDeposits)&&const DeepCollectionEquality().equals(other.appointmentsByStatus, appointmentsByStatus)&&const DeepCollectionEquality().equals(other.revenueOverTime, revenueOverTime));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,totalRevenue,totalClients,completedAppointments,upcomingAppointments,const DeepCollectionEquality().hash(appointmentsByStatus),const DeepCollectionEquality().hash(revenueOverTime));
+int get hashCode => Object.hash(runtimeType,totalRevenue,totalClients,completedAppointments,upcomingAppointments,depositsCollected,pendingDeposits,const DeepCollectionEquality().hash(appointmentsByStatus),const DeepCollectionEquality().hash(revenueOverTime));
 
 @override
 String toString() {
-  return 'ShopOverviewStats(totalRevenue: $totalRevenue, totalClients: $totalClients, completedAppointments: $completedAppointments, upcomingAppointments: $upcomingAppointments, appointmentsByStatus: $appointmentsByStatus, revenueOverTime: $revenueOverTime)';
+  return 'ShopOverviewStats(totalRevenue: $totalRevenue, totalClients: $totalClients, completedAppointments: $completedAppointments, upcomingAppointments: $upcomingAppointments, depositsCollected: $depositsCollected, pendingDeposits: $pendingDeposits, appointmentsByStatus: $appointmentsByStatus, revenueOverTime: $revenueOverTime)';
 }
 
 
@@ -45,7 +45,7 @@ abstract mixin class $ShopOverviewStatsCopyWith<$Res>  {
   factory $ShopOverviewStatsCopyWith(ShopOverviewStats value, $Res Function(ShopOverviewStats) _then) = _$ShopOverviewStatsCopyWithImpl;
 @useResult
 $Res call({
- double totalRevenue, int totalClients, int completedAppointments, int upcomingAppointments, Map<String, int> appointmentsByStatus, List<RevenueDataPoint> revenueOverTime
+ double totalRevenue, int totalClients, int completedAppointments, int upcomingAppointments, double depositsCollected, double pendingDeposits, Map<String, int> appointmentsByStatus, List<RevenueDataPoint> revenueOverTime
 });
 
 
@@ -62,13 +62,15 @@ class _$ShopOverviewStatsCopyWithImpl<$Res>
 
 /// Create a copy of ShopOverviewStats
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? totalRevenue = null,Object? totalClients = null,Object? completedAppointments = null,Object? upcomingAppointments = null,Object? appointmentsByStatus = null,Object? revenueOverTime = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? totalRevenue = null,Object? totalClients = null,Object? completedAppointments = null,Object? upcomingAppointments = null,Object? depositsCollected = null,Object? pendingDeposits = null,Object? appointmentsByStatus = null,Object? revenueOverTime = null,}) {
   return _then(_self.copyWith(
 totalRevenue: null == totalRevenue ? _self.totalRevenue : totalRevenue // ignore: cast_nullable_to_non_nullable
 as double,totalClients: null == totalClients ? _self.totalClients : totalClients // ignore: cast_nullable_to_non_nullable
 as int,completedAppointments: null == completedAppointments ? _self.completedAppointments : completedAppointments // ignore: cast_nullable_to_non_nullable
 as int,upcomingAppointments: null == upcomingAppointments ? _self.upcomingAppointments : upcomingAppointments // ignore: cast_nullable_to_non_nullable
-as int,appointmentsByStatus: null == appointmentsByStatus ? _self.appointmentsByStatus : appointmentsByStatus // ignore: cast_nullable_to_non_nullable
+as int,depositsCollected: null == depositsCollected ? _self.depositsCollected : depositsCollected // ignore: cast_nullable_to_non_nullable
+as double,pendingDeposits: null == pendingDeposits ? _self.pendingDeposits : pendingDeposits // ignore: cast_nullable_to_non_nullable
+as double,appointmentsByStatus: null == appointmentsByStatus ? _self.appointmentsByStatus : appointmentsByStatus // ignore: cast_nullable_to_non_nullable
 as Map<String, int>,revenueOverTime: null == revenueOverTime ? _self.revenueOverTime : revenueOverTime // ignore: cast_nullable_to_non_nullable
 as List<RevenueDataPoint>,
   ));
@@ -155,10 +157,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  double depositsCollected,  double pendingDeposits,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _ShopOverviewStats() when $default != null:
-return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.appointmentsByStatus,_that.revenueOverTime);case _:
+return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.depositsCollected,_that.pendingDeposits,_that.appointmentsByStatus,_that.revenueOverTime);case _:
   return orElse();
 
 }
@@ -176,10 +178,10 @@ return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointment
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  double depositsCollected,  double pendingDeposits,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)  $default,) {final _that = this;
 switch (_that) {
 case _ShopOverviewStats():
-return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.appointmentsByStatus,_that.revenueOverTime);case _:
+return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.depositsCollected,_that.pendingDeposits,_that.appointmentsByStatus,_that.revenueOverTime);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -196,10 +198,10 @@ return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointment
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( double totalRevenue,  int totalClients,  int completedAppointments,  int upcomingAppointments,  double depositsCollected,  double pendingDeposits,  Map<String, int> appointmentsByStatus,  List<RevenueDataPoint> revenueOverTime)?  $default,) {final _that = this;
 switch (_that) {
 case _ShopOverviewStats() when $default != null:
-return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.appointmentsByStatus,_that.revenueOverTime);case _:
+return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointments,_that.upcomingAppointments,_that.depositsCollected,_that.pendingDeposits,_that.appointmentsByStatus,_that.revenueOverTime);case _:
   return null;
 
 }
@@ -211,13 +213,15 @@ return $default(_that.totalRevenue,_that.totalClients,_that.completedAppointment
 
 
 class _ShopOverviewStats implements ShopOverviewStats {
-  const _ShopOverviewStats({required this.totalRevenue, required this.totalClients, required this.completedAppointments, required this.upcomingAppointments, required final  Map<String, int> appointmentsByStatus, required final  List<RevenueDataPoint> revenueOverTime}): _appointmentsByStatus = appointmentsByStatus,_revenueOverTime = revenueOverTime;
+  const _ShopOverviewStats({required this.totalRevenue, required this.totalClients, required this.completedAppointments, required this.upcomingAppointments, this.depositsCollected = 0.0, this.pendingDeposits = 0.0, required final  Map<String, int> appointmentsByStatus, required final  List<RevenueDataPoint> revenueOverTime}): _appointmentsByStatus = appointmentsByStatus,_revenueOverTime = revenueOverTime;
   
 
 @override final  double totalRevenue;
 @override final  int totalClients;
 @override final  int completedAppointments;
 @override final  int upcomingAppointments;
+@override@JsonKey() final  double depositsCollected;
+@override@JsonKey() final  double pendingDeposits;
  final  Map<String, int> _appointmentsByStatus;
 @override Map<String, int> get appointmentsByStatus {
   if (_appointmentsByStatus is EqualUnmodifiableMapView) return _appointmentsByStatus;
@@ -243,16 +247,16 @@ _$ShopOverviewStatsCopyWith<_ShopOverviewStats> get copyWith => __$ShopOverviewS
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ShopOverviewStats&&(identical(other.totalRevenue, totalRevenue) || other.totalRevenue == totalRevenue)&&(identical(other.totalClients, totalClients) || other.totalClients == totalClients)&&(identical(other.completedAppointments, completedAppointments) || other.completedAppointments == completedAppointments)&&(identical(other.upcomingAppointments, upcomingAppointments) || other.upcomingAppointments == upcomingAppointments)&&const DeepCollectionEquality().equals(other._appointmentsByStatus, _appointmentsByStatus)&&const DeepCollectionEquality().equals(other._revenueOverTime, _revenueOverTime));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _ShopOverviewStats&&(identical(other.totalRevenue, totalRevenue) || other.totalRevenue == totalRevenue)&&(identical(other.totalClients, totalClients) || other.totalClients == totalClients)&&(identical(other.completedAppointments, completedAppointments) || other.completedAppointments == completedAppointments)&&(identical(other.upcomingAppointments, upcomingAppointments) || other.upcomingAppointments == upcomingAppointments)&&(identical(other.depositsCollected, depositsCollected) || other.depositsCollected == depositsCollected)&&(identical(other.pendingDeposits, pendingDeposits) || other.pendingDeposits == pendingDeposits)&&const DeepCollectionEquality().equals(other._appointmentsByStatus, _appointmentsByStatus)&&const DeepCollectionEquality().equals(other._revenueOverTime, _revenueOverTime));
 }
 
 
 @override
-int get hashCode => Object.hash(runtimeType,totalRevenue,totalClients,completedAppointments,upcomingAppointments,const DeepCollectionEquality().hash(_appointmentsByStatus),const DeepCollectionEquality().hash(_revenueOverTime));
+int get hashCode => Object.hash(runtimeType,totalRevenue,totalClients,completedAppointments,upcomingAppointments,depositsCollected,pendingDeposits,const DeepCollectionEquality().hash(_appointmentsByStatus),const DeepCollectionEquality().hash(_revenueOverTime));
 
 @override
 String toString() {
-  return 'ShopOverviewStats(totalRevenue: $totalRevenue, totalClients: $totalClients, completedAppointments: $completedAppointments, upcomingAppointments: $upcomingAppointments, appointmentsByStatus: $appointmentsByStatus, revenueOverTime: $revenueOverTime)';
+  return 'ShopOverviewStats(totalRevenue: $totalRevenue, totalClients: $totalClients, completedAppointments: $completedAppointments, upcomingAppointments: $upcomingAppointments, depositsCollected: $depositsCollected, pendingDeposits: $pendingDeposits, appointmentsByStatus: $appointmentsByStatus, revenueOverTime: $revenueOverTime)';
 }
 
 
@@ -263,7 +267,7 @@ abstract mixin class _$ShopOverviewStatsCopyWith<$Res> implements $ShopOverviewS
   factory _$ShopOverviewStatsCopyWith(_ShopOverviewStats value, $Res Function(_ShopOverviewStats) _then) = __$ShopOverviewStatsCopyWithImpl;
 @override @useResult
 $Res call({
- double totalRevenue, int totalClients, int completedAppointments, int upcomingAppointments, Map<String, int> appointmentsByStatus, List<RevenueDataPoint> revenueOverTime
+ double totalRevenue, int totalClients, int completedAppointments, int upcomingAppointments, double depositsCollected, double pendingDeposits, Map<String, int> appointmentsByStatus, List<RevenueDataPoint> revenueOverTime
 });
 
 
@@ -280,13 +284,15 @@ class __$ShopOverviewStatsCopyWithImpl<$Res>
 
 /// Create a copy of ShopOverviewStats
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? totalRevenue = null,Object? totalClients = null,Object? completedAppointments = null,Object? upcomingAppointments = null,Object? appointmentsByStatus = null,Object? revenueOverTime = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? totalRevenue = null,Object? totalClients = null,Object? completedAppointments = null,Object? upcomingAppointments = null,Object? depositsCollected = null,Object? pendingDeposits = null,Object? appointmentsByStatus = null,Object? revenueOverTime = null,}) {
   return _then(_ShopOverviewStats(
 totalRevenue: null == totalRevenue ? _self.totalRevenue : totalRevenue // ignore: cast_nullable_to_non_nullable
 as double,totalClients: null == totalClients ? _self.totalClients : totalClients // ignore: cast_nullable_to_non_nullable
 as int,completedAppointments: null == completedAppointments ? _self.completedAppointments : completedAppointments // ignore: cast_nullable_to_non_nullable
 as int,upcomingAppointments: null == upcomingAppointments ? _self.upcomingAppointments : upcomingAppointments // ignore: cast_nullable_to_non_nullable
-as int,appointmentsByStatus: null == appointmentsByStatus ? _self._appointmentsByStatus : appointmentsByStatus // ignore: cast_nullable_to_non_nullable
+as int,depositsCollected: null == depositsCollected ? _self.depositsCollected : depositsCollected // ignore: cast_nullable_to_non_nullable
+as double,pendingDeposits: null == pendingDeposits ? _self.pendingDeposits : pendingDeposits // ignore: cast_nullable_to_non_nullable
+as double,appointmentsByStatus: null == appointmentsByStatus ? _self._appointmentsByStatus : appointmentsByStatus // ignore: cast_nullable_to_non_nullable
 as Map<String, int>,revenueOverTime: null == revenueOverTime ? _self._revenueOverTime : revenueOverTime // ignore: cast_nullable_to_non_nullable
 as List<RevenueDataPoint>,
   ));
