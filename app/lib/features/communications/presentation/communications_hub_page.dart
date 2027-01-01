@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../shared/domain/client.dart' as domain;
+import '../../../shared/domain/communication.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_launcher_helper.dart';
-import '../data/communications_provider.dart';
-import '../domain/message_templates.dart';
 import '../../clients/data/clients_provider.dart';
-import '../../../../shared/domain/client.dart' as domain;
-import '../../../../shared/domain/communication.dart';
+import '../data/communications_provider.dart';
+import '../domain/conversation_threads.dart';
+import '../domain/message_templates.dart';
 
 class CommunicationsHubPage extends ConsumerStatefulWidget {
   const CommunicationsHubPage({super.key});
@@ -19,34 +23,51 @@ class CommunicationsHubPage extends ConsumerStatefulWidget {
 }
 
 class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
+  final TextEditingController _searchController = TextEditingController();
   final TextEditingController _subjectController = TextEditingController();
   final TextEditingController _messageController = TextEditingController();
-  domain.Client? _selectedClient;
+
+  String _searchQuery = '';
+  String _typeFilter = 'ALL';
   String _selectedType = 'SMS';
-  bool _filterBySelectedClient = false;
+  String? _selectedThreadKey;
+  domain.Client? _draftClient;
+  bool _mobileShowingThread = false;
 
   @override
   void dispose() {
+    _searchController.dispose();
     _subjectController.dispose();
     _messageController.dispose();
     super.dispose();
   }
 
-  Future<void> _sendInvocation() async {
-    if (_messageController.text.isEmpty) return;
+  domain.Client? _resolveClientById(List<domain.Client> clients, int? id) {
+    if (id == null) return null;
+    for (final client in clients) {
+      if (client.id == id) return client;
+    }
+    return null;
+  }
 
-    final content = _messageController.text;
-    final subject = _selectedType == 'Email'
-        ? _subjectController.text.trim()
-        : '';
-    final clientName = _selectedClient != null
-        ? '${_selectedClient!.firstName} ${_selectedClient!.lastName}'
-        : 'Unknown Soul';
+  Future<void> _sendMessage({
+    required domain.Client? recipient,
+    required String fallbackName,
+    required String activeThreadKey,
+  }) async {
+    final content = _messageController.text.trim();
+    if (content.isEmpty) return;
+
+    final subject =
+        _selectedType == 'Email' ? _subjectController.text.trim() : '';
+    final clientName = recipient != null
+        ? '${recipient.firstName} ${recipient.lastName}'.trim()
+        : fallbackName;
 
     final ritual = CommunicationRitual(
       id: 0,
-      clientId: _selectedClient?.id,
-      clientName: clientName,
+      clientId: recipient?.id,
+      clientName: clientName.isEmpty ? kUnassignedThreadLabel : clientName,
       type: _selectedType,
       direction: 'OUTBOUND',
       subject: subject,
@@ -58,20 +79,63 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
     await ref
         .read(communicationsServiceProvider.notifier)
         .sendCommunication(ritual);
+    if (!mounted) return;
     _subjectController.clear();
     _messageController.clear();
     setState(() {
-      _selectedClient = null;
+      _selectedThreadKey = activeThreadKey;
+      _draftClient = recipient;
+    });
+  }
+
+  void _selectThread(ConversationThread thread, List<domain.Client> clients) {
+    setState(() {
+      _selectedThreadKey = thread.key;
+      _draftClient = _resolveClientById(clients, thread.clientId);
+      _mobileShowingThread = true;
+    });
+  }
+
+  Future<void> _openClientPicker() async {
+    final picked = await showModalBottomSheet<domain.Client>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: InfernalColors.background,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(InfernalRadius.lg),
+        ),
+      ),
+      builder: (_) => const _ClientPickerSheet(),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _draftClient = picked;
+      _selectedThreadKey = threadKeyForClient(
+        clientId: picked.id,
+        clientName: '${picked.firstName} ${picked.lastName}',
+      );
+      _mobileShowingThread = true;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final communicationsAsync = ref.watch(communicationsProvider);
+    final clients = ref.watch(allClientsProvider).asData?.value ?? const [];
+    final isWide = MediaQuery.sizeOf(context).width >= 800;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        leading: !isWide && _mobileShowingThread
+            ? IconButton(
+                key: const ValueKey('comms-mobile-back'),
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'Back to conversations',
+                onPressed: () => setState(() => _mobileShowingThread = false),
+              )
+            : null,
         title: const Text(
           'COMMUNICATIONS',
           style: TextStyle(letterSpacing: 3),
@@ -79,100 +143,531 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
         centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
+        actions: [
+          IconButton(
+            key: const ValueKey('comms-new-message-button'),
+            tooltip: 'New message to client',
+            icon: const Icon(Icons.edit_square, color: InfernalColors.gold),
+            onPressed: _openClientPicker,
+          ),
+        ],
       ),
       body: Column(
         children: [
           const NeonDivider(blurRadius: 8),
           Expanded(
             child: communicationsAsync.when(
-              data: (rituals) {
-                final filtered = _filterBySelectedClient &&
-                        _selectedClient != null
-                    ? rituals
-                        .where((r) => r.clientId == _selectedClient!.id)
-                        .toList()
-                    : rituals;
-                return filtered.isEmpty
-                    ? _buildEmptyState()
-                    : _buildRitualList(filtered);
-              },
               loading: () => const Center(
                 child: CircularProgressIndicator(color: InfernalColors.blood),
               ),
-              error: (err, stack) => Center(
+              error: (err, _) => Center(
                 child: Text(
-                  'Ritual error: $err',
+                  'Error loading messages: $err',
                   style: const TextStyle(color: InfernalColors.error),
                 ),
               ),
+              data: (rituals) {
+                final threads = groupCommunicationThreads(
+                  rituals,
+                  searchQuery: _searchQuery,
+                  typeFilter: _typeFilter,
+                );
+                final activeDraftKey = _draftClient != null
+                    ? threadKeyForClient(
+                        clientId: _draftClient!.id,
+                        clientName:
+                            '${_draftClient!.firstName} ${_draftClient!.lastName}',
+                      )
+                    : null;
+
+                ConversationThread? activeThread;
+                if (_selectedThreadKey != null) {
+                  for (final t in threads) {
+                    if (t.key == _selectedThreadKey) {
+                      activeThread = t;
+                      break;
+                    }
+                  }
+                }
+                if (activeThread == null &&
+                    activeDraftKey == null &&
+                    isWide &&
+                    threads.isNotEmpty) {
+                  activeThread = threads.first;
+                }
+
+                final recipient = activeThread != null
+                    ? _resolveClientById(clients, activeThread.clientId)
+                    : _draftClient;
+                final activeKey =
+                    activeThread?.key ?? activeDraftKey ?? kUnassignedThreadKey;
+                final activeName = activeThread?.displayName ??
+                    (recipient != null
+                        ? '${recipient.firstName} ${recipient.lastName}'.trim()
+                        : kUnassignedThreadLabel);
+                final activeClientId = activeThread?.clientId ?? recipient?.id;
+
+                final sidebar = _buildSidebar(
+                  threads: threads,
+                  clients: clients,
+                  activeKey: activeThread?.key ?? activeDraftKey,
+                  draftClient:
+                      activeThread == null && activeDraftKey != null
+                          ? _draftClient
+                          : null,
+                );
+                final threadPane = _buildThreadPane(
+                  activeThread: activeThread,
+                  recipient: recipient,
+                  activeKey: activeKey,
+                  activeName: activeName,
+                  activeClientId: activeClientId,
+                  hasAnySelection:
+                      activeThread != null || activeDraftKey != null,
+                );
+
+                if (isWide) {
+                  return Row(
+                    children: [
+                      SizedBox(width: 310, child: sidebar),
+                      const VerticalDivider(
+                        width: 1,
+                        color: InfernalColors.border,
+                      ),
+                      Expanded(child: threadPane),
+                    ],
+                  );
+                }
+                return _mobileShowingThread ? threadPane : sidebar;
+              },
             ),
           ),
-          if (_selectedClient != null) _buildRecipientIndicator(),
-          _buildRitualComposer(),
         ],
       ),
     );
   }
 
-  Widget _buildEmptyState() {
-    return Center(
+  Widget _buildSidebar({
+    required List<ConversationThread> threads,
+    required List<domain.Client> clients,
+    required String? activeKey,
+    required domain.Client? draftClient,
+  }) {
+    return Material(
+      color: InfernalColors.surface,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.auto_fix_high,
-            size: 64,
-            color: InfernalColors.textMuted.withValues(alpha: 0.3),
+          Padding(
+            padding: const EdgeInsets.all(InfernalSpacing.sm),
+            child: Column(
+              children: [
+                TextField(
+                  key: const ValueKey('comms-thread-search'),
+                  controller: _searchController,
+                  style: const TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontSize: 13,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: 'Search clients or messages...',
+                    hintStyle: const TextStyle(
+                      color: InfernalColors.textMuted,
+                      fontSize: 12,
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search,
+                      size: 18,
+                      color: InfernalColors.textMuted,
+                    ),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.close, size: 16),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _searchQuery = '');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: InfernalColors.background,
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(InfernalRadius.pill),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onChanged: (val) => setState(() => _searchQuery = val),
+                ),
+                const SizedBox(height: InfernalSpacing.xs),
+                Row(
+                  children: [
+                    _buildFilterChip('ALL', 'All', 'comms-filter-all'),
+                    const SizedBox(width: InfernalSpacing.xs),
+                    _buildFilterChip('SMS', 'SMS', 'comms-filter-sms'),
+                    const SizedBox(width: InfernalSpacing.xs),
+                    _buildFilterChip('Email', 'Email', 'comms-filter-email'),
+                  ],
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: InfernalSpacing.md),
-          const Text(
-            'NO MESSAGES YET',
-            style: TextStyle(color: InfernalColors.textMuted, letterSpacing: 2),
+          const Divider(height: 1, color: InfernalColors.divider),
+          Expanded(
+            child: threads.isEmpty && draftClient == null
+                ? _buildEmptySidebar()
+                : ListView(
+                    children: [
+                      if (draftClient != null)
+                        _buildDraftTile(draftClient, activeKey),
+                      for (final thread in threads)
+                        _buildThreadTile(
+                          thread: thread,
+                          isSelected: thread.key == activeKey,
+                          onTap: () => _selectThread(thread, clients),
+                        ),
+                    ],
+                  ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildRitualList(List<CommunicationRitual> rituals) {
+  Widget _buildFilterChip(String value, String label, String keyName) {
+    final selected = _typeFilter == value;
+    return ChoiceChip(
+      key: ValueKey(keyName),
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      selectedColor: InfernalColors.blood.withValues(alpha: 0.25),
+      side: BorderSide(
+        color: selected ? InfernalColors.blood : InfernalColors.border,
+      ),
+      onSelected: (_) => setState(() => _typeFilter = value),
+    );
+  }
+
+  Widget _buildEmptySidebar() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(InfernalSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.forum_outlined,
+              size: 40,
+              color: InfernalColors.textMuted.withValues(alpha: 0.4),
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            const Text(
+              'NO MESSAGES YET',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: InfernalColors.textMuted,
+                letterSpacing: 1.8,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.sm),
+            TextButton.icon(
+              onPressed: _openClientPicker,
+              icon: const Icon(Icons.person_add_outlined, size: 16),
+              label: const Text('Start a chat'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDraftTile(domain.Client client, String? activeKey) {
+    final name = '${client.firstName} ${client.lastName}'.trim();
+    final key = threadKeyForClient(clientId: client.id, clientName: name);
+    final selected = activeKey == key;
+    return ListTile(
+      key: ValueKey('comms-draft-tile-$key'),
+      selected: selected,
+      selectedTileColor: InfernalColors.blood.withValues(alpha: 0.14),
+      leading: _buildAvatar(name, isUnassigned: false),
+      title: Text(
+        name.isEmpty ? 'New client' : name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: InfernalColors.textPrimary,
+          fontWeight: FontWeight.w600,
+          fontSize: 14,
+        ),
+      ),
+      subtitle: const Text(
+        'New conversation',
+        maxLines: 1,
+        style: TextStyle(color: InfernalColors.gold, fontSize: 12),
+      ),
+      onTap: () => setState(() {
+        _selectedThreadKey = key;
+        _draftClient = client;
+        _mobileShowingThread = true;
+      }),
+    );
+  }
+
+  Widget _buildThreadTile({
+    required ConversationThread thread,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    final latest = thread.latestMessage;
+    final prefix = latest.direction == 'OUTBOUND' ? 'You: ' : '';
+    final preview = latest.subject.isNotEmpty
+        ? '$prefix${latest.subject} — ${latest.content}'
+        : '$prefix${latest.content}';
+    final channelIcon =
+        latest.type == 'Email' ? Icons.email_outlined : Icons.sms_outlined;
+
+    return ListTile(
+      key: ValueKey('comms-thread-tile-${thread.key}'),
+      selected: isSelected,
+      selectedTileColor: InfernalColors.blood.withValues(alpha: 0.14),
+      leading: _buildAvatar(
+        thread.displayName,
+        isUnassigned: thread.isUnassigned,
+      ),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              thread.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: isSelected
+                    ? InfernalColors.textPrimary
+                    : InfernalColors.textPrimary.withValues(alpha: 0.9),
+                fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
+                fontSize: 14,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            formatThreadTimestamp(thread.latestAt),
+            style: const TextStyle(
+              color: InfernalColors.textMuted,
+              fontSize: 11,
+            ),
+          ),
+        ],
+      ),
+      subtitle: Row(
+        children: [
+          Icon(channelIcon, size: 12, color: InfernalColors.textMuted),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              preview,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+          ),
+        ],
+      ),
+      onTap: onTap,
+    );
+  }
+
+  Widget _buildThreadPane({
+    required ConversationThread? activeThread,
+    required domain.Client? recipient,
+    required String activeKey,
+    required String activeName,
+    required int? activeClientId,
+    required bool hasAnySelection,
+  }) {
+    if (!hasAnySelection) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(InfernalSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.chat_bubble_outline,
+                size: 48,
+                color: InfernalColors.textMuted.withValues(alpha: 0.35),
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              const Text(
+                'Select a client thread or start a new message.',
+                style: TextStyle(color: InfernalColors.textSecondary),
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              OutlinedButton.icon(
+                onPressed: _openClientPicker,
+                icon: const Icon(Icons.person_add_outlined, size: 16),
+                label: const Text('CHOOSE CLIENT'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isUnassigned = activeKey == kUnassignedThreadKey;
+    final messages = activeThread?.messages ?? const <CommunicationRitual>[];
+    final subtitle = isUnassigned
+        ? 'Legacy messages sent without a selected client'
+        : '${messages.length} ${messages.length == 1 ? 'message' : 'messages'}';
+
+    return Column(
+      children: [
+        _buildThreadHeader(
+          name: activeName,
+          subtitle: subtitle,
+          clientId: activeClientId,
+          isUnassigned: isUnassigned,
+        ),
+        const Divider(height: 1, color: InfernalColors.divider),
+        Expanded(
+          child: messages.isEmpty
+              ? Center(
+                  child: Text(
+                    'Start a conversation with $activeName.',
+                    style: const TextStyle(color: InfernalColors.textMuted),
+                  ),
+                )
+              : _buildMessageList(messages, activeName),
+        ),
+        _buildComposer(
+          recipient: recipient,
+          activeThreadKey: activeKey,
+          activeName: activeName,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildThreadHeader({
+    required String name,
+    required String subtitle,
+    required int? clientId,
+    required bool isUnassigned,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: InfernalSpacing.md,
+        vertical: InfernalSpacing.sm,
+      ),
+      color: InfernalColors.surfaceElevated,
+      child: Row(
+        children: [
+          _buildAvatar(name, isUnassigned: isUnassigned),
+          const SizedBox(width: InfernalSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: InfernalColors.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: InfernalColors.textMuted,
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (clientId != null)
+            IconButton(
+              tooltip: 'Open client profile',
+              icon: const Icon(
+                Icons.open_in_new,
+                size: 18,
+                color: InfernalColors.gold,
+              ),
+              onPressed: () => context.push('${AppRoutes.clients}/$clientId'),
+            ),
+          TextButton.icon(
+            onPressed: _openClientPicker,
+            icon: const Icon(Icons.swap_horiz, size: 16),
+            label: const Text('Switch', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMessageList(
+    List<CommunicationRitual> messages,
+    String threadName,
+  ) {
     return ListView.builder(
       padding: const EdgeInsets.all(InfernalSpacing.md),
-      reverse: true, // Show latest at bottom
-      itemCount: rituals.length,
+      reverse: true,
+      itemCount: messages.length,
       itemBuilder: (context, index) {
-        final ritual = rituals[rituals.length - 1 - index];
+        final ritual = messages[messages.length - 1 - index];
         final isOut = ritual.direction == 'OUTBOUND';
+        final label = isOut
+            ? 'YOU → $threadName'
+            : threadName.toUpperCase();
 
         return Padding(
           padding: const EdgeInsets.only(bottom: InfernalSpacing.md),
           child: Row(
-            mainAxisAlignment: !isOut
-                ? MainAxisAlignment.start
-                : MainAxisAlignment.end,
+            mainAxisAlignment:
+                isOut ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              if (!isOut) _buildAvatar(ritual.clientName),
-              const SizedBox(width: InfernalSpacing.sm),
+              if (!isOut) ...[
+                _buildAvatar(threadName, isUnassigned: false),
+                const SizedBox(width: InfernalSpacing.sm),
+              ],
               Flexible(
                 child: NeonPlate(
-                  color: !isOut ? InfernalColors.arcane : InfernalColors.blood,
+                  color: isOut ? InfernalColors.blood : InfernalColors.arcane,
                   padding: const EdgeInsets.all(InfernalSpacing.md),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
-                            !isOut ? ritual.clientName : 'ME',
+                            label,
                             style: const TextStyle(
                               color: InfernalColors.textPrimary,
                               fontWeight: FontWeight.bold,
                               fontSize: 10,
                             ),
                           ),
-                          const SizedBox(width: 8),
                           Text(
-                            _formatTime(ritual.sentAt),
+                            '${ritual.type} · ${ritual.status}',
+                            style: const TextStyle(
+                              color: InfernalColors.textMuted,
+                              fontSize: 9,
+                            ),
+                          ),
+                          Text(
+                            formatThreadTimestamp(ritual.sentAt),
                             style: const TextStyle(
                               color: InfernalColors.textMuted,
                               fontSize: 9,
@@ -202,8 +697,10 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
                   ),
                 ),
               ),
-              const SizedBox(width: InfernalSpacing.sm),
-              if (isOut) _buildAvatar('Me'),
+              if (isOut) ...[
+                const SizedBox(width: InfernalSpacing.sm),
+                _buildAvatar('Me', isUnassigned: false),
+              ],
             ],
           ),
         );
@@ -211,73 +708,31 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
     );
   }
 
-  String _formatTime(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
-    if (diff.inDays < 1) return '${diff.inHours}h ago';
-    return '${dt.day}/${dt.month}';
-  }
-
-  Widget _buildAvatar(String name) {
+  Widget _buildAvatar(String name, {required bool isUnassigned}) {
     return CircleAvatar(
       radius: 18,
       backgroundColor: InfernalColors.surfaceElevated,
-      child: Text(
-        name.isEmpty ? '?' : name[0].toUpperCase(),
-        style: const TextStyle(
-          color: InfernalColors.blood,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildRecipientIndicator() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      color: InfernalColors.surfaceElevated,
-      child: Row(
-        children: [
-          const Icon(Icons.person_pin, color: InfernalColors.arcane, size: 16),
-          const SizedBox(width: 8),
-          Text(
-            'TO: ${_selectedClient!.firstName} ${_selectedClient!.lastName}'
-                .toUpperCase(),
-            style: const TextStyle(
-              color: InfernalColors.arcane,
-              fontSize: 10,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const Spacer(),
-          FilterChip(
-            label: const Text('Filter', style: TextStyle(fontSize: 10)),
-            selected: _filterBySelectedClient,
-            onSelected: (val) =>
-                setState(() => _filterBySelectedClient = val),
-          ),
-          const SizedBox(width: InfernalSpacing.xs),
-          IconButton(
-            icon: const Icon(
-              Icons.close,
+      child: isUnassigned
+          ? const Icon(
+              Icons.person_off_outlined,
               size: 16,
               color: InfernalColors.textMuted,
+            )
+          : Text(
+              name.isEmpty ? '?' : name[0].toUpperCase(),
+              style: const TextStyle(
+                color: InfernalColors.blood,
+                fontWeight: FontWeight.bold,
+              ),
             ),
-            onPressed: () => setState(() {
-              _selectedClient = null;
-              _filterBySelectedClient = false;
-            }),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(),
-          ),
-        ],
-      ),
     );
   }
 
-  Widget _buildRitualComposer() {
+  Widget _buildComposer({
+    required domain.Client? recipient,
+    required String activeThreadKey,
+    required String activeName,
+  }) {
     return Container(
       padding: const EdgeInsets.all(InfernalSpacing.md),
       decoration: const BoxDecoration(
@@ -334,13 +789,12 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
                       ),
                     ),
                   ),
-                  if (_selectedClient != null &&
-                      _selectedClient!.phone.trim().isNotEmpty)
+                  if (recipient != null && recipient.phone.trim().isNotEmpty)
                     TextButton.icon(
                       key: const ValueKey('comm-open-sms-app'),
                       onPressed: () {
                         final uri = buildSmsLaunchUri(
-                          phone: _selectedClient!.phone,
+                          phone: recipient.phone,
                           body: _messageController.text,
                         );
                         if (uri == null) return;
@@ -394,139 +848,167 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
           ],
           Row(
             children: [
-          IconButton(
-            icon: const Icon(
-              Icons.person_add_outlined,
-              color: InfernalColors.blood,
-            ),
-            onPressed: _showClientPicker,
-          ),
-          const SizedBox(width: InfernalSpacing.xs),
-          DropdownButton<String>(
-            value: _selectedType,
-            dropdownColor: InfernalColors.surface,
-            underline: const SizedBox(),
-            icon: Icon(
-              _selectedType == 'Email' ? Icons.email_outlined : Icons.sms_outlined,
-              color: InfernalColors.blood,
-              size: 20,
-            ),
-            items: const [
-              DropdownMenuItem(
-                value: 'SMS',
-                child: Text('SMS', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11)),
-              ),
-              DropdownMenuItem(
-                value: 'Email',
-                child: Text('Email', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11)),
-              ),
-            ],
-            onChanged: (val) {
-              if (val != null) {
-                setState(() {
-                  _selectedType = val;
-                });
-              }
-            },
-          ),
-          const SizedBox(width: InfernalSpacing.sm),
-          Expanded(
-            child: TextField(
-              controller: _messageController,
-              decoration: InputDecoration(
-                hintText: _selectedType == 'Email' ? 'Inscribe thy email...' : 'Speak thy SMS invocation...',
-                hintStyle: const TextStyle(color: InfernalColors.textMuted),
-                filled: true,
-                fillColor: InfernalColors.background,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(InfernalRadius.pill),
-                  borderSide: BorderSide.none,
+              DropdownButton<String>(
+                value: _selectedType,
+                dropdownColor: InfernalColors.surface,
+                underline: const SizedBox(),
+                icon: Icon(
+                  _selectedType == 'Email'
+                      ? Icons.email_outlined
+                      : Icons.sms_outlined,
+                  color: InfernalColors.blood,
+                  size: 20,
                 ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                items: const [
+                  DropdownMenuItem(
+                    value: 'SMS',
+                    child: Text(
+                      'SMS',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                  DropdownMenuItem(
+                    value: 'Email',
+                    child: Text(
+                      'Email',
+                      style: TextStyle(
+                        color: InfernalColors.textPrimary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    setState(() => _selectedType = val);
+                  }
+                },
               ),
-              style: const TextStyle(color: InfernalColors.textPrimary),
-              onSubmitted: (_) => _sendInvocation(),
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.send, color: InfernalColors.arcane),
-            onPressed: _sendInvocation,
-          ),
+              const SizedBox(width: InfernalSpacing.sm),
+              Expanded(
+                child: TextField(
+                  controller: _messageController,
+                  decoration: InputDecoration(
+                    hintText: _selectedType == 'Email'
+                        ? 'Write an email to $activeName...'
+                        : 'Write an SMS to $activeName...',
+                    hintStyle: const TextStyle(color: InfernalColors.textMuted),
+                    filled: true,
+                    fillColor: InfernalColors.background,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(InfernalRadius.pill),
+                      borderSide: BorderSide.none,
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  ),
+                  style: const TextStyle(color: InfernalColors.textPrimary),
+                  onSubmitted: (_) => _sendMessage(
+                    recipient: recipient,
+                    fallbackName: activeName,
+                    activeThreadKey: activeThreadKey,
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('comms-send-button'),
+                icon: const Icon(Icons.send, color: InfernalColors.arcane),
+                onPressed: () => _sendMessage(
+                  recipient: recipient,
+                  fallbackName: activeName,
+                  activeThreadKey: activeThreadKey,
+                ),
+              ),
             ],
           ),
         ],
       ),
     );
   }
+}
 
-  void _showClientPicker() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: InfernalColors.background,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(InfernalRadius.lg),
+class _ClientPickerSheet extends ConsumerStatefulWidget {
+  const _ClientPickerSheet();
+
+  @override
+  ConsumerState<_ClientPickerSheet> createState() => _ClientPickerSheetState();
+}
+
+class _ClientPickerSheetState extends ConsumerState<_ClientPickerSheet> {
+  final _queryCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clientsAsync = ref.watch(allClientsProvider);
+    final q = _query.trim().toLowerCase();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(InfernalSpacing.md),
+          child: TextField(
+            controller: _queryCtrl,
+            autofocus: true,
+            decoration: const InputDecoration(
+              hintText: 'Search clients...',
+              prefixIcon: Icon(Icons.search, color: InfernalColors.blood),
+            ),
+            onChanged: (val) => setState(() => _query = val),
+          ),
         ),
-      ),
-      builder: (context) {
-        return Consumer(
-          builder: (context, ref, _) {
-            final clientsAsync = ref.watch(filteredClientsProvider);
-            return Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(InfernalSpacing.md),
-                  child: TextField(
-                    decoration: const InputDecoration(
-                      hintText: 'Search for a soul...',
-                      prefixIcon: Icon(
-                        Icons.search,
-                        color: InfernalColors.blood,
-                      ),
-                    ),
-                    onChanged: (val) =>
-                        ref.read(clientSearchQueryProvider.notifier).set(val),
+        Expanded(
+          child: clientsAsync.when(
+            loading: () => const Center(
+              child: CircularProgressIndicator(color: InfernalColors.blood),
+            ),
+            error: (err, _) => Center(child: Text('Error: $err')),
+            data: (clients) {
+              final filtered = q.isEmpty
+                  ? clients
+                  : clients.where((c) {
+                      final name = '${c.firstName} ${c.lastName}'.toLowerCase();
+                      return name.contains(q) ||
+                          c.email.toLowerCase().contains(q) ||
+                          c.phone.toLowerCase().contains(q);
+                    }).toList();
+              if (filtered.isEmpty) {
+                return const Center(
+                  child: Text(
+                    'No matching clients.',
+                    style: TextStyle(color: InfernalColors.textMuted),
                   ),
-                ),
-                Expanded(
-                  child: clientsAsync.when(
-                    data: (clients) => ListView.builder(
-                      itemCount: clients.length,
-                      itemBuilder: (context, index) {
-                        final client = clients[index];
-                        return ListTile(
-                          title: Text(
-                            '${client.firstName} ${client.lastName}',
-                            style: const TextStyle(
-                              color: InfernalColors.textPrimary,
-                            ),
-                          ),
-                          subtitle: Text(
-                            client.phone,
-                            style: const TextStyle(
-                              color: InfernalColors.textMuted,
-                            ),
-                          ),
-                          onTap: () {
-                            setState(() => _selectedClient = client);
-                            Navigator.pop(context);
-                          },
-                        );
-                      },
+                );
+              }
+              return ListView.builder(
+                itemCount: filtered.length,
+                itemBuilder: (context, index) {
+                  final client = filtered[index];
+                  return ListTile(
+                    title: Text(
+                      '${client.firstName} ${client.lastName}'.trim(),
+                      style: const TextStyle(color: InfernalColors.textPrimary),
                     ),
-                    loading: () => const Center(
-                      child: CircularProgressIndicator(
-                        color: InfernalColors.blood,
-                      ),
+                    subtitle: Text(
+                      client.phone.isNotEmpty ? client.phone : client.email,
+                      style: const TextStyle(color: InfernalColors.textMuted),
                     ),
-                    error: (err, _) => Center(child: Text('Error: $err')),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
+                    onTap: () => Navigator.pop(context, client),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

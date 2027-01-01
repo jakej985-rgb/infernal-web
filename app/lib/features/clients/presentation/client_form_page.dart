@@ -88,6 +88,7 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
   Future<void> _pickImage() async {
     final picker = ImagePicker();
     final pickedFile = await picker.pickImage(source: ImageSource.gallery);
+    if (!mounted) return;
     if (pickedFile != null) {
       setState(() {
         _avatarFile = pickedFile;

@@ -636,7 +636,7 @@ class _AppointmentList extends StatelessWidget {
                       children: [
                         Text(
                           apt.clientName.isEmpty
-                              ? 'Unknown Soul'
+                              ? 'Unassigned'
                               : apt.clientName,
                           style: const TextStyle(
                             color: InfernalColors.textPrimary,

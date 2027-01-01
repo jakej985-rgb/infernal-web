@@ -53,14 +53,23 @@ class _UserFormPageState extends ConsumerState<UserFormPage> {
       final id = int.tryParse(widget.userId!);
       if (id != null) {
         final users = await ref.read(allUsersProvider.future);
-        final user = users.firstWhere((u) => u.id == id);
+        if (!mounted) return;
+        User? user;
+        for (final candidate in users) {
+          if (candidate.id == id) {
+            user = candidate;
+            break;
+          }
+        }
+        if (user == null) return;
+        final existing = user;
         setState(() {
-          _existingUser = user;
-          _emailCtrl.text = user.email;
-          _usernameCtrl.text = user.username;
-          _displayNameCtrl.text = user.displayName;
-          _rateCtrl.text = user.hourlyRate.toString();
-          _selectedRole = user.role.name;
+          _existingUser = existing;
+          _emailCtrl.text = existing.email;
+          _usernameCtrl.text = existing.username;
+          _displayNameCtrl.text = existing.displayName;
+          _rateCtrl.text = existing.hourlyRate.toString();
+          _selectedRole = existing.role.name;
         });
       }
     }
