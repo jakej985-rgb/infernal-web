@@ -126,7 +126,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
           ),
           const SizedBox(height: InfernalSpacing.md),
           const Text(
-            'NO RECENT INVOCATIONS',
+            'NO MESSAGES YET',
             style: TextStyle(color: InfernalColors.textMuted, letterSpacing: 2),
           ),
         ],
