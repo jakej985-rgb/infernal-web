@@ -39,15 +39,15 @@ class _InventorySupplyPolicyCardState
   }
 
   void _hydrate(InventorySupplyPolicyState state) {
-    final subParts =
-        state.suppliedSubcategories.entries
-            .map((e) => '${e.key}=[${e.value.join(',')}]')
-            .toList()
-          ..sort();
+    final subParts = state.suppliedSubcategories.entries.map((e) {
+      final joined = e.value.join(',');
+      return '${e.key}=[$joined]';
+    }).toList()..sort();
+    final catJoined = state.suppliedCategories.join(',');
+    final subJoined = subParts.join(';');
     final key =
         '${state.orgId}|${state.mode.dbValue}|'
-        '${state.suppliedCategories.join(',')}|${subParts.join(';')}|'
-        '${state.notes ?? ''}';
+        '$catJoined|$subJoined|${state.notes ?? ''}';
     if (_hydratedKey == key) return;
     _hydratedKey = key;
     _mode = state.mode;
@@ -490,6 +490,12 @@ class _InventorySupplyPolicyCardState
   }
 
   Widget _buildShopEditor(InventorySupplyPolicyState state) {
+    final summaryText =
+        state.mode == InventorySupplyMode.partial &&
+            state.suppliedCategories.isNotEmpty
+        ? 'Supplies: ${formatSuppliedCategoriesSummary(state.suppliedCategories, state.suppliedSubcategories)}'
+        : state.mode.description;
+
     return NeonPlate(
       key: const ValueKey('shop-supply-policy-editor'),
       color: InfernalColors.gold,
@@ -538,13 +544,7 @@ class _InventorySupplyPolicyCardState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      state.mode == InventorySupplyMode.partial &&
-                              state.suppliedCategories.isNotEmpty
-                          ? 'Supplies: ${formatSuppliedCategoriesSummary(
-                              state.suppliedCategories,
-                              state.suppliedSubcategories,
-                            )}'
-                          : state.mode.description,
+                      summaryText,
                       style: const TextStyle(
                         color: InfernalColors.textMuted,
                         fontSize: 11,
