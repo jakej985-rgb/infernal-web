@@ -93,7 +93,11 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
     }).toList();
   }
 
-  void _openAddForm({String? category, String? suppliedBy}) {
+  void _openAddForm({
+    String? category,
+    String? subcategory,
+    String? suppliedBy,
+  }) {
     final initialCat =
         category ??
         (kInventoryCategories.contains(_selectedCategory)
@@ -104,19 +108,24 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
       MaterialPageRoute(
         builder: (context) => InventoryFormPage(
           initialCategory: initialCat,
+          initialSubcategory: subcategory,
           initialSuppliedBy: suppliedBy ?? _activeTab,
         ),
       ),
     );
   }
 
-  void _jumpToAddIndependent(String category) {
+  void _jumpToAddIndependent(String category, String? subcategory) {
     setState(() {
       _activeTab = 'independent';
       _selectedCategory = category;
-      _selectedSubcategory = 'ALL';
+      _selectedSubcategory = subcategory ?? 'ALL';
     });
-    _openAddForm(category: category, suppliedBy: 'independent');
+    _openAddForm(
+      category: category,
+      subcategory: subcategory,
+      suppliedBy: 'independent',
+    );
   }
 
   void _openReorderLink(String url) {
@@ -215,7 +224,7 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
                 padding: const EdgeInsets.all(InfernalSpacing.md),
                 children: [
                   InventorySupplyPolicyCard(
-                    onAddUncoveredCategory: isShopAdmin && isChildSpot
+                    onAddUncoveredItem: isShopAdmin && isChildSpot
                         ? _jumpToAddIndependent
                         : null,
                   ),

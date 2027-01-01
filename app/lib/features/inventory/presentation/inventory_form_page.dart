@@ -12,12 +12,14 @@ import '../domain/inventory_categories.dart';
 class InventoryFormPage extends ConsumerStatefulWidget {
   final domain.InventoryItem? item;
   final String? initialCategory;
+  final String? initialSubcategory;
   final String? initialSuppliedBy;
 
   const InventoryFormPage({
     super.key,
     this.item,
     this.initialCategory,
+    this.initialSubcategory,
     this.initialSuppliedBy,
   });
 
@@ -60,7 +62,7 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
       text: item?.category ?? widget.initialCategory ?? kInventoryCategories.first,
     );
     _subcategoryController = TextEditingController(
-      text: item?.subcategory ?? '',
+      text: item?.subcategory ?? widget.initialSubcategory ?? '',
     );
     _stockController = TextEditingController(
       text: item?.stockQuantity.toString() ?? '0',
