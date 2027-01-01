@@ -155,8 +155,8 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
         if ((quote.notes ?? '').trim().isNotEmpty) quote.notes!.trim(),
       ];
 
-      final mapper = ref.read(idMapperProvider);
       if (!mounted) return;
+      final mapper = ref.read(idMapperProvider);
       setState(() {
         _sourceQuoteIntId = qId;
         _sourceQuoteUuid = mapper.getUuid('quote', qId);
