@@ -10,6 +10,7 @@ import 'widgets/appointment_status_chip.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/domain/appointment.dart' as domain;
+import '../../../shared/domain/enums.dart';
 
 
 class AppointmentDetailsPage extends ConsumerWidget {
@@ -162,6 +163,19 @@ class AppointmentDetailsPage extends ConsumerWidget {
                   label: 'Category',
                   value: apt.serviceCategory,
                 ),
+                if (apt.depositAmount > 0 ||
+                    DepositStatus.parse(apt.depositStatus) !=
+                        DepositStatus.none) ...[
+                  const Divider(color: InfernalColors.divider),
+                  _InfoRow(
+                    icon: Icons.payments_outlined,
+                    label: 'Deposit',
+                    value: apt.depositAmount > 0
+                        ? '${DepositStatus.parse(apt.depositStatus).displayName}'
+                            ' (\$${apt.depositAmount.toStringAsFixed(2)})'
+                        : DepositStatus.parse(apt.depositStatus).displayName,
+                  ),
+                ],
                 if (apt.status == 'Completed') ...[
                   const Divider(color: InfernalColors.divider),
                   _InfoRow(
@@ -429,7 +443,10 @@ class AppointmentDetailsPage extends ConsumerWidget {
           ],
         );
       },
-    );
+    ).whenComplete(() {
+      priceController.dispose();
+      durationController.dispose();
+    });
   }
 }
 

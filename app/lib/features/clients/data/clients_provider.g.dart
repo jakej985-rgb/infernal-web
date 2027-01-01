@@ -100,7 +100,48 @@ final class ClientServiceProvider
   }
 }
 
-String _$clientServiceHash() => r'c13fa1392d5408f0f65cb1561ac3aabaade166fb';
+String _$clientServiceHash() => r'1a32a146f923b5688d9c7537c618f0c8bf2f84f6';
+
+@ProviderFor(allClients)
+final allClientsProvider = AllClientsProvider._();
+
+final class AllClientsProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<domain.Client>>,
+          List<domain.Client>,
+          Stream<List<domain.Client>>
+        >
+    with
+        $FutureModifier<List<domain.Client>>,
+        $StreamProvider<List<domain.Client>> {
+  AllClientsProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'allClientsProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$allClientsHash();
+
+  @$internal
+  @override
+  $StreamProviderElement<List<domain.Client>> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<List<domain.Client>> create(Ref ref) {
+    return allClients(ref);
+  }
+}
+
+String _$allClientsHash() => r'45458d9e25dace3b4d7fef0a4fa0369035a72b22';
 
 @ProviderFor(filteredClients)
 final filteredClientsProvider = FilteredClientsProvider._();
