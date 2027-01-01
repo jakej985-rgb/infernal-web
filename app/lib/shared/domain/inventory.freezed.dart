@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$InventoryItem {
 
- int get id; String get syncId; String get name; String get category; double get stockQuantity; double get minimumQuantity; String get unit; String? get supplier; DateTime? get lastOrderedAt; DateTime get updatedAt; bool get isDeleted;
+ int get id; String get syncId; String get name; String get category; String? get subcategory; String? get brand; Map<String, String> get attributes; String get suppliedBy; String? get lotNumber; DateTime? get expiresAt; double? get unitCost; String? get notes; String? get reorderUrl; double get stockQuantity; double get minimumQuantity; String get unit; String? get supplier; DateTime? get lastOrderedAt; DateTime get updatedAt; bool get isDeleted;
 /// Create a copy of InventoryItem
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,16 +28,16 @@ $InventoryItemCopyWith<InventoryItem> get copyWith => _$InventoryItemCopyWithImp
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is InventoryItem&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.name, name) || other.name == name)&&(identical(other.category, category) || other.category == category)&&(identical(other.stockQuantity, stockQuantity) || other.stockQuantity == stockQuantity)&&(identical(other.minimumQuantity, minimumQuantity) || other.minimumQuantity == minimumQuantity)&&(identical(other.unit, unit) || other.unit == unit)&&(identical(other.supplier, supplier) || other.supplier == supplier)&&(identical(other.lastOrderedAt, lastOrderedAt) || other.lastOrderedAt == lastOrderedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is InventoryItem&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.name, name) || other.name == name)&&(identical(other.category, category) || other.category == category)&&(identical(other.subcategory, subcategory) || other.subcategory == subcategory)&&(identical(other.brand, brand) || other.brand == brand)&&const DeepCollectionEquality().equals(other.attributes, attributes)&&(identical(other.suppliedBy, suppliedBy) || other.suppliedBy == suppliedBy)&&(identical(other.lotNumber, lotNumber) || other.lotNumber == lotNumber)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt)&&(identical(other.unitCost, unitCost) || other.unitCost == unitCost)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.reorderUrl, reorderUrl) || other.reorderUrl == reorderUrl)&&(identical(other.stockQuantity, stockQuantity) || other.stockQuantity == stockQuantity)&&(identical(other.minimumQuantity, minimumQuantity) || other.minimumQuantity == minimumQuantity)&&(identical(other.unit, unit) || other.unit == unit)&&(identical(other.supplier, supplier) || other.supplier == supplier)&&(identical(other.lastOrderedAt, lastOrderedAt) || other.lastOrderedAt == lastOrderedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,syncId,name,category,stockQuantity,minimumQuantity,unit,supplier,lastOrderedAt,updatedAt,isDeleted);
+int get hashCode => Object.hashAll([runtimeType,id,syncId,name,category,subcategory,brand,const DeepCollectionEquality().hash(attributes),suppliedBy,lotNumber,expiresAt,unitCost,notes,reorderUrl,stockQuantity,minimumQuantity,unit,supplier,lastOrderedAt,updatedAt,isDeleted]);
 
 @override
 String toString() {
-  return 'InventoryItem(id: $id, syncId: $syncId, name: $name, category: $category, stockQuantity: $stockQuantity, minimumQuantity: $minimumQuantity, unit: $unit, supplier: $supplier, lastOrderedAt: $lastOrderedAt, updatedAt: $updatedAt, isDeleted: $isDeleted)';
+  return 'InventoryItem(id: $id, syncId: $syncId, name: $name, category: $category, subcategory: $subcategory, brand: $brand, attributes: $attributes, suppliedBy: $suppliedBy, lotNumber: $lotNumber, expiresAt: $expiresAt, unitCost: $unitCost, notes: $notes, reorderUrl: $reorderUrl, stockQuantity: $stockQuantity, minimumQuantity: $minimumQuantity, unit: $unit, supplier: $supplier, lastOrderedAt: $lastOrderedAt, updatedAt: $updatedAt, isDeleted: $isDeleted)';
 }
 
 
@@ -48,7 +48,7 @@ abstract mixin class $InventoryItemCopyWith<$Res>  {
   factory $InventoryItemCopyWith(InventoryItem value, $Res Function(InventoryItem) _then) = _$InventoryItemCopyWithImpl;
 @useResult
 $Res call({
- int id, String syncId, String name, String category, double stockQuantity, double minimumQuantity, String unit, String? supplier, DateTime? lastOrderedAt, DateTime updatedAt, bool isDeleted
+ int id, String syncId, String name, String category, String? subcategory, String? brand, Map<String, String> attributes, String suppliedBy, String? lotNumber, DateTime? expiresAt, double? unitCost, String? notes, String? reorderUrl, double stockQuantity, double minimumQuantity, String unit, String? supplier, DateTime? lastOrderedAt, DateTime updatedAt, bool isDeleted
 });
 
 
@@ -65,13 +65,22 @@ class _$InventoryItemCopyWithImpl<$Res>
 
 /// Create a copy of InventoryItem
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? syncId = null,Object? name = null,Object? category = null,Object? stockQuantity = null,Object? minimumQuantity = null,Object? unit = null,Object? supplier = freezed,Object? lastOrderedAt = freezed,Object? updatedAt = null,Object? isDeleted = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? syncId = null,Object? name = null,Object? category = null,Object? subcategory = freezed,Object? brand = freezed,Object? attributes = null,Object? suppliedBy = null,Object? lotNumber = freezed,Object? expiresAt = freezed,Object? unitCost = freezed,Object? notes = freezed,Object? reorderUrl = freezed,Object? stockQuantity = null,Object? minimumQuantity = null,Object? unit = null,Object? supplier = freezed,Object? lastOrderedAt = freezed,Object? updatedAt = null,Object? isDeleted = null,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
-as String,stockQuantity: null == stockQuantity ? _self.stockQuantity : stockQuantity // ignore: cast_nullable_to_non_nullable
+as String,subcategory: freezed == subcategory ? _self.subcategory : subcategory // ignore: cast_nullable_to_non_nullable
+as String?,brand: freezed == brand ? _self.brand : brand // ignore: cast_nullable_to_non_nullable
+as String?,attributes: null == attributes ? _self.attributes : attributes // ignore: cast_nullable_to_non_nullable
+as Map<String, String>,suppliedBy: null == suppliedBy ? _self.suppliedBy : suppliedBy // ignore: cast_nullable_to_non_nullable
+as String,lotNumber: freezed == lotNumber ? _self.lotNumber : lotNumber // ignore: cast_nullable_to_non_nullable
+as String?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,unitCost: freezed == unitCost ? _self.unitCost : unitCost // ignore: cast_nullable_to_non_nullable
+as double?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as String?,reorderUrl: freezed == reorderUrl ? _self.reorderUrl : reorderUrl // ignore: cast_nullable_to_non_nullable
+as String?,stockQuantity: null == stockQuantity ? _self.stockQuantity : stockQuantity // ignore: cast_nullable_to_non_nullable
 as double,minimumQuantity: null == minimumQuantity ? _self.minimumQuantity : minimumQuantity // ignore: cast_nullable_to_non_nullable
 as double,unit: null == unit ? _self.unit : unit // ignore: cast_nullable_to_non_nullable
 as String,supplier: freezed == supplier ? _self.supplier : supplier // ignore: cast_nullable_to_non_nullable
@@ -163,10 +172,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  String syncId,  String name,  String category,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  String syncId,  String name,  String category,  String? subcategory,  String? brand,  Map<String, String> attributes,  String suppliedBy,  String? lotNumber,  DateTime? expiresAt,  double? unitCost,  String? notes,  String? reorderUrl,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _InventoryItem() when $default != null:
-return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.name,_that.category,_that.subcategory,_that.brand,_that.attributes,_that.suppliedBy,_that.lotNumber,_that.expiresAt,_that.unitCost,_that.notes,_that.reorderUrl,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
   return orElse();
 
 }
@@ -184,10 +193,10 @@ return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuant
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  String syncId,  String name,  String category,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  String syncId,  String name,  String category,  String? subcategory,  String? brand,  Map<String, String> attributes,  String suppliedBy,  String? lotNumber,  DateTime? expiresAt,  double? unitCost,  String? notes,  String? reorderUrl,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)  $default,) {final _that = this;
 switch (_that) {
 case _InventoryItem():
-return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.name,_that.category,_that.subcategory,_that.brand,_that.attributes,_that.suppliedBy,_that.lotNumber,_that.expiresAt,_that.unitCost,_that.notes,_that.reorderUrl,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -204,10 +213,10 @@ return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuant
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  String syncId,  String name,  String category,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  String syncId,  String name,  String category,  String? subcategory,  String? brand,  Map<String, String> attributes,  String suppliedBy,  String? lotNumber,  DateTime? expiresAt,  double? unitCost,  String? notes,  String? reorderUrl,  double stockQuantity,  double minimumQuantity,  String unit,  String? supplier,  DateTime? lastOrderedAt,  DateTime updatedAt,  bool isDeleted)?  $default,) {final _that = this;
 switch (_that) {
 case _InventoryItem() when $default != null:
-return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.name,_that.category,_that.subcategory,_that.brand,_that.attributes,_that.suppliedBy,_that.lotNumber,_that.expiresAt,_that.unitCost,_that.notes,_that.reorderUrl,_that.stockQuantity,_that.minimumQuantity,_that.unit,_that.supplier,_that.lastOrderedAt,_that.updatedAt,_that.isDeleted);case _:
   return null;
 
 }
@@ -219,13 +228,28 @@ return $default(_that.id,_that.syncId,_that.name,_that.category,_that.stockQuant
 @JsonSerializable()
 
 class _InventoryItem implements InventoryItem {
-  const _InventoryItem({required this.id, this.syncId = '', required this.name, required this.category, required this.stockQuantity, required this.minimumQuantity, required this.unit, this.supplier, required this.lastOrderedAt, required this.updatedAt, this.isDeleted = false});
+  const _InventoryItem({required this.id, this.syncId = '', required this.name, required this.category, this.subcategory, this.brand, final  Map<String, String> attributes = const {}, this.suppliedBy = 'shop', this.lotNumber, this.expiresAt, this.unitCost, this.notes, this.reorderUrl, required this.stockQuantity, required this.minimumQuantity, required this.unit, this.supplier, required this.lastOrderedAt, required this.updatedAt, this.isDeleted = false}): _attributes = attributes;
   factory _InventoryItem.fromJson(Map<String, dynamic> json) => _$InventoryItemFromJson(json);
 
 @override final  int id;
 @override@JsonKey() final  String syncId;
 @override final  String name;
 @override final  String category;
+@override final  String? subcategory;
+@override final  String? brand;
+ final  Map<String, String> _attributes;
+@override@JsonKey() Map<String, String> get attributes {
+  if (_attributes is EqualUnmodifiableMapView) return _attributes;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableMapView(_attributes);
+}
+
+@override@JsonKey() final  String suppliedBy;
+@override final  String? lotNumber;
+@override final  DateTime? expiresAt;
+@override final  double? unitCost;
+@override final  String? notes;
+@override final  String? reorderUrl;
 @override final  double stockQuantity;
 @override final  double minimumQuantity;
 @override final  String unit;
@@ -247,16 +271,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _InventoryItem&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.name, name) || other.name == name)&&(identical(other.category, category) || other.category == category)&&(identical(other.stockQuantity, stockQuantity) || other.stockQuantity == stockQuantity)&&(identical(other.minimumQuantity, minimumQuantity) || other.minimumQuantity == minimumQuantity)&&(identical(other.unit, unit) || other.unit == unit)&&(identical(other.supplier, supplier) || other.supplier == supplier)&&(identical(other.lastOrderedAt, lastOrderedAt) || other.lastOrderedAt == lastOrderedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _InventoryItem&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.name, name) || other.name == name)&&(identical(other.category, category) || other.category == category)&&(identical(other.subcategory, subcategory) || other.subcategory == subcategory)&&(identical(other.brand, brand) || other.brand == brand)&&const DeepCollectionEquality().equals(other._attributes, _attributes)&&(identical(other.suppliedBy, suppliedBy) || other.suppliedBy == suppliedBy)&&(identical(other.lotNumber, lotNumber) || other.lotNumber == lotNumber)&&(identical(other.expiresAt, expiresAt) || other.expiresAt == expiresAt)&&(identical(other.unitCost, unitCost) || other.unitCost == unitCost)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.reorderUrl, reorderUrl) || other.reorderUrl == reorderUrl)&&(identical(other.stockQuantity, stockQuantity) || other.stockQuantity == stockQuantity)&&(identical(other.minimumQuantity, minimumQuantity) || other.minimumQuantity == minimumQuantity)&&(identical(other.unit, unit) || other.unit == unit)&&(identical(other.supplier, supplier) || other.supplier == supplier)&&(identical(other.lastOrderedAt, lastOrderedAt) || other.lastOrderedAt == lastOrderedAt)&&(identical(other.updatedAt, updatedAt) || other.updatedAt == updatedAt)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,id,syncId,name,category,stockQuantity,minimumQuantity,unit,supplier,lastOrderedAt,updatedAt,isDeleted);
+int get hashCode => Object.hashAll([runtimeType,id,syncId,name,category,subcategory,brand,const DeepCollectionEquality().hash(_attributes),suppliedBy,lotNumber,expiresAt,unitCost,notes,reorderUrl,stockQuantity,minimumQuantity,unit,supplier,lastOrderedAt,updatedAt,isDeleted]);
 
 @override
 String toString() {
-  return 'InventoryItem(id: $id, syncId: $syncId, name: $name, category: $category, stockQuantity: $stockQuantity, minimumQuantity: $minimumQuantity, unit: $unit, supplier: $supplier, lastOrderedAt: $lastOrderedAt, updatedAt: $updatedAt, isDeleted: $isDeleted)';
+  return 'InventoryItem(id: $id, syncId: $syncId, name: $name, category: $category, subcategory: $subcategory, brand: $brand, attributes: $attributes, suppliedBy: $suppliedBy, lotNumber: $lotNumber, expiresAt: $expiresAt, unitCost: $unitCost, notes: $notes, reorderUrl: $reorderUrl, stockQuantity: $stockQuantity, minimumQuantity: $minimumQuantity, unit: $unit, supplier: $supplier, lastOrderedAt: $lastOrderedAt, updatedAt: $updatedAt, isDeleted: $isDeleted)';
 }
 
 
@@ -267,7 +291,7 @@ abstract mixin class _$InventoryItemCopyWith<$Res> implements $InventoryItemCopy
   factory _$InventoryItemCopyWith(_InventoryItem value, $Res Function(_InventoryItem) _then) = __$InventoryItemCopyWithImpl;
 @override @useResult
 $Res call({
- int id, String syncId, String name, String category, double stockQuantity, double minimumQuantity, String unit, String? supplier, DateTime? lastOrderedAt, DateTime updatedAt, bool isDeleted
+ int id, String syncId, String name, String category, String? subcategory, String? brand, Map<String, String> attributes, String suppliedBy, String? lotNumber, DateTime? expiresAt, double? unitCost, String? notes, String? reorderUrl, double stockQuantity, double minimumQuantity, String unit, String? supplier, DateTime? lastOrderedAt, DateTime updatedAt, bool isDeleted
 });
 
 
@@ -284,13 +308,22 @@ class __$InventoryItemCopyWithImpl<$Res>
 
 /// Create a copy of InventoryItem
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? syncId = null,Object? name = null,Object? category = null,Object? stockQuantity = null,Object? minimumQuantity = null,Object? unit = null,Object? supplier = freezed,Object? lastOrderedAt = freezed,Object? updatedAt = null,Object? isDeleted = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? syncId = null,Object? name = null,Object? category = null,Object? subcategory = freezed,Object? brand = freezed,Object? attributes = null,Object? suppliedBy = null,Object? lotNumber = freezed,Object? expiresAt = freezed,Object? unitCost = freezed,Object? notes = freezed,Object? reorderUrl = freezed,Object? stockQuantity = null,Object? minimumQuantity = null,Object? unit = null,Object? supplier = freezed,Object? lastOrderedAt = freezed,Object? updatedAt = null,Object? isDeleted = null,}) {
   return _then(_InventoryItem(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
 as String,name: null == name ? _self.name : name // ignore: cast_nullable_to_non_nullable
 as String,category: null == category ? _self.category : category // ignore: cast_nullable_to_non_nullable
-as String,stockQuantity: null == stockQuantity ? _self.stockQuantity : stockQuantity // ignore: cast_nullable_to_non_nullable
+as String,subcategory: freezed == subcategory ? _self.subcategory : subcategory // ignore: cast_nullable_to_non_nullable
+as String?,brand: freezed == brand ? _self.brand : brand // ignore: cast_nullable_to_non_nullable
+as String?,attributes: null == attributes ? _self._attributes : attributes // ignore: cast_nullable_to_non_nullable
+as Map<String, String>,suppliedBy: null == suppliedBy ? _self.suppliedBy : suppliedBy // ignore: cast_nullable_to_non_nullable
+as String,lotNumber: freezed == lotNumber ? _self.lotNumber : lotNumber // ignore: cast_nullable_to_non_nullable
+as String?,expiresAt: freezed == expiresAt ? _self.expiresAt : expiresAt // ignore: cast_nullable_to_non_nullable
+as DateTime?,unitCost: freezed == unitCost ? _self.unitCost : unitCost // ignore: cast_nullable_to_non_nullable
+as double?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as String?,reorderUrl: freezed == reorderUrl ? _self.reorderUrl : reorderUrl // ignore: cast_nullable_to_non_nullable
+as String?,stockQuantity: null == stockQuantity ? _self.stockQuantity : stockQuantity // ignore: cast_nullable_to_non_nullable
 as double,minimumQuantity: null == minimumQuantity ? _self.minimumQuantity : minimumQuantity // ignore: cast_nullable_to_non_nullable
 as double,unit: null == unit ? _self.unit : unit // ignore: cast_nullable_to_non_nullable
 as String,supplier: freezed == supplier ? _self.supplier : supplier // ignore: cast_nullable_to_non_nullable
