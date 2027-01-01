@@ -11,6 +11,7 @@ import '../../../shared/domain/enums.dart';
 import '../../../shared/domain/role_permissions.dart';
 import '../../admin/presentation/platform_dashboard_page.dart';
 import '../data/stats_repository.dart';
+import 'widgets/action_queue_card.dart';
 import 'widgets/metric_card.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
@@ -150,6 +151,7 @@ class DashboardPage extends ConsumerWidget {
               ),
             ),
           ),
+          const SliverToBoxAdapter(child: ActionQueueCard()),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(

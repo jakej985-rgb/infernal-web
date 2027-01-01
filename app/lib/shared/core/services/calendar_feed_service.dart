@@ -79,5 +79,9 @@ final calendarFeedServiceProvider = Provider<CalendarFeedService>((ref) {
 
 final calendarFeedStatusProvider =
     FutureProvider.autoDispose<CalendarFeedMetadata>((ref) {
+  final orgId = ref.watch(orgIdProvider).trim();
+  if (isUnresolvedOrgId(orgId)) {
+    return Future.value(const CalendarFeedMetadata(active: false));
+  }
   return ref.read(calendarFeedServiceProvider).fetchStatus();
 });

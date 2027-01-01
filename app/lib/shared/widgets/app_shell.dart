@@ -3,6 +3,7 @@ library;
 
 import 'package:infernal_ink_steel/shared/data/org_labels_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,6 +14,7 @@ import '../../features/auth/domain/auth_state.dart';
 import '../../shared/domain/enums.dart';
 import '../../shared/domain/role_permissions.dart';
 import '../data/infernal_labels_provider.dart';
+import 'command_palette_dialog.dart';
 
 /// Navigation item configuration
 class NavItem {
@@ -166,17 +168,41 @@ class AppShell extends ConsumerWidget {
     final isWide = MediaQuery.sizeOf(context).width >= 800;
     final currentPath = GoRouterState.of(context).matchedLocation;
 
-    return Scaffold(
-      drawer: isWide ? null : _AppDrawer(currentPath: currentPath, items: items),
-      body: isWide
-          ? Row(
-              children: [
-                _NavigationRail(currentPath: currentPath, items: items),
-                const VerticalDivider(width: 1),
-                Expanded(child: child),
-              ],
-            )
-          : child,
+    void openPalette() {
+      showCommandPalette(
+        context,
+        isPlatformAdmin: isPlatformAdmin,
+        canViewDocs: canViewDocs,
+      );
+    }
+
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            openPalette,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): openPalette,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          drawer: isWide
+              ? null
+              : _AppDrawer(currentPath: currentPath, items: items),
+          body: isWide
+              ? Row(
+                  children: [
+                    _NavigationRail(
+                      currentPath: currentPath,
+                      items: items,
+                      onOpenPalette: openPalette,
+                    ),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: child),
+                  ],
+                )
+              : child,
+        ),
+      ),
     );
   }
 }
@@ -292,10 +318,15 @@ class _AppDrawer extends ConsumerWidget {
 }
 
 class _NavigationRail extends ConsumerWidget {
-  const _NavigationRail({required this.currentPath, required this.items});
+  const _NavigationRail({
+    required this.currentPath,
+    required this.items,
+    required this.onOpenPalette,
+  });
 
   final String currentPath;
   final List<NavItem> items;
+  final VoidCallback onOpenPalette;
 
   int _selectedIndex() {
     for (int i = 0; i < items.length; i++) {
@@ -375,6 +406,48 @@ class _NavigationRail extends ConsumerWidget {
                                   color: InfernalColors.textMuted,
                                   letterSpacing: 1.4,
                                 ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: InfernalSpacing.sm),
+                      Tooltip(
+                        message: 'Quick jump (Ctrl/Cmd + K)',
+                        child: InkWell(
+                          key: const ValueKey('rail-command-palette-button'),
+                          borderRadius: BorderRadius.circular(
+                            InfernalRadius.sm,
+                          ),
+                          onTap: onOpenPalette,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: InfernalColors.background,
+                              borderRadius: BorderRadius.circular(
+                                InfernalRadius.sm,
+                              ),
+                              border: Border.all(color: InfernalColors.border),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.search,
+                                  size: 13,
+                                  color: InfernalColors.textMuted,
+                                ),
+                                SizedBox(width: 4),
+                                Text(
+                                  'Ctrl+K',
+                                  style: TextStyle(
+                                    color: InfernalColors.textMuted,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
