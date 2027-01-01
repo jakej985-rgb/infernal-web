@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
 import '../data/spots_provider.dart';
 import '../domain/spot_models.dart';
@@ -211,6 +213,22 @@ class SpotInquiriesSection extends ConsumerWidget {
                             icon: const Icon(Icons.copy_outlined, size: 15),
                             label: Text(item.clientEmail),
                           ),
+                          if (item.status != 'converted' &&
+                              item.status != 'archived')
+                            ElevatedButton.icon(
+                              key: ValueKey('inquiry-convert-${item.id}'),
+                              onPressed: () {
+                                final qId = Uri.encodeQueryComponent(item.id);
+                                context.push(
+                                  '${AppRoutes.quotes}/new?inquiryId=$qId',
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.request_quote_outlined,
+                                size: 15,
+                              ),
+                              label: const Text('CONVERT TO QUOTE'),
+                            ),
                           if (item.status == 'new')
                             OutlinedButton(
                               onPressed: () =>

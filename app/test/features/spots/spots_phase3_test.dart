@@ -13,6 +13,7 @@ import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:infernal_ink_steel/features/spots/data/spots_provider.dart';
 import 'package:infernal_ink_steel/features/spots/domain/spot_models.dart';
 import 'package:infernal_ink_steel/features/spots/presentation/public_spot_editor_section.dart';
+import 'package:infernal_ink_steel/features/spots/presentation/spot_inquiries_section.dart';
 import 'package:infernal_ink_steel/shared/domain/enums.dart';
 import 'package:infernal_ink_steel/shared/domain/user.dart';
 
@@ -41,7 +42,13 @@ class _FakeSpotsActions extends SpotsActions {
     publicHours: 'Tue-Sat',
     publicContactUrl: 'https://inkandsteel.xyz',
   );
-  ({String? slug, String? bio, String? hours, String? url})? lastUpdate;
+  ({
+    String? slug,
+    String? bio,
+    String? hours,
+    String? url,
+    bool? publicInquiriesEnabled,
+  })? lastUpdate;
 
   @override
   Future<EditableSpotProfile?> fetchMySpotProfile() async => profile;
@@ -52,12 +59,14 @@ class _FakeSpotsActions extends SpotsActions {
     String? publicBio,
     String? publicHours,
     String? publicContactUrl,
+    bool? publicInquiriesEnabled,
   }) async {
     lastUpdate = (
       slug: slug,
       bio: publicBio,
       hours: publicHours,
       url: publicContactUrl,
+      publicInquiriesEnabled: publicInquiriesEnabled,
     );
     profile = EditableSpotProfile(
       orgId: profile.orgId,
@@ -66,6 +75,8 @@ class _FakeSpotsActions extends SpotsActions {
       publicBio: publicBio?.trim(),
       publicHours: publicHours?.trim(),
       publicContactUrl: publicContactUrl?.trim(),
+      publicInquiriesEnabled:
+          publicInquiriesEnabled ?? profile.publicInquiriesEnabled,
     );
     return profile;
   }
@@ -186,12 +197,61 @@ void main() {
       find.byKey(const ValueKey('public-spot-bio-field')),
       'Blackwork & fine line',
     );
+    await tester.tap(find.byKey(const ValueKey('public-spot-inquiries-toggle')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('public-spot-save-button')));
     await tester.pumpAndSettle();
 
     expect(actions.lastUpdate?.slug, 'alex-booth');
     expect(actions.lastUpdate?.bio, 'Blackwork & fine line');
+    expect(actions.lastUpdate?.publicInquiriesEnabled, isFalse);
     expect(find.text('Public page saved (/s/alex-booth).'), findsOneWidget);
+  });
+
+  testWidgets('SpotInquiriesSection shows CONVERT TO QUOTE only when active', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 12, 31);
+    final items = [
+      SpotInquiry(
+        id: 'inq-new',
+        orgId: 'shop-a',
+        clientName: 'Ada',
+        clientEmail: 'ada@example.com',
+        placement: 'Forearm',
+        description: 'Compass',
+        status: 'new',
+        createdAt: now,
+      ),
+      SpotInquiry(
+        id: 'inq-converted',
+        orgId: 'shop-a',
+        clientName: 'Ben',
+        clientEmail: 'ben@example.com',
+        placement: 'Shoulder',
+        description: 'Dragon',
+        status: 'converted',
+        createdAt: now,
+      ),
+    ];
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          spotInquiriesProvider.overrideWith((ref) async => items),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: SpotInquiriesSection()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('inquiry-convert-inq-new')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('inquiry-convert-inq-converted')),
+      findsNothing,
+    );
   });
 
   testWidgets('PlatformShopsPage shows global org cap and child badge and saves cap', (
