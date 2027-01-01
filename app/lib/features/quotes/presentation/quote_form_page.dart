@@ -7,6 +7,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../../shared/domain/client.dart';
 import '../../../../shared/domain/quote.dart';
 import '../../auth/domain/auth_service.dart';
+import '../../spots/data/spots_provider.dart';
 import '../data/quotes_provider.dart';
 import 'controllers/quote_controller.dart';
 import '../../../../shared/presentation/labels/infernal_labels.dart';
@@ -14,8 +15,9 @@ import '../../appointments/presentation/widgets/client_selection_modal.dart';
 
 class QuoteFormPage extends ConsumerStatefulWidget {
   final String? quoteId;
+  final String? inquiryId;
 
-  const QuoteFormPage({super.key, this.quoteId});
+  const QuoteFormPage({super.key, this.quoteId, this.inquiryId});
 
   @override
   ConsumerState<QuoteFormPage> createState() => _QuoteFormPageState();
@@ -36,6 +38,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
   bool _isCoverUp = false;
   String _depositStatus = 'pending';
   double _depositAmountPaid = 0.0;
+  String? _sourceInquiryId;
 
   // Complexity (1-5)
   double _coverage = 3;
@@ -162,6 +165,30 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
           });
         }
       }
+      return;
+    }
+
+    if (widget.inquiryId != null && widget.inquiryId!.trim().isNotEmpty) {
+      final targetId = widget.inquiryId!.trim();
+      final inquiries = await ref.read(spotInquiriesProvider.future);
+      if (!mounted) return;
+      final matches = inquiries.where((item) => item.id == targetId);
+      if (matches.isEmpty) return;
+      final inquiry = matches.first;
+      final notes = <String>[
+        'Inquiry from ${inquiry.clientName} (${inquiry.clientEmail})',
+        if (inquiry.clientPhone != null) 'Phone: ${inquiry.clientPhone}',
+        if (inquiry.sizeEstimate != null) 'Size: ${inquiry.sizeEstimate}',
+        if (inquiry.budgetRange != null) 'Budget: ${inquiry.budgetRange}',
+        if (inquiry.preferredDates != null) 'Dates: ${inquiry.preferredDates}',
+        inquiry.description,
+      ];
+      setState(() {
+        _sourceInquiryId = inquiry.id;
+        _placementCtrl.text = inquiry.placement;
+        _styleCtrl.text = inquiry.style ?? '';
+        _notesCtrl.text = notes.join('\n');
+      });
     }
   }
 
@@ -240,7 +267,31 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
       if (widget.quoteId != null) {
         await controller.updateQuote(q);
       } else {
-        await controller.createQuote(q);
+        final createdQuoteUuid = await controller.createQuote(q);
+        if (_sourceInquiryId != null && mounted) {
+          try {
+            await ref
+                .read(spotInquiryActionsProvider)
+                .updateStatus(
+                  inquiryId: _sourceInquiryId!,
+                  status: 'converted',
+                  convertedQuoteId: createdQuoteUuid,
+                );
+            if (mounted) {
+              ref.invalidate(spotInquiriesProvider);
+            }
+          } catch (e) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    'Quote saved, but could not mark inquiry converted: $e',
+                  ),
+                ),
+              );
+            }
+          }
+        }
       }
 
       if (!mounted) return;

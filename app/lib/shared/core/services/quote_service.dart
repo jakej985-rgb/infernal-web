@@ -115,7 +115,7 @@ class QuoteService {
         });
   }
 
-  Future<void> createQuote(domain.Quote quote, {String? artistUuid}) async {
+  Future<String> createQuote(domain.Quote quote, {String? artistUuid}) async {
     final identity = resolveCreateIdentity(quote, artistUuid: artistUuid);
     final uuidVal = const uuid.Uuid().v4();
     final client = sb.Supabase.instance.client;
@@ -152,6 +152,7 @@ class QuoteService {
     });
 
     await _idMapper.registerUuid('quote', uuidVal);
+    return uuidVal;
   }
 
   Future<void> updateQuote(domain.Quote quote) async {

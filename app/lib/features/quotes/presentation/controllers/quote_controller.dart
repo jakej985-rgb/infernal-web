@@ -10,9 +10,9 @@ class QuoteController {
   final Ref ref;
   QuoteController(this.ref);
 
-  Future<void> createQuote(Quote quote) async {
+  Future<String> createQuote(Quote quote) async {
     final service = ref.read(quotesServiceProvider);
-    await service.createQuote(quote);
+    return await service.createQuote(quote);
   }
 
   Future<void> updateQuote(Quote quote) async {
