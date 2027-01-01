@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
+import '../../spots/presentation/spot_inquiries_section.dart';
 import '../data/quotes_provider.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../app/router.dart';
@@ -17,7 +18,9 @@ class QuotesListPage extends ConsumerWidget {
     final customLabels = ref.watch(orgLabelsProvider).value;
     final quotesAsync = ref.watch(filteredQuotesProvider);
 
-    return Scaffold(
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: Text(UiLabels.get('quotes', useInfernal, customLabels)),
@@ -29,6 +32,15 @@ class QuotesListPage extends ConsumerWidget {
                 onPressed: () => Scaffold.of(context).openDrawer(),
               )
             : null,
+        bottom: const TabBar(
+          indicatorColor: InfernalColors.blood,
+          labelColor: InfernalColors.textPrimary,
+          unselectedLabelColor: InfernalColors.textMuted,
+          tabs: [
+            Tab(text: 'ESTIMATES'),
+            Tab(text: 'INQUIRIES'),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: InfernalColors.blood,
@@ -40,8 +52,10 @@ class QuotesListPage extends ConsumerWidget {
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1120),
-          child: Column(
+          child: TabBarView(
             children: [
+              Column(
+                children: [
           Padding(
             padding: const EdgeInsets.all(InfernalSpacing.md),
             child: TextField(
@@ -193,8 +207,12 @@ class QuotesListPage extends ConsumerWidget {
             ),
           ),
         ],
+              ),
+              const SpotInquiriesSection(),
+            ],
           ),
         ),
+      ),
       ),
     );
   }
