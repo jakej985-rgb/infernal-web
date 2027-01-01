@@ -7,6 +7,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../../shared/domain/client.dart';
 import '../../../../shared/domain/quote.dart';
 import '../../auth/domain/auth_service.dart';
+import '../../clients/data/clients_provider.dart';
 import '../../spots/data/spots_provider.dart';
 import '../data/quotes_provider.dart';
 import 'controllers/quote_controller.dart';
@@ -128,21 +129,10 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
       final id = int.tryParse(widget.quoteId!);
       if (id != null) {
         final quote = await ref.read(quoteDetailProvider(id).future);
+        if (!mounted) return;
 
         if (quote != null) {
           setState(() {
-            // We need client info. Ideally Quote has clientName or we deduce it.
-            // Quote domain might not have clientName denormalized?
-            // Let's check shared/domain/quote.dart.
-            // It usually has ID. We might need to fetch client to show name.
-            // For simplicity, we'll try to fetch client if ID exists.
-            // Or just show ID if name not avail.
-            // Wait, `Quote` domain has `clientId`.
-            // I'll leave client blank or fetch it properly if I had `clientDetailProvider`.
-            // I do have `clientDetailProvider(id)` in `clients_provider.dart`.
-            // I'll fetch it.
-            _loadClient(quote.clientId);
-
             _placementCtrl.text = quote.placement;
             _styleCtrl.text = quote.style;
             _isCoverUp = quote.isCoverUp;
@@ -163,6 +153,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
             _depositAmountPaid = quote.depositAmountPaid;
             _notesCtrl.text = quote.notes ?? '';
           });
+          await _loadClient(quote.clientId);
         }
       }
       return;
@@ -194,10 +185,9 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
 
   Future<void> _loadClient(int? clientId) async {
     if (clientId == null) return;
-    // Hacky fetch
-    // We define client provider import?
-    // I'll skip resolving client name for edit mode MVP to avoid circular deps or complexity.
-    // Just show "Client ID: $clientId" if _selectedClient is null.
+    final client = await ref.read(clientServiceProvider).getClientById(clientId);
+    if (!mounted || client == null) return;
+    setState(() => _selectedClient = client);
   }
 
   Future<void> _selectClient() async {

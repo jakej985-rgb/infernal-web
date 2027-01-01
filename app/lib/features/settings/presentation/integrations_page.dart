@@ -240,9 +240,9 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
     required bool otherConnected,
   }) async {
     final title = switch (target) {
-      'google' => 'SEVER GOOGLE GATEWAY?',
-      'smtp' => 'SEVER SMTP GATEWAY?',
-      _ => 'SEVER INTEGRATION?',
+      'google' => 'DISCONNECT GOOGLE?',
+      'smtp' => 'DISCONNECT SMTP?',
+      _ => 'DISCONNECT INTEGRATION?',
     };
     final detail = switch (target) {
       'google' => otherConnected
@@ -252,7 +252,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
           ? 'Removes your SMTP credentials. Google Calendar & Contacts stay connected.'
           : 'Removes your SMTP credentials from the database.',
       _ =>
-        'This will wipe all active tokens and credentials from the system database. Invocations will be disabled.',
+        'This will remove all active tokens and credentials from the database. Integrations will be disabled.',
     };
     final confirm = await showDialog<bool>(
       context: context,
