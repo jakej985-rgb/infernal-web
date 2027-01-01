@@ -5,10 +5,13 @@ import 'package:go_router/go_router.dart';
 import 'package:infernal_ink_steel/features/auth/domain/auth_state.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../../shared/cache/id_mapper.dart';
 import '../../../../shared/domain/appointment.dart';
 import '../../../../shared/domain/client.dart';
 import '../../../../shared/domain/enums.dart';
 import '../../auth/domain/auth_service.dart';
+import '../../clients/data/clients_provider.dart';
+import '../../quotes/data/quotes_provider.dart';
 import '../data/appointments_provider.dart';
 import 'controllers/appointment_controller.dart';
 import '../../../../shared/presentation/labels/infernal_labels.dart';
@@ -16,8 +19,13 @@ import 'widgets/client_selection_modal.dart';
 
 class AppointmentFormPage extends ConsumerStatefulWidget {
   final String? appointmentId;
+  final String? sourceQuoteId;
 
-  const AppointmentFormPage({super.key, this.appointmentId});
+  const AppointmentFormPage({
+    super.key,
+    this.appointmentId,
+    this.sourceQuoteId,
+  });
 
   @override
   ConsumerState<AppointmentFormPage> createState() =>
@@ -37,8 +45,12 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
   TimeOfDay _time = const TimeOfDay(hour: 12, minute: 00);
   String _serviceType = 'Tattoo';
   String _status = 'Scheduled';
+  String _depositStatus = DepositStatus.none.dbValue;
+  String? _sourceQuoteUuid;
+  int? _sourceQuoteIntId;
 
   final _durationCtrl = TextEditingController(text: '60');
+  final _depositAmountCtrl = TextEditingController(text: '0');
   final _notesCtrl = TextEditingController();
 
   final List<String> _serviceTypes = [
@@ -67,6 +79,7 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
   @override
   void dispose() {
     _durationCtrl.dispose();
+    _depositAmountCtrl.dispose();
     _notesCtrl.dispose();
     super.dispose();
   }
@@ -75,38 +88,26 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
     if (widget.appointmentId != null) {
       final id = int.tryParse(widget.appointmentId!);
       if (id != null) {
-        // We need to fetch the appointment.
-        // Assuming appointmentDetailProvider returns Stream, we can take first.
         ref.read(appointmentDetailProvider(id));
-        // Since it is a stream, we should subscribe or await first value.
-        // However, ref.read on a StreamProvider gives AsyncValue of the latest? No, it gives Stream.
-        // We should use `ref.read(appointmentDetailProvider(id).future)` if it was FutureProvider.
-        // But it's StreamProvider.
-        // Let's use `ref.read` combined with stream listening or just `await first`.
-        // Ideally, use `ref.watch` in build, but for form initialization we want one-time read?
-        // Actually, if we use `ref.watch` in build, the form will reset if the stream updates.
-        // We only want to Load Once.
-
-        // Better approach:
-        // Use a Future to fetch once.
-        // But our provider is Stream.
-        // We can listen once.
-
         final apt = await ref.read(appointmentDetailProvider(id).future);
 
-        if (apt != null) {
+        if (apt != null && mounted) {
           setState(() {
             _date = apt.dateTime;
             _time = TimeOfDay.fromDateTime(apt.dateTime);
             _serviceType = apt.serviceType;
             _status = apt.status;
+            _depositStatus = DepositStatus.parse(apt.depositStatus).dbValue;
+            _depositAmountCtrl.text = apt.depositAmount > 0
+                ? apt.depositAmount.toStringAsFixed(0)
+                : '0';
+            _sourceQuoteUuid = apt.sourceQuoteUuid;
             _durationCtrl.text = apt.durationMinutes.toString();
             _notesCtrl.text = apt.notes ?? '';
 
-            // We also need the Client object to display name.
             _selectedClient = Client(
               id: apt.clientId,
-              firstName: apt.clientName, // Store full or split
+              firstName: apt.clientName,
               lastName: '',
               middleName: '',
               phone: '',
@@ -124,6 +125,55 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
           });
         }
       }
+      return;
+    }
+
+    if (widget.sourceQuoteId != null) {
+      final qId = int.tryParse(widget.sourceQuoteId!);
+      if (qId == null) return;
+      final quote = await ref.read(quoteDetailProvider(qId).future);
+      if (quote == null || !mounted) return;
+
+      Client? matchedClient;
+      if (quote.clientId != null) {
+        matchedClient = await ref
+            .read(clientServiceProvider)
+            .getClientById(quote.clientId!);
+      }
+
+      final estimatedMinutes = (quote.estimatedHoursLow * 60).round();
+      final durationMinutes = estimatedMinutes >= 30 ? estimatedMinutes : 60;
+      final summaryParts = <String>[
+        if (quote.placement.trim().isNotEmpty) 'Placement: ${quote.placement}',
+        if (quote.style.trim().isNotEmpty) 'Style: ${quote.style}',
+        if (quote.width > 0 || quote.height > 0)
+          'Size: ${quote.width}" x ${quote.height}"',
+        if (quote.isCoverUp) 'Cover-up: Yes',
+        if (quote.priceHigh > 0)
+          'Quote: \$${quote.priceLow.toStringAsFixed(0)}'
+              ' - \$${quote.priceHigh.toStringAsFixed(0)}',
+        if ((quote.notes ?? '').trim().isNotEmpty) quote.notes!.trim(),
+      ];
+
+      final mapper = ref.read(idMapperProvider);
+      if (!mounted) return;
+      setState(() {
+        _sourceQuoteIntId = qId;
+        _sourceQuoteUuid = mapper.getUuid('quote', qId);
+        _selectedClient = matchedClient;
+        _serviceType = 'Tattoo';
+        _durationCtrl.text = durationMinutes.toString();
+        _depositAmountCtrl.text = quote.recommendedDeposit > 0
+            ? quote.recommendedDeposit.toStringAsFixed(0)
+            : '0';
+        _depositStatus = quote.recommendedDeposit > 0
+            ? DepositStatus.parse(
+                quote.depositStatus,
+                fallback: DepositStatus.pending,
+              ).dbValue
+            : DepositStatus.none.dbValue;
+        _notesCtrl.text = summaryParts.join('\n');
+      });
     }
   }
 
@@ -232,16 +282,12 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
       );
 
       final duration = int.tryParse(_durationCtrl.text) ?? 60;
+      final depositAmount = double.tryParse(_depositAmountCtrl.text.trim()) ?? 0;
 
       final controller = ref.read(appointmentControllerProvider);
 
       if (widget.appointmentId != null) {
-        // Update
         final id = int.parse(widget.appointmentId!);
-        // Fetch existing to keep fields?
-        // We assume we have full data or just overwrite.
-        // In _initData we fetched fields.
-        // IMPORTANT: syncId and other fields must be preserved.
         final existing = await ref.read(appointmentDetailProvider(id).future);
 
         if (existing == null) throw Exception("Ritual not found");
@@ -253,13 +299,14 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
           durationMinutes: duration,
           serviceType: _serviceType,
           status: _status,
+          depositAmount: depositAmount < 0 ? 0.0 : depositAmount,
+          depositStatus: _depositStatus,
           notes: _notesCtrl.text,
           lastModifiedUtc: DateTime.now(),
         );
 
         await controller.updateAppointment(updated);
       } else {
-        // Create
         final newApt = Appointment(
           id: 0,
           syncId: '',
@@ -270,13 +317,25 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
           durationMinutes: duration,
           serviceType: _serviceType,
           status: _status,
+          depositAmount: depositAmount < 0 ? 0.0 : depositAmount,
+          depositStatus: _depositStatus,
+          sourceQuoteUuid: _sourceQuoteUuid,
           notes: _notesCtrl.text,
           lastModifiedUtc: DateTime.now(),
-          // Defaults
           serviceCategory: 'General',
           priceType: 'Hourly',
         );
-        await controller.createAppointment(newApt);
+        final apptUuid = await controller.createAppointmentReturningUuid(
+          newApt,
+        );
+        if (_sourceQuoteIntId != null) {
+          await ref
+              .read(quotesServiceProvider)
+              .markConverted(
+                quoteId: _sourceQuoteIntId!,
+                appointmentUuid: apptUuid,
+              );
+        }
       }
 
       if (!mounted) return;
@@ -490,6 +549,68 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
               validator: (val) => (int.tryParse(val ?? '') ?? 0) > 0
                   ? null
                   : 'Invalid duration',
+            ),
+            const SizedBox(height: InfernalSpacing.lg),
+
+            // Deposit Amount & Status
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('appointment-deposit-amount'),
+                    controller: _depositAmountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: const TextStyle(color: InfernalColors.textPrimary),
+                    decoration: const InputDecoration(
+                      labelText: 'Deposit Amount (\$)',
+                      filled: true,
+                      fillColor: InfernalColors.surface,
+                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(
+                        Icons.attach_money,
+                        color: InfernalColors.gold,
+                      ),
+                    ),
+                    validator: (val) {
+                      final trimmed = (val ?? '').trim();
+                      if (trimmed.isEmpty) return null;
+                      final parsed = double.tryParse(trimmed);
+                      if (parsed == null || parsed < 0) {
+                        return 'Enter 0 or more';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+                const SizedBox(width: InfernalSpacing.md),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    key: const ValueKey('appointment-deposit-status'),
+                    initialValue: DepositStatus.parse(_depositStatus).dbValue,
+                    dropdownColor: InfernalColors.surfaceElevated,
+                    decoration: const InputDecoration(
+                      labelText: 'Deposit Status',
+                      filled: true,
+                      fillColor: InfernalColors.surface,
+                      border: OutlineInputBorder(),
+                    ),
+                    style: const TextStyle(color: InfernalColors.textPrimary),
+                    items: DepositStatus.values
+                        .map(
+                          (s) => DropdownMenuItem(
+                            value: s.dbValue,
+                            child: Text(s.displayName),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) setState(() => _depositStatus = val);
+                    },
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: InfernalSpacing.lg),
 

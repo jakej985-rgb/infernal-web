@@ -55,6 +55,28 @@ class QuotesService {
     await _service.updateQuote(quote);
   }
 
+  Future<void> updateDepositStatus({
+    required int quoteId,
+    required String status,
+    required double amountPaid,
+  }) async {
+    await _service.updateDepositStatus(
+      quoteId: quoteId,
+      status: status,
+      amountPaid: amountPaid,
+    );
+  }
+
+  Future<void> markConverted({
+    required int quoteId,
+    required String appointmentUuid,
+  }) async {
+    await _service.markConverted(
+      quoteId: quoteId,
+      appointmentUuid: appointmentUuid,
+    );
+  }
+
   Future<void> deleteQuote(int id) async {
     await _service.deleteQuote(id);
   }

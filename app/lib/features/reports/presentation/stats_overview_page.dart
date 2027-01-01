@@ -91,42 +91,68 @@ class StatsOverviewPage extends ConsumerWidget {
 
   Widget _buildMetricGrid(ShopOverviewStats stats) {
     final currency = NumberFormat.currency(symbol: '\$');
-    return Row(
+    return Column(
       children: [
-        Expanded(
-          child: _MetricCard(
-            label: 'REVENUE',
-            value: currency.format(stats.totalRevenue),
-            icon: Icons.payments,
-            color: InfernalColors.gold,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _MetricCard(
+                label: 'REVENUE',
+                value: currency.format(stats.totalRevenue),
+                icon: Icons.payments,
+                color: InfernalColors.gold,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'CLIENTS',
+                value: stats.totalClients.toString(),
+                icon: Icons.groups,
+                color: InfernalColors.arcane,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'COMPLETED',
+                value: stats.completedAppointments.toString(),
+                icon: Icons.check_circle,
+                color: Colors.green,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'UPCOMING',
+                value: stats.upcomingAppointments.toString(),
+                icon: Icons.event,
+                color: InfernalColors.ember,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'CLIENTS',
-            value: stats.totalClients.toString(),
-            icon: Icons.groups,
-            color: InfernalColors.arcane,
-          ),
-        ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'COMPLETED',
-            value: stats.completedAppointments.toString(),
-            icon: Icons.check_circle,
-            color: Colors.green,
-          ),
-        ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'UPCOMING',
-            value: stats.upcomingAppointments.toString(),
-            icon: Icons.event,
-            color: InfernalColors.ember,
-          ),
+        const SizedBox(height: InfernalSpacing.md),
+        Row(
+          children: [
+            Expanded(
+              child: _MetricCard(
+                label: 'DEPOSITS COLLECTED',
+                value: currency.format(stats.depositsCollected),
+                icon: Icons.account_balance_wallet_outlined,
+                color: Colors.green,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'PENDING DEPOSITS',
+                value: currency.format(stats.pendingDeposits),
+                icon: Icons.hourglass_bottom_outlined,
+                color: InfernalColors.gold,
+              ),
+            ),
+          ],
         ),
       ],
     );

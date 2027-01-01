@@ -28,7 +28,10 @@ mixin _$Appointment {
  String get priceType;/// Amount charged
  double get priceCharged;/// Original quoted price
  double? get quotedPrice;/// Finalized price
- double? get finalPrice;/// Free-form notes
+ double? get finalPrice;/// Expected or collected deposit amount
+ double get depositAmount;/// Deposit status ('none', 'pending', 'paid', 'waived', 'refunded')
+ String get depositStatus;/// UUID of the quote this appointment was converted from, if any
+ String? get sourceQuoteUuid;/// Free-form notes
  String? get notes;/// Path to reference photo
  String? get photoPath;/// Calendar display color (hex or named)
  String get color;/// Current status (Scheduled, Completed, etc.)
@@ -49,16 +52,16 @@ $AppointmentCopyWith<Appointment> get copyWith => _$AppointmentCopyWithImpl<Appo
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Appointment&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.userId, userId) || other.userId == userId)&&(identical(other.clientName, clientName) || other.clientName == clientName)&&(identical(other.dateTime, dateTime) || other.dateTime == dateTime)&&(identical(other.durationMinutes, durationMinutes) || other.durationMinutes == durationMinutes)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.serviceCategory, serviceCategory) || other.serviceCategory == serviceCategory)&&(identical(other.priceType, priceType) || other.priceType == priceType)&&(identical(other.priceCharged, priceCharged) || other.priceCharged == priceCharged)&&(identical(other.quotedPrice, quotedPrice) || other.quotedPrice == quotedPrice)&&(identical(other.finalPrice, finalPrice) || other.finalPrice == finalPrice)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.color, color) || other.color == color)&&(identical(other.status, status) || other.status == status)&&(identical(other.isBlockOff, isBlockOff) || other.isBlockOff == isBlockOff)&&(identical(other.lastModifiedUtc, lastModifiedUtc) || other.lastModifiedUtc == lastModifiedUtc)&&(identical(other.lastModifiedBy, lastModifiedBy) || other.lastModifiedBy == lastModifiedBy)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Appointment&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.userId, userId) || other.userId == userId)&&(identical(other.clientName, clientName) || other.clientName == clientName)&&(identical(other.dateTime, dateTime) || other.dateTime == dateTime)&&(identical(other.durationMinutes, durationMinutes) || other.durationMinutes == durationMinutes)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.serviceCategory, serviceCategory) || other.serviceCategory == serviceCategory)&&(identical(other.priceType, priceType) || other.priceType == priceType)&&(identical(other.priceCharged, priceCharged) || other.priceCharged == priceCharged)&&(identical(other.quotedPrice, quotedPrice) || other.quotedPrice == quotedPrice)&&(identical(other.finalPrice, finalPrice) || other.finalPrice == finalPrice)&&(identical(other.depositAmount, depositAmount) || other.depositAmount == depositAmount)&&(identical(other.depositStatus, depositStatus) || other.depositStatus == depositStatus)&&(identical(other.sourceQuoteUuid, sourceQuoteUuid) || other.sourceQuoteUuid == sourceQuoteUuid)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.color, color) || other.color == color)&&(identical(other.status, status) || other.status == status)&&(identical(other.isBlockOff, isBlockOff) || other.isBlockOff == isBlockOff)&&(identical(other.lastModifiedUtc, lastModifiedUtc) || other.lastModifiedUtc == lastModifiedUtc)&&(identical(other.lastModifiedBy, lastModifiedBy) || other.lastModifiedBy == lastModifiedBy)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hashAll([runtimeType,id,syncId,clientId,userId,clientName,dateTime,durationMinutes,serviceType,serviceCategory,priceType,priceCharged,quotedPrice,finalPrice,notes,photoPath,color,status,isBlockOff,lastModifiedUtc,lastModifiedBy,isDeleted]);
+int get hashCode => Object.hashAll([runtimeType,id,syncId,clientId,userId,clientName,dateTime,durationMinutes,serviceType,serviceCategory,priceType,priceCharged,quotedPrice,finalPrice,depositAmount,depositStatus,sourceQuoteUuid,notes,photoPath,color,status,isBlockOff,lastModifiedUtc,lastModifiedBy,isDeleted]);
 
 @override
 String toString() {
-  return 'Appointment(id: $id, syncId: $syncId, clientId: $clientId, userId: $userId, clientName: $clientName, dateTime: $dateTime, durationMinutes: $durationMinutes, serviceType: $serviceType, serviceCategory: $serviceCategory, priceType: $priceType, priceCharged: $priceCharged, quotedPrice: $quotedPrice, finalPrice: $finalPrice, notes: $notes, photoPath: $photoPath, color: $color, status: $status, isBlockOff: $isBlockOff, lastModifiedUtc: $lastModifiedUtc, lastModifiedBy: $lastModifiedBy, isDeleted: $isDeleted)';
+  return 'Appointment(id: $id, syncId: $syncId, clientId: $clientId, userId: $userId, clientName: $clientName, dateTime: $dateTime, durationMinutes: $durationMinutes, serviceType: $serviceType, serviceCategory: $serviceCategory, priceType: $priceType, priceCharged: $priceCharged, quotedPrice: $quotedPrice, finalPrice: $finalPrice, depositAmount: $depositAmount, depositStatus: $depositStatus, sourceQuoteUuid: $sourceQuoteUuid, notes: $notes, photoPath: $photoPath, color: $color, status: $status, isBlockOff: $isBlockOff, lastModifiedUtc: $lastModifiedUtc, lastModifiedBy: $lastModifiedBy, isDeleted: $isDeleted)';
 }
 
 
@@ -69,7 +72,7 @@ abstract mixin class $AppointmentCopyWith<$Res>  {
   factory $AppointmentCopyWith(Appointment value, $Res Function(Appointment) _then) = _$AppointmentCopyWithImpl;
 @useResult
 $Res call({
- int id, String syncId, int clientId, int userId, String clientName, DateTime dateTime, int durationMinutes, String serviceType, String serviceCategory, String priceType, double priceCharged, double? quotedPrice, double? finalPrice, String? notes, String? photoPath, String color, String status, bool isBlockOff, DateTime lastModifiedUtc, String lastModifiedBy, bool isDeleted
+ int id, String syncId, int clientId, int userId, String clientName, DateTime dateTime, int durationMinutes, String serviceType, String serviceCategory, String priceType, double priceCharged, double? quotedPrice, double? finalPrice, double depositAmount, String depositStatus, String? sourceQuoteUuid, String? notes, String? photoPath, String color, String status, bool isBlockOff, DateTime lastModifiedUtc, String lastModifiedBy, bool isDeleted
 });
 
 
@@ -86,7 +89,7 @@ class _$AppointmentCopyWithImpl<$Res>
 
 /// Create a copy of Appointment
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? syncId = null,Object? clientId = null,Object? userId = null,Object? clientName = null,Object? dateTime = null,Object? durationMinutes = null,Object? serviceType = null,Object? serviceCategory = null,Object? priceType = null,Object? priceCharged = null,Object? quotedPrice = freezed,Object? finalPrice = freezed,Object? notes = freezed,Object? photoPath = freezed,Object? color = null,Object? status = null,Object? isBlockOff = null,Object? lastModifiedUtc = null,Object? lastModifiedBy = null,Object? isDeleted = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? syncId = null,Object? clientId = null,Object? userId = null,Object? clientName = null,Object? dateTime = null,Object? durationMinutes = null,Object? serviceType = null,Object? serviceCategory = null,Object? priceType = null,Object? priceCharged = null,Object? quotedPrice = freezed,Object? finalPrice = freezed,Object? depositAmount = null,Object? depositStatus = null,Object? sourceQuoteUuid = freezed,Object? notes = freezed,Object? photoPath = freezed,Object? color = null,Object? status = null,Object? isBlockOff = null,Object? lastModifiedUtc = null,Object? lastModifiedBy = null,Object? isDeleted = null,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
@@ -101,7 +104,10 @@ as String,priceType: null == priceType ? _self.priceType : priceType // ignore: 
 as String,priceCharged: null == priceCharged ? _self.priceCharged : priceCharged // ignore: cast_nullable_to_non_nullable
 as double,quotedPrice: freezed == quotedPrice ? _self.quotedPrice : quotedPrice // ignore: cast_nullable_to_non_nullable
 as double?,finalPrice: freezed == finalPrice ? _self.finalPrice : finalPrice // ignore: cast_nullable_to_non_nullable
-as double?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as double?,depositAmount: null == depositAmount ? _self.depositAmount : depositAmount // ignore: cast_nullable_to_non_nullable
+as double,depositStatus: null == depositStatus ? _self.depositStatus : depositStatus // ignore: cast_nullable_to_non_nullable
+as String,sourceQuoteUuid: freezed == sourceQuoteUuid ? _self.sourceQuoteUuid : sourceQuoteUuid // ignore: cast_nullable_to_non_nullable
+as String?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,photoPath: freezed == photoPath ? _self.photoPath : photoPath // ignore: cast_nullable_to_non_nullable
 as String?,color: null == color ? _self.color : color // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable
@@ -194,10 +200,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  double depositAmount,  String depositStatus,  String? sourceQuoteUuid,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Appointment() when $default != null:
-return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.depositAmount,_that.depositStatus,_that.sourceQuoteUuid,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
   return orElse();
 
 }
@@ -215,10 +221,10 @@ return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientNa
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  double depositAmount,  String depositStatus,  String? sourceQuoteUuid,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)  $default,) {final _that = this;
 switch (_that) {
 case _Appointment():
-return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.depositAmount,_that.depositStatus,_that.sourceQuoteUuid,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -235,10 +241,10 @@ return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientNa
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  String syncId,  int clientId,  int userId,  String clientName,  DateTime dateTime,  int durationMinutes,  String serviceType,  String serviceCategory,  String priceType,  double priceCharged,  double? quotedPrice,  double? finalPrice,  double depositAmount,  String depositStatus,  String? sourceQuoteUuid,  String? notes,  String? photoPath,  String color,  String status,  bool isBlockOff,  DateTime lastModifiedUtc,  String lastModifiedBy,  bool isDeleted)?  $default,) {final _that = this;
 switch (_that) {
 case _Appointment() when $default != null:
-return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
+return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientName,_that.dateTime,_that.durationMinutes,_that.serviceType,_that.serviceCategory,_that.priceType,_that.priceCharged,_that.quotedPrice,_that.finalPrice,_that.depositAmount,_that.depositStatus,_that.sourceQuoteUuid,_that.notes,_that.photoPath,_that.color,_that.status,_that.isBlockOff,_that.lastModifiedUtc,_that.lastModifiedBy,_that.isDeleted);case _:
   return null;
 
 }
@@ -250,7 +256,7 @@ return $default(_that.id,_that.syncId,_that.clientId,_that.userId,_that.clientNa
 @JsonSerializable()
 
 class _Appointment extends Appointment {
-  const _Appointment({required this.id, required this.syncId, required this.clientId, required this.userId, this.clientName = '', required this.dateTime, required this.durationMinutes, this.serviceType = 'Tattoo', this.serviceCategory = 'General', this.priceType = 'Hourly', this.priceCharged = 0.0, this.quotedPrice, this.finalPrice, this.notes, this.photoPath, this.color = '', this.status = 'Scheduled', this.isBlockOff = false, required this.lastModifiedUtc, this.lastModifiedBy = '', this.isDeleted = false}): super._();
+  const _Appointment({required this.id, required this.syncId, required this.clientId, required this.userId, this.clientName = '', required this.dateTime, required this.durationMinutes, this.serviceType = 'Tattoo', this.serviceCategory = 'General', this.priceType = 'Hourly', this.priceCharged = 0.0, this.quotedPrice, this.finalPrice, this.depositAmount = 0.0, this.depositStatus = 'none', this.sourceQuoteUuid, this.notes, this.photoPath, this.color = '', this.status = 'Scheduled', this.isBlockOff = false, required this.lastModifiedUtc, this.lastModifiedBy = '', this.isDeleted = false}): super._();
   factory _Appointment.fromJson(Map<String, dynamic> json) => _$AppointmentFromJson(json);
 
 /// Primary key
@@ -279,6 +285,12 @@ class _Appointment extends Appointment {
 @override final  double? quotedPrice;
 /// Finalized price
 @override final  double? finalPrice;
+/// Expected or collected deposit amount
+@override@JsonKey() final  double depositAmount;
+/// Deposit status ('none', 'pending', 'paid', 'waived', 'refunded')
+@override@JsonKey() final  String depositStatus;
+/// UUID of the quote this appointment was converted from, if any
+@override final  String? sourceQuoteUuid;
 /// Free-form notes
 @override final  String? notes;
 /// Path to reference photo
@@ -309,16 +321,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _Appointment&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.userId, userId) || other.userId == userId)&&(identical(other.clientName, clientName) || other.clientName == clientName)&&(identical(other.dateTime, dateTime) || other.dateTime == dateTime)&&(identical(other.durationMinutes, durationMinutes) || other.durationMinutes == durationMinutes)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.serviceCategory, serviceCategory) || other.serviceCategory == serviceCategory)&&(identical(other.priceType, priceType) || other.priceType == priceType)&&(identical(other.priceCharged, priceCharged) || other.priceCharged == priceCharged)&&(identical(other.quotedPrice, quotedPrice) || other.quotedPrice == quotedPrice)&&(identical(other.finalPrice, finalPrice) || other.finalPrice == finalPrice)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.color, color) || other.color == color)&&(identical(other.status, status) || other.status == status)&&(identical(other.isBlockOff, isBlockOff) || other.isBlockOff == isBlockOff)&&(identical(other.lastModifiedUtc, lastModifiedUtc) || other.lastModifiedUtc == lastModifiedUtc)&&(identical(other.lastModifiedBy, lastModifiedBy) || other.lastModifiedBy == lastModifiedBy)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _Appointment&&(identical(other.id, id) || other.id == id)&&(identical(other.syncId, syncId) || other.syncId == syncId)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.userId, userId) || other.userId == userId)&&(identical(other.clientName, clientName) || other.clientName == clientName)&&(identical(other.dateTime, dateTime) || other.dateTime == dateTime)&&(identical(other.durationMinutes, durationMinutes) || other.durationMinutes == durationMinutes)&&(identical(other.serviceType, serviceType) || other.serviceType == serviceType)&&(identical(other.serviceCategory, serviceCategory) || other.serviceCategory == serviceCategory)&&(identical(other.priceType, priceType) || other.priceType == priceType)&&(identical(other.priceCharged, priceCharged) || other.priceCharged == priceCharged)&&(identical(other.quotedPrice, quotedPrice) || other.quotedPrice == quotedPrice)&&(identical(other.finalPrice, finalPrice) || other.finalPrice == finalPrice)&&(identical(other.depositAmount, depositAmount) || other.depositAmount == depositAmount)&&(identical(other.depositStatus, depositStatus) || other.depositStatus == depositStatus)&&(identical(other.sourceQuoteUuid, sourceQuoteUuid) || other.sourceQuoteUuid == sourceQuoteUuid)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.color, color) || other.color == color)&&(identical(other.status, status) || other.status == status)&&(identical(other.isBlockOff, isBlockOff) || other.isBlockOff == isBlockOff)&&(identical(other.lastModifiedUtc, lastModifiedUtc) || other.lastModifiedUtc == lastModifiedUtc)&&(identical(other.lastModifiedBy, lastModifiedBy) || other.lastModifiedBy == lastModifiedBy)&&(identical(other.isDeleted, isDeleted) || other.isDeleted == isDeleted));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hashAll([runtimeType,id,syncId,clientId,userId,clientName,dateTime,durationMinutes,serviceType,serviceCategory,priceType,priceCharged,quotedPrice,finalPrice,notes,photoPath,color,status,isBlockOff,lastModifiedUtc,lastModifiedBy,isDeleted]);
+int get hashCode => Object.hashAll([runtimeType,id,syncId,clientId,userId,clientName,dateTime,durationMinutes,serviceType,serviceCategory,priceType,priceCharged,quotedPrice,finalPrice,depositAmount,depositStatus,sourceQuoteUuid,notes,photoPath,color,status,isBlockOff,lastModifiedUtc,lastModifiedBy,isDeleted]);
 
 @override
 String toString() {
-  return 'Appointment(id: $id, syncId: $syncId, clientId: $clientId, userId: $userId, clientName: $clientName, dateTime: $dateTime, durationMinutes: $durationMinutes, serviceType: $serviceType, serviceCategory: $serviceCategory, priceType: $priceType, priceCharged: $priceCharged, quotedPrice: $quotedPrice, finalPrice: $finalPrice, notes: $notes, photoPath: $photoPath, color: $color, status: $status, isBlockOff: $isBlockOff, lastModifiedUtc: $lastModifiedUtc, lastModifiedBy: $lastModifiedBy, isDeleted: $isDeleted)';
+  return 'Appointment(id: $id, syncId: $syncId, clientId: $clientId, userId: $userId, clientName: $clientName, dateTime: $dateTime, durationMinutes: $durationMinutes, serviceType: $serviceType, serviceCategory: $serviceCategory, priceType: $priceType, priceCharged: $priceCharged, quotedPrice: $quotedPrice, finalPrice: $finalPrice, depositAmount: $depositAmount, depositStatus: $depositStatus, sourceQuoteUuid: $sourceQuoteUuid, notes: $notes, photoPath: $photoPath, color: $color, status: $status, isBlockOff: $isBlockOff, lastModifiedUtc: $lastModifiedUtc, lastModifiedBy: $lastModifiedBy, isDeleted: $isDeleted)';
 }
 
 
@@ -329,7 +341,7 @@ abstract mixin class _$AppointmentCopyWith<$Res> implements $AppointmentCopyWith
   factory _$AppointmentCopyWith(_Appointment value, $Res Function(_Appointment) _then) = __$AppointmentCopyWithImpl;
 @override @useResult
 $Res call({
- int id, String syncId, int clientId, int userId, String clientName, DateTime dateTime, int durationMinutes, String serviceType, String serviceCategory, String priceType, double priceCharged, double? quotedPrice, double? finalPrice, String? notes, String? photoPath, String color, String status, bool isBlockOff, DateTime lastModifiedUtc, String lastModifiedBy, bool isDeleted
+ int id, String syncId, int clientId, int userId, String clientName, DateTime dateTime, int durationMinutes, String serviceType, String serviceCategory, String priceType, double priceCharged, double? quotedPrice, double? finalPrice, double depositAmount, String depositStatus, String? sourceQuoteUuid, String? notes, String? photoPath, String color, String status, bool isBlockOff, DateTime lastModifiedUtc, String lastModifiedBy, bool isDeleted
 });
 
 
@@ -346,7 +358,7 @@ class __$AppointmentCopyWithImpl<$Res>
 
 /// Create a copy of Appointment
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? syncId = null,Object? clientId = null,Object? userId = null,Object? clientName = null,Object? dateTime = null,Object? durationMinutes = null,Object? serviceType = null,Object? serviceCategory = null,Object? priceType = null,Object? priceCharged = null,Object? quotedPrice = freezed,Object? finalPrice = freezed,Object? notes = freezed,Object? photoPath = freezed,Object? color = null,Object? status = null,Object? isBlockOff = null,Object? lastModifiedUtc = null,Object? lastModifiedBy = null,Object? isDeleted = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? syncId = null,Object? clientId = null,Object? userId = null,Object? clientName = null,Object? dateTime = null,Object? durationMinutes = null,Object? serviceType = null,Object? serviceCategory = null,Object? priceType = null,Object? priceCharged = null,Object? quotedPrice = freezed,Object? finalPrice = freezed,Object? depositAmount = null,Object? depositStatus = null,Object? sourceQuoteUuid = freezed,Object? notes = freezed,Object? photoPath = freezed,Object? color = null,Object? status = null,Object? isBlockOff = null,Object? lastModifiedUtc = null,Object? lastModifiedBy = null,Object? isDeleted = null,}) {
   return _then(_Appointment(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,syncId: null == syncId ? _self.syncId : syncId // ignore: cast_nullable_to_non_nullable
@@ -361,7 +373,10 @@ as String,priceType: null == priceType ? _self.priceType : priceType // ignore: 
 as String,priceCharged: null == priceCharged ? _self.priceCharged : priceCharged // ignore: cast_nullable_to_non_nullable
 as double,quotedPrice: freezed == quotedPrice ? _self.quotedPrice : quotedPrice // ignore: cast_nullable_to_non_nullable
 as double?,finalPrice: freezed == finalPrice ? _self.finalPrice : finalPrice // ignore: cast_nullable_to_non_nullable
-as double?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
+as double?,depositAmount: null == depositAmount ? _self.depositAmount : depositAmount // ignore: cast_nullable_to_non_nullable
+as double,depositStatus: null == depositStatus ? _self.depositStatus : depositStatus // ignore: cast_nullable_to_non_nullable
+as String,sourceQuoteUuid: freezed == sourceQuoteUuid ? _self.sourceQuoteUuid : sourceQuoteUuid // ignore: cast_nullable_to_non_nullable
+as String?,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,photoPath: freezed == photoPath ? _self.photoPath : photoPath // ignore: cast_nullable_to_non_nullable
 as String?,color: null == color ? _self.color : color // ignore: cast_nullable_to_non_nullable
 as String,status: null == status ? _self.status : status // ignore: cast_nullable_to_non_nullable

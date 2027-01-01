@@ -50,6 +50,15 @@ abstract class Appointment with _$Appointment {
     /// Finalized price
     double? finalPrice,
 
+    /// Expected or collected deposit amount
+    @Default(0.0) double depositAmount,
+
+    /// Deposit status ('none', 'pending', 'paid', 'waived', 'refunded')
+    @Default('none') String depositStatus,
+
+    /// UUID of the quote this appointment was converted from, if any
+    String? sourceQuoteUuid,
+
     /// Free-form notes
     String? notes,
 

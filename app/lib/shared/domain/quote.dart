@@ -78,12 +78,24 @@ abstract class Quote with _$Quote {
     /// Path to reference photo
     String? photoPath,
 
+    /// Deposit status ('pending', 'paid', 'waived', 'refunded')
+    @Default('pending') String depositStatus,
+
+    /// Deposit amount collected so far
+    @Default(0.0) double depositAmountPaid,
+
+    /// UUID of the appointment booked from this quote, if converted
+    String? convertedAppointmentUuid,
+
     /// Quote creation timestamp
     required DateTime createdAt,
   }) = _Quote;
 
   /// Private constructor for custom getters
   const Quote._();
+
+  /// Whether this quote has already been converted to an appointment
+  bool get isConverted => (convertedAppointmentUuid ?? '').trim().isNotEmpty;
 
   /// Calculated area (width × height)
   double get area => width * height;
