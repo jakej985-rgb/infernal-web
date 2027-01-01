@@ -290,7 +290,7 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
         final id = int.parse(widget.appointmentId!);
         final existing = await ref.read(appointmentDetailProvider(id).future);
 
-        if (existing == null) throw Exception("Ritual not found");
+        if (existing == null) throw Exception('Appointment not found');
 
         final updated = existing.copyWith(
           clientId: _selectedClient!.id,
