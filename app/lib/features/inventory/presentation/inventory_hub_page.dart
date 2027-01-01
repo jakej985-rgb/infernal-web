@@ -1,21 +1,55 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../../../app/theme/tokens.dart';
-
+import '../../../shared/domain/inventory.dart' as domain;
+import '../../../shared/domain/role_permissions.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
-
-import '../data/inventory_provider.dart';
-import 'inventory_form_page.dart';
-import '../../../../shared/domain/inventory.dart' as domain;
-import '../../../../shared/domain/role_permissions.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
+import '../data/inventory_provider.dart';
+import '../domain/inventory_categories.dart';
+import 'inventory_form_page.dart';
+import 'widgets/inventory_supply_policy_card.dart';
 
-class InventoryHubPage extends ConsumerWidget {
+class InventoryHubPage extends ConsumerStatefulWidget {
   const InventoryHubPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<InventoryHubPage> createState() => _InventoryHubPageState();
+}
+
+class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
+  final _searchCtrl = TextEditingController();
+  String _searchQuery = '';
+  String _selectedCategory = 'ALL'; // 'ALL', 'LOW', or category name
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<domain.InventoryItem> _filterItems(List<domain.InventoryItem> items) {
+    final q = _searchQuery.trim().toLowerCase();
+    return items.where((item) {
+      if (_selectedCategory == 'LOW') {
+        if (item.stockQuantity > item.minimumQuantity) return false;
+      } else if (_selectedCategory != 'ALL') {
+        if (item.category.trim().toLowerCase() !=
+            _selectedCategory.toLowerCase()) {
+          return false;
+        }
+      }
+      if (q.isEmpty) return true;
+      return item.name.toLowerCase().contains(q) ||
+          item.category.toLowerCase().contains(q) ||
+          (item.supplier ?? '').toLowerCase().contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final inventoryItemsAsync = ref.watch(inventoryItemsProvider);
     final authUser = ref.watch(authServiceProvider).value?.maybeWhen(
       authenticated: (u) => u,
@@ -27,26 +61,101 @@ class InventoryHubPage extends ConsumerWidget {
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: const Text(
-          'ALCHEMICAL SUPPLIES',
-          style: TextStyle(letterSpacing: 4),
+          'INVENTORY',
+          style: TextStyle(letterSpacing: 3),
         ),
         centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
       ),
       body: inventoryItemsAsync.when(
-        data: (items) => items.isEmpty
-            ? _buildEmptyState(context)
-            : _buildSupplyGrid(context, items, ref, isShopAdmin: isShopAdmin),
         loading: () => const Center(
           child: CircularProgressIndicator(color: InfernalColors.blood),
         ),
-        error: (err, stack) => Center(
+        error: (err, _) => Center(
           child: Text(
-            'Ritual error: $err',
+            'Error loading inventory: $err',
             style: const TextStyle(color: InfernalColors.error),
           ),
         ),
+        data: (items) {
+          final filtered = _filterItems(items);
+          final lowCount = items
+              .where((i) => i.stockQuantity <= i.minimumQuantity)
+              .length;
+
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: ListView(
+                padding: const EdgeInsets.all(InfernalSpacing.md),
+                children: [
+                  const InventorySupplyPolicyCard(),
+                  const SizedBox(height: InfernalSpacing.md),
+                  TextField(
+                    key: const ValueKey('inventory-search-field'),
+                    controller: _searchCtrl,
+                    style: const TextStyle(
+                      color: InfernalColors.textPrimary,
+                      fontSize: 13,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Search supplies, category, or supplier...',
+                      hintStyle: const TextStyle(
+                        color: InfernalColors.textMuted,
+                        fontSize: 12,
+                      ),
+                      prefixIcon: const Icon(Icons.search, size: 18),
+                      suffixIcon: _searchQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                            )
+                          : null,
+                      filled: true,
+                      fillColor: InfernalColors.surface,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(
+                          InfernalRadius.pill,
+                        ),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                    onChanged: (val) => setState(() => _searchQuery = val),
+                  ),
+                  const SizedBox(height: InfernalSpacing.sm),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _categoryChip('ALL', 'All (${items.length})'),
+                        const SizedBox(width: 6),
+                        _categoryChip('LOW', 'Low Stock ($lowCount)'),
+                        for (final cat in kInventoryCategories) ...[
+                          const SizedBox(width: 6),
+                          _categoryChip(cat, cat),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: InfernalSpacing.md),
+                  if (filtered.isEmpty)
+                    _buildEmptyState(items.isEmpty)
+                  else
+                    _buildSupplyGrid(
+                      context,
+                      filtered,
+                      isShopAdmin: isShopAdmin,
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
       floatingActionButton: isShopAdmin
           ? FloatingActionButton(
@@ -63,48 +172,69 @@ class InventoryHubPage extends ConsumerWidget {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.inventory_2_outlined,
-            size: 64,
-            color: InfernalColors.textMuted,
-          ),
-          const SizedBox(height: InfernalSpacing.md),
-          const Text(
-            'THE ARSENAL IS EMPTY',
-            style: TextStyle(
-              color: InfernalColors.textPrimary,
-              letterSpacing: 2,
-              fontWeight: FontWeight.bold,
+  Widget _categoryChip(String value, String label) {
+    final selected = _selectedCategory == value;
+    return ChoiceChip(
+      key: ValueKey('inventory-filter-$value'),
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      selected: selected,
+      visualDensity: VisualDensity.compact,
+      selectedColor: InfernalColors.blood.withValues(alpha: 0.25),
+      side: BorderSide(
+        color: selected ? InfernalColors.blood : InfernalColors.border,
+      ),
+      onSelected: (_) => setState(() => _selectedCategory = value),
+    );
+  }
+
+  Widget _buildEmptyState(bool noItemsAtAll) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: InfernalSpacing.xxl),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.inventory_2_outlined,
+              size: 56,
+              color: InfernalColors.textMuted,
             ),
-          ),
-          const SizedBox(height: InfernalSpacing.sm),
-          const Text(
-            'Summon supplies to begin tracking.',
-            style: TextStyle(color: InfernalColors.textMuted),
-          ),
-        ],
+            const SizedBox(height: InfernalSpacing.md),
+            Text(
+              noItemsAtAll ? 'NO SUPPLIES YET' : 'NO MATCHING SUPPLIES',
+              style: const TextStyle(
+                color: InfernalColors.textPrimary,
+                letterSpacing: 2,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.xs),
+            Text(
+              noItemsAtAll
+                  ? 'Add needles, ink, gloves, and other studio supplies to track stock.'
+                  : 'Try another category filter or search term.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: InfernalColors.textMuted),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildSupplyGrid(
     BuildContext context,
-    List<domain.InventoryItem> items,
-    WidgetRef ref, {
+    List<domain.InventoryItem> items, {
     required bool isShopAdmin,
   }) {
     return GridView.builder(
-      padding: const EdgeInsets.all(InfernalSpacing.lg),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 260,
         mainAxisSpacing: InfernalSpacing.md,
         crossAxisSpacing: InfernalSpacing.md,
-        childAspectRatio: 0.8,
+        childAspectRatio: 0.92,
       ),
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -123,7 +253,7 @@ class InventoryHubPage extends ConsumerWidget {
                     )
                 : null,
             onLongPress:
-                isShopAdmin ? () => _confirmDeletion(context, item, ref) : null,
+                isShopAdmin ? () => _confirmDeletion(context, item) : null,
             child: Padding(
               padding: const EdgeInsets.all(InfernalSpacing.sm),
               child: Column(
@@ -134,7 +264,7 @@ class InventoryHubPage extends ConsumerWidget {
                         ? Icons.warning_amber_rounded
                         : Icons.inventory_2_outlined,
                     color: isLow ? InfernalColors.error : InfernalColors.arcane,
-                    size: 32,
+                    size: 30,
                   ),
                   const SizedBox(height: InfernalSpacing.sm),
                   Text(
@@ -145,16 +275,30 @@ class InventoryHubPage extends ConsumerWidget {
                     style: const TextStyle(
                       color: InfernalColors.textPrimary,
                       fontWeight: FontWeight.bold,
-                      fontSize: 14,
+                      fontSize: 13,
                     ),
                   ),
+                  const SizedBox(height: 2),
                   Text(
                     item.category,
                     style: const TextStyle(
                       color: InfernalColors.textMuted,
-                      fontSize: 10,
+                      fontSize: 11,
                     ),
                   ),
+                  if (item.supplier != null &&
+                      item.supplier!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      item.supplier!.trim(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: InfernalColors.textSecondary,
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
                   const Spacer(),
                   Container(
                     padding: const EdgeInsets.symmetric(
@@ -162,19 +306,22 @@ class InventoryHubPage extends ConsumerWidget {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color:
-                          (isLow ? InfernalColors.error : InfernalColors.arcane)
-                              .withValues(alpha: 0.1),
+                      color: (isLow
+                              ? InfernalColors.error
+                              : InfernalColors.arcane)
+                          .withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(InfernalRadius.pill),
                     ),
                     child: Text(
-                      '${item.stockQuantity} ${item.unit}',
+                      isLow
+                          ? 'LOW · ${item.stockQuantity} ${item.unit}'
+                          : '${item.stockQuantity} ${item.unit}',
                       style: TextStyle(
                         color: isLow
                             ? InfernalColors.error
                             : InfernalColors.arcane,
                         fontWeight: FontWeight.bold,
-                        fontSize: 12,
+                        fontSize: 11,
                       ),
                     ),
                   ),
@@ -187,31 +334,27 @@ class InventoryHubPage extends ConsumerWidget {
     );
   }
 
-  void _confirmDeletion(
-    BuildContext context,
-    domain.InventoryItem item,
-    WidgetRef ref,
-  ) {
+  void _confirmDeletion(BuildContext context, domain.InventoryItem item) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
-        title: const Text('BANISH SUPPLY?'),
-        content: Text('Shall we remove ${item.name} from the arsenal?'),
+        title: const Text('DELETE ITEM?'),
+        content: Text('Remove ${item.name} from inventory?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('STAY'),
+            child: const Text('CANCEL'),
           ),
           TextButton(
             onPressed: () async {
               await ref
                   .read(inventoryServiceProvider.notifier)
                   .deleteItem(item.id);
-              if (context.mounted) Navigator.pop(ctx);
+              if (ctx.mounted) Navigator.pop(ctx);
             },
             child: const Text(
-              'BANISH',
+              'DELETE',
               style: TextStyle(color: InfernalColors.error),
             ),
           ),
