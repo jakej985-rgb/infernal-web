@@ -47,8 +47,8 @@ class QuotesService {
 
   srv.QuoteService get _service => _ref.read(srv.quoteServiceProvider);
 
-  Future<void> createQuote(domain.Quote quote) async {
-    await _service.createQuote(quote);
+  Future<String> createQuote(domain.Quote quote) async {
+    return await _service.createQuote(quote);
   }
 
   Future<void> updateQuote(domain.Quote quote) async {

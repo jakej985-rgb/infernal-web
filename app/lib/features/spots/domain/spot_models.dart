@@ -121,6 +121,7 @@ class SpotInquiry {
     this.preferredDates,
     required this.description,
     required this.status,
+    this.convertedQuoteId,
     required this.createdAt,
   });
 
@@ -136,6 +137,7 @@ class SpotInquiry {
   final String? preferredDates;
   final String description;
   final String status;
+  final String? convertedQuoteId;
   final DateTime createdAt;
 
   factory SpotInquiry.fromJson(Map<String, dynamic> json) {
@@ -158,6 +160,7 @@ class SpotInquiry {
       preferredDates: opt('preferred_dates'),
       description: json['description'] as String? ?? '',
       status: json['status'] as String? ?? 'new',
+      convertedQuoteId: opt('converted_quote_id'),
       createdAt:
           DateTime.tryParse(json['created_at'] as String? ?? '')?.toLocal() ??
           DateTime.now(),
@@ -180,6 +183,7 @@ class EditableSpotProfile {
     this.publicBio,
     this.publicHours,
     this.publicContactUrl,
+    this.publicInquiriesEnabled = true,
   });
 
   final String orgId;
@@ -188,6 +192,7 @@ class EditableSpotProfile {
   final String? publicBio;
   final String? publicHours;
   final String? publicContactUrl;
+  final bool publicInquiriesEnabled;
 
   factory EditableSpotProfile.fromJson(Map<String, dynamic> json) {
     String? opt(String key) {
@@ -203,6 +208,7 @@ class EditableSpotProfile {
       publicBio: opt('public_bio'),
       publicHours: opt('public_hours'),
       publicContactUrl: opt('public_contact_url'),
+      publicInquiriesEnabled: json['public_inquiries_enabled'] as bool? ?? true,
     );
   }
 }

@@ -19,6 +19,23 @@ void main() {
     expect(disabled.publicInquiriesEnabled, isFalse);
   });
 
+  test('EditableSpotProfile parses publicInquiriesEnabled with default true', () {
+    final defaulted = EditableSpotProfile.fromJson({
+      'org_id': 'shop-a',
+      'org_type': 'shop',
+      'slug': 'ink-steel',
+    });
+    expect(defaulted.publicInquiriesEnabled, isTrue);
+
+    final disabled = EditableSpotProfile.fromJson({
+      'org_id': 'shop-a',
+      'org_type': 'shop',
+      'slug': 'ink-steel',
+      'public_inquiries_enabled': false,
+    });
+    expect(disabled.publicInquiriesEnabled, isFalse);
+  });
+
   test('SpotInquiry trims optional fields cleanly', () {
     final inquiry = SpotInquiry.fromJson({
       'id': 'inq-1',
@@ -30,10 +47,12 @@ void main() {
       'style': 'Blackwork',
       'description': 'Fine line compass',
       'status': 'new',
+      'converted_quote_id': 'quote-uuid-1',
       'created_at': '2026-12-31T12:00:00Z',
     });
     expect(inquiry.clientPhone, isNull);
     expect(inquiry.style, 'Blackwork');
     expect(inquiry.status, 'new');
+    expect(inquiry.convertedQuoteId, 'quote-uuid-1');
   });
 }

@@ -145,6 +145,24 @@ const platformNavItems = [
   ),
 ];
 
+/// Resolves the selected navigation index for [currentPath], mapping nested
+/// utility routes (`/inventory`, `/communications`) under the Tools item.
+int resolveNavSelectedIndex(List<NavItem> items, String currentPath) {
+  for (int i = 0; i < items.length; i++) {
+    final route = items[i].route;
+    if (currentPath == route || currentPath.startsWith('$route/')) {
+      return i;
+    }
+  }
+  final toolsIdx = items.indexWhere((item) => item.route == AppRoutes.tools);
+  if (toolsIdx != -1 &&
+      (currentPath.startsWith(AppRoutes.inventory) ||
+          currentPath.startsWith(AppRoutes.communications))) {
+    return toolsIdx;
+  }
+  return 0;
+}
+
 /// Main app shell that provides consistent navigation
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.child});
@@ -213,20 +231,7 @@ class _AppDrawer extends ConsumerWidget {
   final String currentPath;
   final List<NavItem> items;
 
-  int _selectedIndex() {
-    for (int i = 0; i < items.length; i++) {
-      final route = items[i].route;
-      if (currentPath == route || currentPath.startsWith('$route/')) {
-        return i;
-      }
-    }
-    if (items.length > 6 &&
-        (currentPath.startsWith(AppRoutes.inventory) ||
-            currentPath.startsWith(AppRoutes.communications))) {
-      return 6;
-    }
-    return 0;
-  }
+  int _selectedIndex() => resolveNavSelectedIndex(items, currentPath);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -328,21 +333,7 @@ class _NavigationRail extends ConsumerWidget {
   final List<NavItem> items;
   final VoidCallback onOpenPalette;
 
-  int _selectedIndex() {
-    for (int i = 0; i < items.length; i++) {
-      final route = items[i].route;
-      if (currentPath == route || currentPath.startsWith('$route/')) {
-        return i;
-      }
-    }
-    // Map inventory and communications to Tools (index 6) for shop navigation.
-    if (items.length > 6 &&
-        (currentPath.startsWith(AppRoutes.inventory) ||
-            currentPath.startsWith(AppRoutes.communications))) {
-      return 6;
-    }
-    return 0;
-  }
+  int _selectedIndex() => resolveNavSelectedIndex(items, currentPath);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

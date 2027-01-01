@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../shared/data/org_provider.dart';
 import '../domain/spot_models.dart';
 
 /// Narrow summary list of child sub-shops and independent contractors for the
@@ -47,6 +48,7 @@ class SpotsActions {
     String? publicBio,
     String? publicHours,
     String? publicContactUrl,
+    bool? publicInquiriesEnabled,
   }) async {
     final res = await Supabase.instance.client.rpc(
       'update_my_spot_profile',
@@ -55,6 +57,7 @@ class SpotsActions {
         'p_public_bio': publicBio?.trim(),
         'p_public_hours': publicHours?.trim(),
         'p_public_contact_url': publicContactUrl?.trim(),
+        'p_public_inquiries_enabled': ?publicInquiriesEnabled,
       },
     );
     if (res is! Map) {
@@ -80,12 +83,16 @@ final mySpotProfileProvider =
 
 final spotInquiriesProvider =
     FutureProvider.autoDispose<List<SpotInquiry>>((ref) async {
+  final orgId = ref.watch(orgIdProvider);
+  if (isUnresolvedOrgId(orgId)) {
+    return const [];
+  }
   final res = await Supabase.instance.client
       .from('spot_inquiries')
       .select(
         'id, org_id, client_name, client_email, client_phone, placement, '
         'size_estimate, style, budget_range, preferred_dates, description, '
-        'status, created_at',
+        'status, converted_quote_id, created_at',
       )
       .order('created_at', ascending: false)
       .limit(100);
@@ -143,11 +150,14 @@ class SpotInquiryActions {
   Future<void> updateStatus({
     required String inquiryId,
     required String status,
+    String? convertedQuoteId,
   }) async {
     await Supabase.instance.client
         .from('spot_inquiries')
         .update({
           'status': status,
+          if (convertedQuoteId != null && convertedQuoteId.trim().isNotEmpty)
+            'converted_quote_id': convertedQuoteId.trim(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         })
         .eq('id', inquiryId);

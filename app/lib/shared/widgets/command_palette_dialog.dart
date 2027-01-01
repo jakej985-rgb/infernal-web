@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/router.dart';
 import '../../app/theme/tokens.dart';
 import '../../features/clients/data/clients_provider.dart';
+import '../domain/client.dart' as client_domain;
 
 class CommandEntry {
   const CommandEntry({
@@ -202,6 +203,35 @@ List<CommandEntry> filterCommandEntries(
   }).toList();
 }
 
+List<CommandEntry> matchClientCommands(
+  List<client_domain.Client> clients,
+  String query, {
+  int limit = 25,
+}) {
+  final q = query.trim().toLowerCase();
+  if (q.length < 2) return const [];
+  final entries = <CommandEntry>[];
+  for (final c in clients) {
+    final name = '${c.firstName} ${c.lastName}'.trim();
+    if (name.isEmpty) continue;
+    final matches = name.toLowerCase().contains(q) ||
+        c.email.toLowerCase().contains(q) ||
+        c.phone.toLowerCase().contains(q);
+    if (!matches) continue;
+    entries.add(
+      CommandEntry(
+        title: name,
+        subtitle: 'Client${c.email.isNotEmpty ? ' · ${c.email}' : ''}',
+        icon: Icons.person_outline,
+        route: '${AppRoutes.clients}/${c.id}',
+        keywords: '${c.email} ${c.phone}',
+      ),
+    );
+    if (entries.length >= limit) break;
+  }
+  return entries;
+}
+
 Future<void> showCommandPalette(
   BuildContext context, {
   required bool isPlatformAdmin,
@@ -247,27 +277,16 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
       isPlatformAdmin: widget.isPlatformAdmin,
       canViewDocs: widget.canViewDocs,
     );
-    final clientEntries = <CommandEntry>[];
-    if (!widget.isPlatformAdmin && _query.trim().length >= 2) {
-      final clients = ref.watch(filteredClientsProvider).asData?.value ?? [];
-      for (final c in clients.take(25)) {
-        final name = '${c.firstName} ${c.lastName}'.trim();
-        if (name.isEmpty) continue;
-        clientEntries.add(
-          CommandEntry(
-            title: name,
-            subtitle: 'Client${c.email.isNotEmpty ? ' · ${c.email}' : ''}',
-            icon: Icons.person_outline,
-            route: '${AppRoutes.clients}/${c.id}',
-            keywords: '${c.email} ${c.phone}',
-          ),
-        );
-      }
-    }
-    final results = filterCommandEntries(
-      [...baseCommands, ...clientEntries],
-      _query,
-    );
+    final clientEntries = !widget.isPlatformAdmin && _query.trim().length >= 2
+        ? matchClientCommands(
+            ref.watch(allClientsProvider).asData?.value ?? const [],
+            _query,
+          )
+        : const <CommandEntry>[];
+    final results = [
+      ...filterCommandEntries(baseCommands, _query),
+      ...clientEntries,
+    ];
 
     return Dialog(
       backgroundColor: InfernalColors.surface,
