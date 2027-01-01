@@ -1,4 +1,4 @@
-/// Standard tattoo studio supply categories used in inventory forms,
+/// Standard tattoo & piercing studio supply categories used in inventory forms,
 /// gallery filters, and parent-shop contractor supply policies.
 /// (`Machines & Power` intentionally excluded per shop scope.)
 const List<String> kInventoryCategories = [
@@ -8,6 +8,8 @@ const List<String> kInventoryCategories = [
   'Caps & Cups',
   'Barriers & Film',
   'Stencil & Prep',
+  'Piercing Needles & Tools',
+  'Piercing Jewelry',
   'Aftercare',
   'Cleaning & Sterilization',
   'Other',
@@ -175,6 +177,7 @@ const Map<String, InventoryCategorySpec> kInventoryCategorySpecs = {
       'Thermal Sheets',
       'Razors',
       'Alcohol / Prep Pads',
+      'Antiseptic Swabs / Prep',
       'Markers / Pens',
       'Skin Prep',
     ],
@@ -187,10 +190,110 @@ const Map<String, InventoryCategorySpec> kInventoryCategorySpecs = {
       InventoryAttributeSpec(key: 'color', label: 'Color'),
     ],
   ),
+  'Piercing Needles & Tools': InventoryCategorySpec(
+    emphasizeLotExpiry: true,
+    subcategories: [
+      'Hollow Needles',
+      'Blade Needles',
+      'Cannula / Catheter',
+      'Tapers / Insertion Pins',
+      'Receiving Tubes',
+      'Clamps / Forceps',
+      'Hemostats / Pliers',
+      'Ring Openers / Closers',
+      'Ball Grabbers',
+      'Corks',
+      'Biopsy Punches',
+      'Marking Pens / Calipers',
+    ],
+    attributes: [
+      InventoryAttributeSpec(
+        key: 'gauge',
+        label: 'Gauge',
+        presets: ['20G', '18G', '16G', '14G', '12G', '10G', '8G', '6G'],
+      ),
+      InventoryAttributeSpec(
+        key: 'length',
+        label: 'Length',
+        hint: 'e.g. 2", 3", 6"',
+      ),
+      InventoryAttributeSpec(
+        key: 'material',
+        label: 'Material',
+        presets: ['316L Steel', 'Titanium', 'Disposable', 'Silicone'],
+      ),
+      InventoryAttributeSpec(
+        key: 'sterile',
+        label: 'Packaging',
+        presets: ['Pre-Sterilized', 'Bulk / Non-Sterile', 'Autoclavable'],
+      ),
+    ],
+  ),
+  'Piercing Jewelry': InventoryCategorySpec(
+    emphasizeLotExpiry: true,
+    subcategories: [
+      'Labret / Flatback',
+      'Straight Barbell',
+      'Curved Barbell',
+      'Circular Barbell (Horseshoe)',
+      'Seamless / Clicker Ring',
+      'Captive Bead Ring (CBR)',
+      'Nostril Screw / L-Bend',
+      'Dermal Anchor / Top',
+      'Tunnels / Plugs',
+      'Ends / Gems / Tops',
+      'Posts / Shafts',
+      'Retainers',
+      'Belly / Navel Ring',
+      'Industrial Barbell',
+    ],
+    attributes: [
+      InventoryAttributeSpec(
+        key: 'gauge',
+        label: 'Gauge',
+        presets: ['20G', '18G', '16G', '14G', '12G', '10G', '8G', '6G'],
+      ),
+      InventoryAttributeSpec(
+        key: 'length_diameter',
+        label: 'Length / Diameter',
+        hint: 'e.g. 6mm, 8mm, 10mm, 5/16", 3/8"',
+      ),
+      InventoryAttributeSpec(
+        key: 'material',
+        label: 'Material',
+        presets: [
+          'ASTM F136 Titanium',
+          '14k / 18k Gold',
+          '316L Surgical Steel',
+          'Niobium',
+          'Glass',
+          'Bioflex / Silicone',
+        ],
+      ),
+      InventoryAttributeSpec(
+        key: 'threading',
+        label: 'Threading',
+        presets: [
+          'Threadless',
+          'Internally Threaded',
+          'Externally Threaded',
+          'Hinged / Clicker',
+          'Seamless',
+        ],
+      ),
+      InventoryAttributeSpec(
+        key: 'color_gem',
+        label: 'Finish / Gem',
+        hint: 'e.g. High Polish, Opal, CZ, Black PVD',
+      ),
+    ],
+  ),
   'Aftercare': InventoryCategorySpec(
     emphasizeLotExpiry: true,
     subcategories: [
       'Second Skin / Film',
+      'Saline Spray / Mist',
+      'Piercing Discs / Cushions',
       'Ointment / Balm',
       'Soap / Cleanser',
       'Lotion',
@@ -206,7 +309,7 @@ const Map<String, InventoryCategorySpec> kInventoryCategorySpecs = {
       InventoryAttributeSpec(
         key: 'form',
         label: 'Form',
-        presets: ['Roll', 'Sheet', 'Tube', 'Bottle', 'Packet'],
+        presets: ['Roll', 'Sheet', 'Tube', 'Bottle', 'Mist', 'Packet'],
       ),
     ],
   ),
@@ -216,9 +319,13 @@ const Map<String, InventoryCategorySpec> kInventoryCategorySpecs = {
       'Green Soap',
       'Surface Disinfectant',
       'Distilled Water',
+      'Saline Solution',
       'Sharps Container',
       'Autoclave Pouches',
+      'Spore Test Strips',
+      'Autoclave Indicator Tape',
       'Enzyme / Ultrasonic',
+      'Jewelry Ultrasonic / Baths',
       'Wash Bottles',
     ],
     attributes: [
@@ -267,7 +374,20 @@ String formatInventorySpecSummary({
   final parts = <String>[
     if (brand != null && brand.trim().isNotEmpty) brand.trim(),
     if (subcategory != null && subcategory.trim().isNotEmpty) subcategory.trim(),
-    for (final key in ['size', 'color', 'volume', 'taper', 'gauge', 'form'])
+    for (final key in [
+      'size',
+      'gauge',
+      'length',
+      'length_diameter',
+      'material',
+      'threading',
+      'color',
+      'color_gem',
+      'volume',
+      'taper',
+      'form',
+      'sterile',
+    ])
       if ((attributes[key] ?? '').trim().isNotEmpty) attributes[key]!.trim(),
   ];
   return parts.join(' · ');
