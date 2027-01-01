@@ -178,7 +178,7 @@ class _PlatformShopsPageState extends ConsumerState<PlatformShopsPage> {
         title: const Text('SHOPS'),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
-        centerTitle: true,
+        centerTitle: false,
         leading: isNarrow
             ? IconButton(
                 tooltip: 'Open navigation menu',

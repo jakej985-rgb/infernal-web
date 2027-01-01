@@ -31,6 +31,12 @@ ClientService clientService(Ref ref) {
 }
 
 @riverpod
+Stream<List<domain.Client>> allClients(Ref ref) {
+  final service = ref.watch(clientServiceProvider);
+  return service.watchClients();
+}
+
+@riverpod
 Stream<List<domain.Client>> filteredClients(Ref ref) {
   final query = ref.watch(clientSearchQueryProvider);
   final service = ref.watch(clientServiceProvider);

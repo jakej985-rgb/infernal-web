@@ -30,6 +30,9 @@ _Quote _$QuoteFromJson(Map<String, dynamic> json) => _Quote(
   similarJobsCount: (json['similarJobsCount'] as num?)?.toInt() ?? 0,
   notes: json['notes'] as String?,
   photoPath: json['photoPath'] as String?,
+  depositStatus: json['depositStatus'] as String? ?? 'pending',
+  depositAmountPaid: (json['depositAmountPaid'] as num?)?.toDouble() ?? 0.0,
+  convertedAppointmentUuid: json['convertedAppointmentUuid'] as String?,
   createdAt: DateTime.parse(json['createdAt'] as String),
 );
 
@@ -57,6 +60,9 @@ Map<String, dynamic> _$QuoteToJson(_Quote instance) => <String, dynamic>{
   'similarJobsCount': instance.similarJobsCount,
   'notes': instance.notes,
   'photoPath': instance.photoPath,
+  'depositStatus': instance.depositStatus,
+  'depositAmountPaid': instance.depositAmountPaid,
+  'convertedAppointmentUuid': instance.convertedAppointmentUuid,
   'createdAt': instance.createdAt.toIso8601String(),
 };
 

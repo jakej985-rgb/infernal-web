@@ -199,7 +199,9 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'new',
-                builder: (context, state) => const AppointmentFormPage(),
+                builder: (context, state) => AppointmentFormPage(
+                  sourceQuoteId: state.uri.queryParameters['quoteId'],
+                ),
               ),
               GoRoute(
                 path: ':id',
@@ -250,7 +252,9 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'new',
-                builder: (context, state) => const QuoteFormPage(),
+                builder: (context, state) => QuoteFormPage(
+                  inquiryId: state.uri.queryParameters['inquiryId'],
+                ),
               ),
               GoRoute(
                 path: ':id',
@@ -310,15 +314,24 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'integrations',
-                builder: (context, state) => const IntegrationsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'integrations')
+                        : const IntegrationsPage(),
               ),
               GoRoute(
                 path: 'storefront',
-                builder: (context, state) => const StorefrontSettingsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'storefront')
+                        : const StorefrontSettingsPage(),
               ),
               GoRoute(
                 path: 'spots',
-                builder: (context, state) => const LinkedSpotsPage(),
+                builder: (context, state) =>
+                    MediaQuery.sizeOf(context).width >= 900
+                        ? const SettingsPage(initialSection: 'spots')
+                        : const LinkedSpotsPage(),
               ),
             ],
           ),

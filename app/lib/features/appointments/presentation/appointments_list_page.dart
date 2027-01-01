@@ -7,6 +7,9 @@ import 'package:intl/intl.dart';
 import 'package:table_calendar/table_calendar.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/presentation/widgets/external_sync_menu_button.dart';
+import '../../../shared/core/services/integration_service.dart';
+import '../../settings/presentation/widgets/calendar_feed_card.dart';
 import '../../../../shared/domain/appointment.dart' as domain;
 import '../data/appointments_provider.dart';
 import 'widgets/appointment_status_chip.dart';
@@ -31,13 +34,76 @@ class AppointmentsListPage extends ConsumerWidget {
     final allAsync = ref.watch(allAppointmentsProvider);
     final useInfernal = ref.watch(labelModeProvider);
     final customLabels = ref.watch(orgLabelsProvider).value;
+    final intConfig = ref.watch(watchIntegrationConfigProvider).asData?.value;
+    final googleConnected =
+        intConfig != null &&
+        (intConfig.type == 'google' || intConfig.google.connected);
+
+    final syncActions = <ExternalSyncAction>[
+      if (googleConnected)
+        ExternalSyncAction(
+          id: 'google_calendar',
+          label: 'Sync to Google Calendar',
+          subtitle: intConfig.google.calendarName.isNotEmpty
+              ? intConfig.google.calendarName
+              : 'Push all appointments',
+          icon: Icons.event_repeat,
+          onRun: (ctx) async {
+            try {
+              final res = await ref
+                  .read(integrationServiceProvider)
+                  .syncAllAppointments();
+              if (!ctx.mounted) return;
+              final synced = res['synced'] ?? 0;
+              final failed = res['failed'] ?? 0;
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(
+                  backgroundColor:
+                      failed == 0 ? InfernalColors.success : InfernalColors.gold,
+                  content: Text(
+                    'Synced $synced appointment(s) to Google Calendar'
+                    '${failed != 0 ? " ($failed failed)" : ""}.',
+                  ),
+                ),
+              );
+            } catch (e) {
+              if (!ctx.mounted) return;
+              ScaffoldMessenger.of(ctx).showSnackBar(
+                SnackBar(
+                  backgroundColor: InfernalColors.error,
+                  content: Text('Sync failed: $e'),
+                ),
+              );
+            }
+          },
+        ),
+      ExternalSyncAction(
+        id: 'ics_feed',
+        label: 'Apple / Outlook (.ics) Feed',
+        subtitle: 'Read-only subscription URL',
+        icon: Icons.rss_feed,
+        onRun: (ctx) => showCalendarFeedDialog(ctx),
+      ),
+    ];
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        title: Text(UiLabels.get('calendar', useInfernal, customLabels)),
+        title: Text(
+          UiLabels.get('calendar', useInfernal, customLabels),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
+          ),
+        ),
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
+        elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
         leading: MediaQuery.sizeOf(context).width < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
@@ -45,7 +111,14 @@ class AppointmentsListPage extends ConsumerWidget {
               )
             : null,
         actions: [
+          ExternalSyncMenuButton(
+            actions: syncActions,
+            tooltip: 'Sync calendar',
+          ),
           IconButton(
+            tooltip: viewMode == AppointmentsViewMode.list
+                ? 'Calendar view'
+                : 'List view',
             icon: Icon(
               viewMode == AppointmentsViewMode.list
                   ? Icons.calendar_month
@@ -239,15 +312,11 @@ class _CalendarViewState extends ConsumerState<_CalendarView> {
   @override
   Widget build(BuildContext context) {
     final selectedDay = ref.watch(selectedDateProvider);
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(InfernalSpacing.md),
-          child: NeonPlate(
-            color: InfernalColors.blood,
-            padding: const EdgeInsets.all(InfernalSpacing.sm),
-            child: TableCalendar<domain.Appointment>(
+    final labelMode = ref.watch(labelModeProvider);
+    final calendarCard = NeonPlate(
+      color: InfernalColors.blood,
+      padding: const EdgeInsets.all(InfernalSpacing.sm),
+      child: TableCalendar<domain.Appointment>(
               firstDay: DateTime.utc(2020, 1, 1),
               lastDay: DateTime.utc(2030, 12, 31),
               focusedDay: _focusedDay,
@@ -397,20 +466,67 @@ class _CalendarViewState extends ConsumerState<_CalendarView> {
                 },
               ),
             ),
-          ),
-        ),
-        const Divider(color: InfernalColors.divider),
-        Expanded(
-          child: _AppointmentList(
-            appointments: _getEventsForDay(selectedDay),
-            physics: const AlwaysScrollableScrollPhysics(),
-            emptyText: UiLabels.get(
-              'no_events_day',
-              ref.watch(labelModeProvider),
+          );
+    final dayAgenda = _AppointmentList(
+      appointments: _getEventsForDay(selectedDay),
+      physics: const AlwaysScrollableScrollPhysics(),
+      emptyText: UiLabels.get('no_events_day', labelMode),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= 900) {
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1240),
+              child: Padding(
+                padding: const EdgeInsets.all(InfernalSpacing.lg),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 3, child: calendarCard),
+                    const SizedBox(width: InfernalSpacing.lg),
+                    Expanded(
+                      flex: 2,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            DateFormat('EEEE, MMM d').format(selectedDay),
+                            style: const TextStyle(
+                              color: InfernalColors.textPrimary,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
+                          ),
+                          const SizedBox(height: InfernalSpacing.sm),
+                          const Divider(
+                            height: 1,
+                            color: InfernalColors.border,
+                          ),
+                          const SizedBox(height: InfernalSpacing.md),
+                          Expanded(child: dayAgenda),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
-      ],
+          );
+        }
+        return Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(InfernalSpacing.md),
+              child: calendarCard,
+            ),
+            const Divider(color: InfernalColors.divider),
+            Expanded(child: dayAgenda),
+          ],
+        );
+      },
     );
   }
 }

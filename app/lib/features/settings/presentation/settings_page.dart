@@ -1,19 +1,26 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' as sb;
-import '../../../shared/data/org_provider.dart';
-import '../../../shared/data/org_labels_provider.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../features/auth/domain/auth_service.dart';
-import '../../../features/auth/domain/auth_state.dart';
-import '../../../shared/domain/enums.dart';
-
 import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
-import '../../../shared/presentation/widgets/neon_plate.dart';
-import '../../../shared/presentation/widgets/neon_divider.dart';
-import '../data/settings_provider.dart';
+import '../../../features/auth/domain/auth_service.dart';
+import '../../../features/auth/domain/auth_state.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/data/org_labels_provider.dart';
+import '../../../shared/domain/enums.dart';
+import '../../../shared/presentation/widgets/neon_divider.dart';
+import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../spots/presentation/linked_spots_section.dart';
+import '../../spots/presentation/public_spot_editor_section.dart';
+import '../data/settings_provider.dart';
+import 'integrations_page.dart';
+import 'widgets/deposits_panel.dart';
+import 'widgets/pricing_panel.dart';
+import 'widgets/reset_defaults_panel.dart';
+import 'widgets/shop_profile_panel.dart';
+import 'widgets/studio_terminology_panel.dart';
+
+const double kSettingsDesktopBreakpoint = 900;
 
 String formatDepositSubtitle(ShopSettings? settings) {
   final amount = settings?.depositAmount ?? 0;
@@ -26,11 +33,245 @@ String formatDepositSubtitle(ShopSettings? settings) {
   return '$formatted% deposit';
 }
 
-class SettingsPage extends ConsumerWidget {
-  const SettingsPage({super.key});
+class _SettingsNavEntry {
+  const _SettingsNavEntry({
+    required this.id,
+    required this.title,
+    required this.icon,
+    this.subtitle,
+    this.route,
+    this.isDestructive = false,
+  });
+
+  final String id;
+  final String title;
+  final IconData icon;
+  final String? subtitle;
+  final String? route;
+  final bool isDestructive;
+}
+
+class _SettingsNavGroup {
+  const _SettingsNavGroup({
+    required this.label,
+    required this.accent,
+    required this.entries,
+  });
+
+  final String label;
+  final Color accent;
+  final List<_SettingsNavEntry> entries;
+}
+
+class SettingsPage extends ConsumerStatefulWidget {
+  const SettingsPage({super.key, this.initialSection});
+
+  final String? initialSection;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends ConsumerState<SettingsPage> {
+  static const Set<String> _validInlineSections = {
+    'profile',
+    'storefront',
+    'terminology',
+    'pricing',
+    'deposits',
+    'integrations',
+    'spots',
+    'reset',
+  };
+
+  late String _selectedSection;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialSection;
+    _selectedSection =
+        initial != null && _validInlineSections.contains(initial)
+            ? initial
+            : 'profile';
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = widget.initialSection;
+    if (next != oldWidget.initialSection &&
+        next != null &&
+        _validInlineSections.contains(next)) {
+      _selectedSection = next;
+    }
+  }
+
+  List<_SettingsNavGroup> _buildDesktopGroups({
+    required ShopSettings? settings,
+    required String labelMode,
+    required bool isSystemAdmin,
+    required bool canManageOrgSettings,
+  }) {
+    final canEditSpots = !isSystemAdmin && canManageOrgSettings;
+    return [
+      _SettingsNavGroup(
+        label: 'STUDIO & BRANDING',
+        accent: InfernalColors.blood,
+        entries: [
+          _SettingsNavEntry(
+            id: 'profile',
+            title: 'Shop Profile',
+            subtitle: settings?.shopName ?? 'Name, logo, accent color',
+            icon: Icons.business,
+          ),
+          if (canEditSpots)
+            const _SettingsNavEntry(
+              id: 'storefront',
+              title: 'Public Storefront',
+              subtitle: 'URL slug, bio, hours & booking link',
+              icon: Icons.public,
+            ),
+          _SettingsNavEntry(
+            id: 'terminology',
+            title: 'Studio Terminology',
+            subtitle: _getSubtitleForMode(labelMode),
+            icon: Icons.auto_awesome,
+          ),
+        ],
+      ),
+      _SettingsNavGroup(
+        label: 'BOOKING & PAYMENTS',
+        accent: InfernalColors.gold,
+        entries: [
+          const _SettingsNavEntry(
+            id: 'pricing',
+            title: 'Pricing',
+            subtitle: 'Hourly rates, minimums',
+            icon: Icons.attach_money,
+          ),
+          _SettingsNavEntry(
+            id: 'deposits',
+            title: 'Deposits',
+            subtitle: formatDepositSubtitle(settings),
+            icon: Icons.payments,
+          ),
+        ],
+      ),
+      _SettingsNavGroup(
+        label: 'CONNECTIONS',
+        accent: InfernalColors.arcane,
+        entries: [
+          if (isSystemAdmin)
+            const _SettingsNavEntry(
+              id: 'platform_email',
+              title: 'Email Settings',
+              subtitle: 'Platform SMTP sender settings',
+              icon: Icons.email_outlined,
+              route: AppRoutes.platformEmail,
+            )
+          else
+            const _SettingsNavEntry(
+              id: 'integrations',
+              title: 'Integrations',
+              subtitle: 'Google Workspace, SMTP & Portfolio storage',
+              icon: Icons.hub_outlined,
+            ),
+        ],
+      ),
+      _SettingsNavGroup(
+        label: 'TEAM & SPOTS',
+        accent: InfernalColors.ember,
+        entries: [
+          const _SettingsNavEntry(
+            id: 'users',
+            title: 'User Management',
+            subtitle: 'Artists and admins',
+            icon: Icons.group,
+            route: AppRoutes.adminUsers,
+          ),
+          if (canEditSpots)
+            const _SettingsNavEntry(
+              id: 'spots',
+              title: 'Linked Spots',
+              subtitle: 'Sub-shops & independent contractors',
+              icon: Icons.workspaces_outline,
+            ),
+          const _SettingsNavEntry(
+            id: 'status',
+            title: 'System Status',
+            subtitle: 'Audit logs & machine health',
+            icon: Icons.analytics,
+            route: AppRoutes.systemStatus,
+          ),
+        ],
+      ),
+      if (isSystemAdmin)
+        const _SettingsNavGroup(
+          label: 'PLATFORM ADMIN',
+          accent: InfernalColors.arcane,
+          entries: [
+            _SettingsNavEntry(
+              id: 'admin_shops',
+              title: 'Shops',
+              icon: Icons.storefront,
+              route: AppRoutes.adminShops,
+            ),
+            _SettingsNavEntry(
+              id: 'admin_requests',
+              title: 'Shop Requests',
+              icon: Icons.reviews,
+              route: AppRoutes.adminRequests,
+            ),
+            _SettingsNavEntry(
+              id: 'platform_admins',
+              title: 'Platform Admins',
+              icon: Icons.shield_outlined,
+              route: AppRoutes.platformAdmins,
+            ),
+            _SettingsNavEntry(
+              id: 'admin_storage',
+              title: 'Storage',
+              icon: Icons.cloud_queue_outlined,
+              route: AppRoutes.adminStorage,
+            ),
+            _SettingsNavEntry(
+              id: 'crash_reports',
+              title: 'Crash Reports',
+              icon: Icons.bug_report_outlined,
+              route: AppRoutes.crashReports,
+            ),
+          ],
+        ),
+      const _SettingsNavGroup(
+        label: 'ADVANCED',
+        accent: InfernalColors.voidColor,
+        entries: [
+          _SettingsNavEntry(
+            id: 'reset',
+            title: 'Reset to Defaults',
+            icon: Icons.restore,
+            isDestructive: true,
+          ),
+        ],
+      ),
+    ];
+  }
+
+  String _effectiveSection(bool isSystemAdmin, bool canManageOrgSettings) {
+    final canEditSpots = !isSystemAdmin && canManageOrgSettings;
+    if ((_selectedSection == 'storefront' || _selectedSection == 'spots') &&
+        !canEditSpots) {
+      return 'profile';
+    }
+    if (_selectedSection == 'integrations' && isSystemAdmin) {
+      return 'profile';
+    }
+    return _selectedSection;
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final settings = ref.watch(shopSettingsProvider);
     final labelMode = ref.watch(labelModeProvider);
     final authState = ref.watch(authServiceProvider).value;
@@ -39,51 +280,260 @@ class SettingsPage extends ConsumerWidget {
       orElse: () => null,
     );
     final isSystemAdmin = user?.role == UserRole.su;
-    // Platform admins with no shop (org_id is null) cannot pass the org-scoped
-    // settings RLS policies, so their shop settings stay read-only.
     final canManageOrgSettings = user != null &&
         user.orgId.isNotEmpty &&
         (user.role == UserRole.admin || user.role == UserRole.su);
+    final screenWidth = MediaQuery.sizeOf(context).width;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        automaticallyImplyLeading: screenWidth < kSettingsDesktopBreakpoint,
         title: Text(
           UiLabels.get('settings_title', labelMode),
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            color: InfernalColors.blood,
-            letterSpacing: 4,
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
           ),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
-        leading: MediaQuery.sizeOf(context).width < 800
+        leading: screenWidth < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
                 onPressed: () => Scaffold.of(context).openDrawer(),
               )
             : null,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
       ),
-      body: _buildSettingsList(
-        context,
-        ref,
-        settings,
-        labelMode,
-        isSystemAdmin,
-        canManageOrgSettings,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= kSettingsDesktopBreakpoint) {
+            return _buildDesktopSplitLayout(
+              context,
+              settings: settings,
+              labelMode: labelMode,
+              isSystemAdmin: isSystemAdmin,
+              canManageOrgSettings: canManageOrgSettings,
+            );
+          }
+          return _buildMobileSettingsList(
+            context,
+            settings: settings,
+            labelMode: labelMode,
+            isSystemAdmin: isSystemAdmin,
+            canManageOrgSettings: canManageOrgSettings,
+          );
+        },
       ),
     );
   }
 
-  Widget _buildSettingsList(
-    BuildContext context,
-    WidgetRef ref,
-    ShopSettings? settings,
-    String labelMode,
-    bool isSystemAdmin,
-    bool canManageOrgSettings,
-  ) {
+  Widget _buildDesktopSplitLayout(
+    BuildContext context, {
+    required ShopSettings? settings,
+    required String labelMode,
+    required bool isSystemAdmin,
+    required bool canManageOrgSettings,
+  }) {
+    final activeId = _effectiveSection(isSystemAdmin, canManageOrgSettings);
+    final groups = _buildDesktopGroups(
+      settings: settings,
+      labelMode: labelMode,
+      isSystemAdmin: isSystemAdmin,
+      canManageOrgSettings: canManageOrgSettings,
+    );
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          width: 256,
+          decoration: const BoxDecoration(
+            color: InfernalColors.surface,
+            border: Border(
+              right: BorderSide(color: InfernalColors.border, width: 1),
+            ),
+          ),
+          child: ListView(
+            padding: const EdgeInsets.symmetric(
+              vertical: InfernalSpacing.md,
+              horizontal: InfernalSpacing.sm,
+            ),
+            children: [
+              for (final group in groups) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    InfernalSpacing.sm,
+                    InfernalSpacing.md,
+                    InfernalSpacing.sm,
+                    InfernalSpacing.xs,
+                  ),
+                  child: Text(
+                    group.label,
+                    style: TextStyle(
+                      color: group.accent == InfernalColors.voidColor
+                          ? InfernalColors.textMuted
+                          : group.accent,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                ),
+                for (final entry in group.entries)
+                  _DesktopSidebarItem(
+                    entry: entry,
+                    selected: entry.id == activeId,
+                    onTap: () {
+                      final route = entry.route;
+                      if (route != null) {
+                        context.go(route);
+                      } else {
+                        setState(() => _selectedSection = entry.id);
+                      }
+                    },
+                  ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(InfernalSpacing.xl),
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 780),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!canManageOrgSettings) ...[
+                      const _ReadOnlyNotice(),
+                      const SizedBox(height: InfernalSpacing.lg),
+                    ],
+                    _buildDesktopPaneHeading(activeId),
+                    const SizedBox(height: InfernalSpacing.md),
+                    _buildDesktopPaneBody(
+                      activeId,
+                      settings: settings,
+                      labelMode: labelMode,
+                      canManageOrgSettings: canManageOrgSettings,
+                    ),
+                    const SizedBox(height: InfernalSpacing.xxl),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDesktopPaneHeading(String activeId) {
+    final (title, subtitle) = switch (activeId) {
+      'storefront' => (
+          'Public Storefront',
+          'Publish a read-only public page for your shop, sub-shop, or booth.',
+        ),
+      'terminology' => (
+          'Studio Terminology',
+          'Choose preset labels or customize navigation terms for your team.',
+        ),
+      'pricing' => (
+          'Pricing',
+          'Configure hourly tattoo rates and shop minimums.',
+        ),
+      'deposits' => (
+          'Deposits',
+          'Set default percentage or flat-dollar booking deposits.',
+        ),
+      'integrations' => (
+          'Integrations',
+          'Connect Google Workspace, SMTP email, and external storage.',
+        ),
+      'spots' => (
+          'Linked Spots',
+          'View sub-shops and independent contractors tied to your studio.',
+        ),
+      'reset' => (
+          'Reset to Defaults',
+          'Factory reset local studio configuration settings.',
+        ),
+      _ => (
+          'Shop Profile',
+          'Update your studio identity displayed across bookings and messages.',
+        ),
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            color: InfernalColors.textPrimary,
+            fontSize: 22,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: const TextStyle(
+            color: InfernalColors.textSecondary,
+            fontSize: 13,
+          ),
+        ),
+        const SizedBox(height: InfernalSpacing.md),
+        const Divider(height: 1, color: InfernalColors.border),
+      ],
+    );
+  }
+
+  Widget _buildDesktopPaneBody(
+    String activeId, {
+    required ShopSettings? settings,
+    required String labelMode,
+    required bool canManageOrgSettings,
+  }) {
+    return switch (activeId) {
+      'storefront' => const PublicSpotEditorSection(),
+      'terminology' => StudioTerminologyPanel(
+          labelMode: labelMode,
+          canEdit: canManageOrgSettings,
+        ),
+      'pricing' => PricingPanel(
+          settings: settings,
+          canEdit: canManageOrgSettings,
+        ),
+      'deposits' => DepositsPanel(
+          settings: settings,
+          canEdit: canManageOrgSettings,
+        ),
+      'integrations' => const IntegrationsPage(embedded: true),
+      'spots' => const LinkedSpotsSection(),
+      'reset' => ResetDefaultsPanel(canEdit: canManageOrgSettings),
+      _ => ShopProfilePanel(
+          settings: settings,
+          canEdit: canManageOrgSettings,
+        ),
+    };
+  }
+
+  Widget _buildMobileSettingsList(
+    BuildContext context, {
+    required ShopSettings? settings,
+    required String labelMode,
+    required bool isSystemAdmin,
+    required bool canManageOrgSettings,
+  }) {
     return ListView(
       padding: const EdgeInsets.all(InfernalSpacing.lg),
       children: [
@@ -105,7 +555,6 @@ class SettingsPage extends ConsumerWidget {
               readOnly: !canManageOrgSettings,
               onTap: () => _showShopProfileDialog(
                 context,
-                ref,
                 settings,
                 canManageOrgSettings,
               ),
@@ -170,12 +619,11 @@ class SettingsPage extends ConsumerWidget {
                     : 'View Custom Labels',
                 subtitle: canManageOrgSettings
                     ? 'Customize shop terminology'
-                    : 'Read-only. Only shop admins can change organization labels.',
+                    : 'Read-only. Only shop admins can change labels.',
                 icon: Icons.edit_note,
                 readOnly: !canManageOrgSettings,
                 onTap: () => _showCustomLabelsDialog(
                   context,
-                  ref,
                   canManageOrgSettings,
                 ),
               ),
@@ -194,7 +642,6 @@ class SettingsPage extends ConsumerWidget {
               readOnly: !canManageOrgSettings,
               onTap: () => _showPricingDialog(
                 context,
-                ref,
                 settings,
                 canManageOrgSettings,
               ),
@@ -206,7 +653,6 @@ class SettingsPage extends ConsumerWidget {
               readOnly: !canManageOrgSettings,
               onTap: () => _showDepositDialog(
                 context,
-                ref,
                 settings,
                 canManageOrgSettings,
               ),
@@ -316,7 +762,7 @@ class SettingsPage extends ConsumerWidget {
               titleColor: canManageOrgSettings ? InfernalColors.error : null,
               readOnly: !canManageOrgSettings,
               onTap: canManageOrgSettings
-                  ? () => _showResetConfirmation(context, ref)
+                  ? () => _showResetConfirmation(context)
                   : null,
             ),
           ],
@@ -339,36 +785,15 @@ class SettingsPage extends ConsumerWidget {
     }
   }
 
-  void _showCustomLabelsDialog(
-    BuildContext context,
-    WidgetRef ref,
-    bool canEdit,
-  ) {
-    final customLabelsAsync = ref.watch(orgLabelsProvider);
+  void _showCustomLabelsDialog(BuildContext context, bool canEdit) {
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: InfernalColors.surface,
-        title: Text(
-          canEdit ? 'CUSTOM LABELS' : 'CUSTOM LABELS (READ-ONLY)',
-          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
-        ),
-        content: customLabelsAsync.when(
-          data: (custom) => _CustomLabelsEditor(
-            initialData: custom,
-            ref: ref,
-            readOnly: !canEdit,
-          ),
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Text('Error loading labels: $e'),
-        ),
-      ),
+      builder: (ctx) => _CustomLabelsDialog(readOnly: !canEdit),
     );
   }
 
   void _showShopProfileDialog(
     BuildContext context,
-    WidgetRef ref,
     ShopSettings? settings,
     bool canEdit,
   ) {
@@ -381,16 +806,11 @@ class SettingsPage extends ConsumerWidget {
           canEdit ? 'SHOP PROFILE' : 'SHOP PROFILE (READ-ONLY)',
           style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              readOnly: !canEdit,
-              decoration: const InputDecoration(labelText: 'Shop Name'),
-              style: const TextStyle(color: InfernalColors.textPrimary),
-            ),
-          ],
+        content: TextField(
+          controller: nameCtrl,
+          readOnly: !canEdit,
+          decoration: const InputDecoration(labelText: 'Shop Name'),
+          style: const TextStyle(color: InfernalColors.textPrimary),
         ),
         actions: [
           TextButton(
@@ -409,12 +829,11 @@ class SettingsPage extends ConsumerWidget {
             ),
         ],
       ),
-    );
+    ).whenComplete(nameCtrl.dispose);
   }
 
   void _showPricingDialog(
     BuildContext context,
-    WidgetRef ref,
     ShopSettings? settings,
     bool canEdit,
   ) {
@@ -429,7 +848,7 @@ class SettingsPage extends ConsumerWidget {
       builder: (ctx) => AlertDialog(
         backgroundColor: InfernalColors.surface,
         title: Text(
-          canEdit ? 'PRICING SETTINGS' : 'PRICING SETTINGS (READ-ONLY)',
+          canEdit ? 'PRICING CONFIG' : 'PRICING CONFIG (READ-ONLY)',
           style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
         ),
         content: Column(
@@ -460,9 +879,7 @@ class SettingsPage extends ConsumerWidget {
           if (canEdit)
             ElevatedButton(
               onPressed: () {
-                ref
-                    .read(localSettingsServiceProvider)
-                    .updatePricing(
+                ref.read(localSettingsServiceProvider).updatePricing(
                       tattooPerHour: double.tryParse(tattooCtrl.text),
                       shopMinimumRate: double.tryParse(minCtrl.text),
                     );
@@ -472,12 +889,14 @@ class SettingsPage extends ConsumerWidget {
             ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      tattooCtrl.dispose();
+      minCtrl.dispose();
+    });
   }
 
   void _showDepositDialog(
     BuildContext context,
-    WidgetRef ref,
     ShopSettings? settings,
     bool canEdit,
   ) {
@@ -488,7 +907,7 @@ class SettingsPage extends ConsumerWidget {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
+        builder: (ctx, setDialogState) => AlertDialog(
           backgroundColor: InfernalColors.surface,
           title: Text(
             canEdit ? 'DEPOSIT CONFIG' : 'DEPOSIT CONFIG (READ-ONLY)',
@@ -518,7 +937,11 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ],
                 onChanged: canEdit
-                    ? (val) => setState(() => currentType = val!)
+                    ? (val) {
+                        if (val != null) {
+                          setDialogState(() => currentType = val);
+                        }
+                      }
                     : null,
               ),
               const SizedBox(height: InfernalSpacing.md),
@@ -538,9 +961,7 @@ class SettingsPage extends ConsumerWidget {
             if (canEdit)
               ElevatedButton(
                 onPressed: () {
-                  ref
-                      .read(localSettingsServiceProvider)
-                      .updateDepositConfig(
+                  ref.read(localSettingsServiceProvider).updateDepositConfig(
                         depositType: currentType,
                         depositAmount: double.tryParse(amountCtrl.text),
                       );
@@ -551,10 +972,10 @@ class SettingsPage extends ConsumerWidget {
           ],
         ),
       ),
-    );
+    ).whenComplete(amountCtrl.dispose);
   }
 
-  void _showResetConfirmation(BuildContext context, WidgetRef ref) {
+  void _showResetConfirmation(BuildContext context) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -567,7 +988,8 @@ class SettingsPage extends ConsumerWidget {
           ),
         ),
         content: const Text(
-          'This will revert all shop configuration to factory defaults. This action cannot be undone.',
+          'This will revert all shop configuration to factory defaults. '
+          'This action cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -585,6 +1007,80 @@ class SettingsPage extends ConsumerWidget {
             child: const Text('RESET'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DesktopSidebarItem extends StatelessWidget {
+  const _DesktopSidebarItem({
+    required this.entry,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final _SettingsNavEntry entry;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = entry.isDestructive
+        ? InfernalColors.error
+        : (selected
+            ? InfernalColors.textPrimary
+            : InfernalColors.textSecondary);
+    final bg = selected
+        ? InfernalColors.blood.withValues(alpha: 0.14)
+        : Colors.transparent;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(InfernalRadius.md),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(InfernalRadius.md),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: InfernalSpacing.sm,
+              vertical: 10,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(InfernalRadius.md),
+              border: selected
+                  ? const Border(
+                      left: BorderSide(color: InfernalColors.blood, width: 3),
+                    )
+                  : null,
+            ),
+            child: Row(
+              children: [
+                Icon(entry.icon, color: fg, size: 18),
+                const SizedBox(width: InfernalSpacing.sm),
+                Expanded(
+                  child: Text(
+                    entry.title,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 13,
+                      fontWeight:
+                          selected ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (entry.route != null)
+                  const Icon(
+                    Icons.open_in_new,
+                    size: 14,
+                    color: InfernalColors.textMuted,
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -662,7 +1158,9 @@ class _ReadOnlyNotice extends StatelessWidget {
                 ),
                 SizedBox(height: InfernalSpacing.xs),
                 Text(
-                  'Only shop admins can change the organization and shop settings. You can view these settings, but changes are disabled for your account.',
+                  'Only shop admins can change the organization and shop '
+                  'settings. You can view these settings, but changes are '
+                  'disabled for your account.',
                   style: TextStyle(
                     color: InfernalColors.textSecondary,
                     fontSize: 13,
@@ -731,148 +1229,30 @@ class _SettingsItem extends StatelessWidget {
   }
 }
 
-class _CustomLabelsEditor extends StatefulWidget {
-  final Map<String, String> initialData;
-  final WidgetRef ref;
+class _CustomLabelsDialog extends ConsumerWidget {
+  const _CustomLabelsDialog({required this.readOnly});
+
   final bool readOnly;
-  const _CustomLabelsEditor({
-    required this.initialData,
-    required this.ref,
-    this.readOnly = false,
-  });
 
   @override
-  State<_CustomLabelsEditor> createState() => _CustomLabelsEditorState();
-}
-
-class _CustomLabelsEditorState extends State<_CustomLabelsEditor> {
-  late final TextEditingController _contactsCtrl;
-  late final TextEditingController _calendarCtrl;
-  late final TextEditingController _quotesCtrl;
-  bool _isSaving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _contactsCtrl = TextEditingController(text: widget.initialData['contacts'] ?? '');
-    _calendarCtrl = TextEditingController(text: widget.initialData['calendar'] ?? '');
-    _quotesCtrl = TextEditingController(text: widget.initialData['quotes'] ?? '');
-  }
-
-  @override
-  void dispose() {
-    _contactsCtrl.dispose();
-    _calendarCtrl.dispose();
-    _quotesCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (widget.readOnly) return;
-    setState(() => _isSaving = true);
-    try {
-      final orgId = widget.ref.read(orgIdProvider);
-      final client = sb.Supabase.instance.client;
-
-      final labels = {
-        if (_contactsCtrl.text.isNotEmpty) 'contacts': _contactsCtrl.text,
-        if (_calendarCtrl.text.isNotEmpty) 'calendar': _calendarCtrl.text,
-        if (_quotesCtrl.text.isNotEmpty) 'quotes': _quotesCtrl.text,
-      };
-
-      await client.from('organizations').update({
-        'labels': labels.isEmpty ? null : labels,
-      }).eq('id', orgId);
-      
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  Future<void> _reset() async {
-    if (widget.readOnly) return;
-    setState(() => _isSaving = true);
-    try {
-      final orgId = widget.ref.read(orgIdProvider);
-      final client = sb.Supabase.instance.client;
-      await client.from('organizations').update({
-        'labels': null,
-      }).eq('id', orgId);
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _isSaving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _contactsCtrl,
-            readOnly: widget.readOnly,
-            style: const TextStyle(color: InfernalColors.textPrimary),
-            decoration: const InputDecoration(labelText: 'Contacts / Clients', hintText: 'Collectors'),
-          ),
-          const SizedBox(height: InfernalSpacing.md),
-          TextField(
-            controller: _calendarCtrl,
-            readOnly: widget.readOnly,
-            style: const TextStyle(color: InfernalColors.textPrimary),
-            decoration: const InputDecoration(labelText: 'Calendar / Appointments', hintText: 'Bookings'),
-          ),
-          const SizedBox(height: InfernalSpacing.md),
-          TextField(
-            controller: _quotesCtrl,
-            readOnly: widget.readOnly,
-            style: const TextStyle(color: InfernalColors.textPrimary),
-            decoration: const InputDecoration(labelText: 'Quotes / Estimates', hintText: 'Estimates'),
-          ),
-          const SizedBox(height: InfernalSpacing.lg),
-          if (widget.readOnly)
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('CLOSE'),
-              ),
-            )
-          else
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                TextButton(
-                  onPressed: _isSaving ? null : _reset,
-                  child: const Text('RESET', style: TextStyle(color: InfernalColors.error)),
-                ),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: _isSaving ? null : () => Navigator.pop(context),
-                      child: const Text('CANCEL'),
-                    ),
-                    ElevatedButton(
-                      onPressed: _isSaving ? null : _save,
-                      child: _isSaving 
-                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Text('SAVE'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-        ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final customLabelsAsync = ref.watch(orgLabelsProvider);
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: Text(
+        readOnly ? 'CUSTOM LABELS (READ-ONLY)' : 'CUSTOM LABELS',
+        style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
+      ),
+      content: customLabelsAsync.when(
+        data: (custom) => StudioTerminologyPanel(
+          labelMode: kLabelModeCustom,
+          canEdit: !readOnly,
+        ),
+        loading: () => const SizedBox(
+          height: 80,
+          child: Center(child: CircularProgressIndicator()),
+        ),
+        error: (e, _) => Text('Error loading labels: $e'),
       ),
     );
   }

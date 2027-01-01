@@ -131,3 +131,22 @@ verify_jwt = true
 # INTERNAL_WEBHOOK_SECRET (constant-time check, 401 if unset/invalid).
 [functions.purge-deleted-shops]
 verify_jwt = false
+
+# Bulk push of active shop clients to Google Contacts shop label.
+[functions.sync-all-contacts]
+verify_jwt = true
+
+# Public anonymous tattoo inquiry submission for active /s/:slug pages.
+# Rate-limited per IP hash and per org with a silent honeypot; writes with
+# service role so anon has zero table access on public.spot_inquiries.
+[functions.submit-spot-inquiry]
+verify_jwt = false
+
+# Admin management endpoint for private .ics calendar subscription tokens.
+[functions.manage-calendar-feed]
+verify_jwt = true
+
+# Public GET endpoint serving RFC 5545 .ics feeds authenticated by a high-entropy
+# opaque token (SHA-256 hashed in public.calendar_feed_tokens; 404 on invalid/revoked).
+[functions.calendar-ics-feed]
+verify_jwt = false

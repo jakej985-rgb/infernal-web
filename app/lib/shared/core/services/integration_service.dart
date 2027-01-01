@@ -189,6 +189,8 @@ class IntegrationService {
   _startGoogleOAuthFn;
   final Future<Map<String, dynamic>> Function(String orgId)?
   _syncAllAppointmentsFn;
+  final Future<Map<String, dynamic>> Function(String orgId)?
+  _syncAllContactsFn;
   final Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
   _getGoogleContactsFn;
   final Future<void> Function(String orgId, String target)? _disconnectFn;
@@ -202,6 +204,7 @@ class IntegrationService {
     Future<String> Function(String orgId, String redirectUrl)?
     startGoogleOAuthFn,
     Future<Map<String, dynamic>> Function(String orgId)? syncAllAppointmentsFn,
+    Future<Map<String, dynamic>> Function(String orgId)? syncAllContactsFn,
     Future<List<GoogleContact>> Function(String orgId, bool shopGroupOnly)?
     getGoogleContactsFn,
     Future<void> Function(String orgId, String target)? disconnectFn,
@@ -210,6 +213,7 @@ class IntegrationService {
        _subscribeChanges = subscribeChanges,
        _startGoogleOAuthFn = startGoogleOAuthFn,
        _syncAllAppointmentsFn = syncAllAppointmentsFn,
+       _syncAllContactsFn = syncAllContactsFn,
        _getGoogleContactsFn = getGoogleContactsFn,
        _disconnectFn = disconnectFn,
        _setGoogleEmailEnabledFn = setGoogleEmailEnabledFn;
@@ -517,6 +521,26 @@ class IntegrationService {
     try {
       final client = sb.Supabase.instance.client;
       final response = await client.functions.invoke('sync-all-appointments', body: {
+        'orgId': _orgId,
+      });
+      final dynamic responseData = response.data;
+      if (responseData is Map) {
+        return Map<String, dynamic>.from(responseData);
+      }
+      return {};
+    } catch (e) {
+      throw Exception(formatFunctionError(e));
+    }
+  }
+
+  Future<Map<String, dynamic>> syncAllContacts() async {
+    final custom = _syncAllContactsFn;
+    if (custom != null) {
+      return custom(_orgId);
+    }
+    try {
+      final client = sb.Supabase.instance.client;
+      final response = await client.functions.invoke('sync-all-contacts', body: {
         'orgId': _orgId,
       });
       final dynamic responseData = response.data;

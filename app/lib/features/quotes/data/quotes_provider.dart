@@ -47,12 +47,34 @@ class QuotesService {
 
   srv.QuoteService get _service => _ref.read(srv.quoteServiceProvider);
 
-  Future<void> createQuote(domain.Quote quote) async {
-    await _service.createQuote(quote);
+  Future<String> createQuote(domain.Quote quote) async {
+    return await _service.createQuote(quote);
   }
 
   Future<void> updateQuote(domain.Quote quote) async {
     await _service.updateQuote(quote);
+  }
+
+  Future<void> updateDepositStatus({
+    required int quoteId,
+    required String status,
+    required double amountPaid,
+  }) async {
+    await _service.updateDepositStatus(
+      quoteId: quoteId,
+      status: status,
+      amountPaid: amountPaid,
+    );
+  }
+
+  Future<void> markConverted({
+    required int quoteId,
+    required String appointmentUuid,
+  }) async {
+    await _service.markConverted(
+      quoteId: quoteId,
+      appointmentUuid: appointmentUuid,
+    );
   }
 
   Future<void> deleteQuote(int id) async {

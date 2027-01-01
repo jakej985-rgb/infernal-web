@@ -135,12 +135,18 @@ ThemeData createInfernalTheme() {
     ),
 
     // Navigation rail
-    navigationRailTheme: const NavigationRailThemeData(
+    navigationRailTheme: NavigationRailThemeData(
       backgroundColor: InfernalColors.surface,
-      selectedIconTheme: IconThemeData(color: InfernalColors.blood),
-      unselectedIconTheme: IconThemeData(color: InfernalColors.textMuted),
-      selectedLabelTextStyle: TextStyle(color: InfernalColors.blood),
-      unselectedLabelTextStyle: TextStyle(color: InfernalColors.textMuted),
+      indicatorColor: InfernalColors.blood.withValues(alpha: 0.18),
+      selectedIconTheme: const IconThemeData(color: InfernalColors.blood),
+      unselectedIconTheme: const IconThemeData(color: InfernalColors.textMuted),
+      selectedLabelTextStyle: const TextStyle(
+        color: InfernalColors.blood,
+        fontWeight: FontWeight.w600,
+      ),
+      unselectedLabelTextStyle: const TextStyle(
+        color: InfernalColors.textMuted,
+      ),
     ),
 
     // Chip

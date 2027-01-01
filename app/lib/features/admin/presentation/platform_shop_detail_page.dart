@@ -348,7 +348,7 @@ class _PlatformShopDetailPageState
         title: const Text('SHOP DETAILS'),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
-        centerTitle: true,
+        centerTitle: false,
         actions: [
           IconButton(
             tooltip: 'Refresh',

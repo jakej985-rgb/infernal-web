@@ -27,6 +27,7 @@ class _PublicSpotEditorSectionState
   final _contactUrlCtrl = TextEditingController();
 
   String? _hydratedKey;
+  bool _inquiriesEnabled = true;
   bool _saving = false;
 
   @override
@@ -40,13 +41,16 @@ class _PublicSpotEditorSectionState
 
   void _hydrate(EditableSpotProfile profile) {
     final key =
-        '${profile.orgId}|${profile.slug}|${profile.publicBio}|${profile.publicHours}|${profile.publicContactUrl}';
+        '${profile.orgId}|${profile.slug}|${profile.publicBio}|'
+        '${profile.publicHours}|${profile.publicContactUrl}|'
+        '${profile.publicInquiriesEnabled}';
     if (_hydratedKey == key) return;
     _hydratedKey = key;
     _slugCtrl.text = profile.slug ?? '';
     _bioCtrl.text = profile.publicBio ?? '';
     _hoursCtrl.text = profile.publicHours ?? '';
     _contactUrlCtrl.text = profile.publicContactUrl ?? '';
+    _inquiriesEnabled = profile.publicInquiriesEnabled;
   }
 
   Future<void> _save() async {
@@ -58,6 +62,7 @@ class _PublicSpotEditorSectionState
             publicBio: _bioCtrl.text,
             publicHours: _hoursCtrl.text,
             publicContactUrl: _contactUrlCtrl.text,
+            publicInquiriesEnabled: _inquiriesEnabled,
           );
       if (!mounted) return;
       _hydratedKey = null;
@@ -247,6 +252,30 @@ class _PublicSpotEditorSectionState
                         }
                         return null;
                       },
+                    ),
+                    const SizedBox(height: InfernalSpacing.sm),
+                    SwitchListTile(
+                      key: const ValueKey('public-spot-inquiries-toggle'),
+                      contentPadding: EdgeInsets.zero,
+                      activeThumbColor: InfernalColors.gold,
+                      title: const Text(
+                        'Accept online tattoo inquiries',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 13,
+                        ),
+                      ),
+                      subtitle: const Text(
+                        'Show the inquiry form on your public /s/:slug page.',
+                        style: TextStyle(
+                          color: InfernalColors.textMuted,
+                          fontSize: 11,
+                        ),
+                      ),
+                      value: _inquiriesEnabled,
+                      onChanged: _saving
+                          ? null
+                          : (val) => setState(() => _inquiriesEnabled = val),
                     ),
                     const SizedBox(height: InfernalSpacing.md),
                     ElevatedButton.icon(

@@ -5,13 +5,13 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
-import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../../../shared/domain/enums.dart';
 import '../../../shared/domain/role_permissions.dart';
 import '../../admin/presentation/platform_dashboard_page.dart';
 import '../data/stats_repository.dart';
+import 'widgets/action_queue_card.dart';
 import 'widgets/metric_card.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
@@ -48,58 +48,57 @@ class DashboardPage extends ConsumerWidget {
     final useInfernal = ref.watch(labelModeProvider);
     final customLabels = ref.watch(orgLabelsProvider).value;
     final width = MediaQuery.of(context).size.width;
-    // Calculate highly responsive grid metrics to use the full screen width while keeping elements perfectly sized
-    final statsCrossAxisCount = width < 600 ? 2 : (width < 1000 ? 3 : 4);
-    final statsAspectRatio = width < 600 ? 1.3 : (width < 1000 ? 1.6 : (width < 1400 ? 2.0 : 2.5));
-    final actionsCrossAxisCount = (width / 220).round().clamp(2, 10);
-    final actionsAspectRatio = width < 600 ? 1.4 : 1.6;
+    final contentWidth = width.clamp(0.0, 1180.0);
+    final statsCrossAxisCount = contentWidth < 600
+        ? 2
+        : (contentWidth < 960 ? 3 : 4);
+    final statsAspectRatio = contentWidth < 600
+        ? 1.3
+        : (contentWidth < 960 ? 1.6 : 2.0);
+    final actionsCrossAxisCount = (contentWidth / 200).round().clamp(2, 5);
+    final actionsAspectRatio = contentWidth < 600 ? 1.4 : 1.8;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            expandedHeight: 120,
-            floating: false,
-            pinned: true,
-            backgroundColor: InfernalColors.background,
-            leading: width < 800
-                ? IconButton(
-                    icon: const Icon(Icons.menu),
-                    onPressed: () => Scaffold.of(context).openDrawer(),
-                  )
-                : null,
-            flexibleSpace: FlexibleSpaceBar(
-              centerTitle: true,
-              title: Text(
-                UiLabels.get('dashboard_title', useInfernal, customLabels),
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                  color: InfernalColors.blood,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 4.0,
-                ),
-              ),
-              background: Container(
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [InfernalColors.surface, InfernalColors.background],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                ),
-              ),
-            ),
-            actions: [
-              IconButton(
-                icon: const Icon(Icons.logout, color: InfernalColors.textMuted),
-                onPressed: () =>
-                    ref.read(authServiceProvider.notifier).logout(),
-              ),
-            ],
+      appBar: AppBar(
+        title: Text(
+          UiLabels.get('dashboard_title', useInfernal, customLabels),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3.0,
           ),
-          const SliverToBoxAdapter(
-            child: NeonDivider(blurRadius: 10, thickness: 0.5),
+        ),
+        centerTitle: false,
+        backgroundColor: InfernalColors.surface,
+        elevation: 0,
+        leading: width < 800
+            ? IconButton(
+                icon: const Icon(Icons.menu),
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              )
+            : null,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout, color: InfernalColors.textMuted),
+            tooltip: 'Sign out',
+            onPressed: () =>
+                ref.read(authServiceProvider.notifier).logout(),
           ),
+        ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: CustomScrollView(
+            slivers: [
+              const SliverToBoxAdapter(
+                child: SizedBox(height: InfernalSpacing.sm),
+              ),
           SliverPadding(
             padding: const EdgeInsets.all(InfernalSpacing.md),
             sliver: statsAsync.when(
@@ -152,6 +151,7 @@ class DashboardPage extends ConsumerWidget {
               ),
             ),
           ),
+          const SliverToBoxAdapter(child: ActionQueueCard()),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -316,7 +316,7 @@ class DashboardPage extends ConsumerWidget {
                 ),
                 _QuickActionBtn(
                   icon: Icons.admin_panel_settings,
-                  label: "Admin",
+                  label: 'Admin',
                   color: InfernalColors.blood,
                   onTap: () => context.go(AppRoutes.adminUsers),
                 ),
@@ -331,6 +331,8 @@ class DashboardPage extends ConsumerWidget {
           ),
           const SliverToBoxAdapter(child: SizedBox(height: 100)),
         ],
+      ),
+        ),
       ),
     );
   }

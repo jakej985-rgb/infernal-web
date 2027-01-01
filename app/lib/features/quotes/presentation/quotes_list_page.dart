@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
+import '../../spots/presentation/spot_inquiries_section.dart';
 import '../data/quotes_provider.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../app/router.dart';
@@ -17,7 +18,9 @@ class QuotesListPage extends ConsumerWidget {
     final customLabels = ref.watch(orgLabelsProvider).value;
     final quotesAsync = ref.watch(filteredQuotesProvider);
 
-    return Scaffold(
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: Text(UiLabels.get('quotes', useInfernal, customLabels)),
@@ -29,15 +32,30 @@ class QuotesListPage extends ConsumerWidget {
                 onPressed: () => Scaffold.of(context).openDrawer(),
               )
             : null,
+        bottom: const TabBar(
+          indicatorColor: InfernalColors.blood,
+          labelColor: InfernalColors.textPrimary,
+          unselectedLabelColor: InfernalColors.textMuted,
+          tabs: [
+            Tab(text: 'ESTIMATES'),
+            Tab(text: 'INQUIRIES'),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: InfernalColors.gold,
+        backgroundColor: InfernalColors.blood,
         foregroundColor: InfernalColors.textPrimary,
         child: const Icon(Icons.add),
         onPressed: () => context.go('${AppRoutes.quotes}/new'),
       ),
-      body: Column(
-        children: [
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1120),
+          child: TabBarView(
+            children: [
+              Column(
+                children: [
           Padding(
             padding: const EdgeInsets.all(InfernalSpacing.md),
             child: TextField(
@@ -64,10 +82,54 @@ class QuotesListPage extends ConsumerWidget {
             child: quotesAsync.when(
               data: (quotes) {
                 if (quotes.isEmpty) {
-                  return const Center(
-                    child: Text(
-                      'No estimates found.',
-                      style: TextStyle(color: InfernalColors.textMuted),
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(InfernalSpacing.lg),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: Card(
+                          color: InfernalColors.surface,
+                          child: Padding(
+                            padding: const EdgeInsets.all(InfernalSpacing.xl),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.receipt_long_outlined,
+                                  color: InfernalColors.textMuted,
+                                  size: 40,
+                                ),
+                                const SizedBox(height: InfernalSpacing.md),
+                                const Text(
+                                  'No estimates yet',
+                                  style: TextStyle(
+                                    color: InfernalColors.textPrimary,
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                const SizedBox(height: InfernalSpacing.xs),
+                                const Text(
+                                  'Create your first tattoo or piercing quote '
+                                  'to track price ranges and follow-ups.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: InfernalColors.textSecondary,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                const SizedBox(height: InfernalSpacing.lg),
+                                ElevatedButton.icon(
+                                  icon: const Icon(Icons.add, size: 18),
+                                  label: const Text('NEW ESTIMATE'),
+                                  onPressed: () =>
+                                      context.go('${AppRoutes.quotes}/new'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   );
                 }
@@ -145,6 +207,12 @@ class QuotesListPage extends ConsumerWidget {
             ),
           ),
         ],
+              ),
+              const SpotInquiriesSection(),
+            ],
+          ),
+        ),
+      ),
       ),
     );
   }

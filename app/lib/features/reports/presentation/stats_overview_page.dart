@@ -18,9 +18,21 @@ class StatsOverviewPage extends ConsumerWidget {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        title: Text(UiLabels.get('stats_title', useInfernal, customLabels)),
+        title: Text(
+          UiLabels.get('stats_title', useInfernal, customLabels),
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
+          ),
+        ),
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
+        elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
         leading: MediaQuery.sizeOf(context).width < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
@@ -37,56 +49,110 @@ class StatsOverviewPage extends ConsumerWidget {
   }
 
   Widget _buildBody(BuildContext context, ShopOverviewStats stats) {
-    return ListView(
-      padding: const EdgeInsets.all(InfernalSpacing.lg),
-      children: [
-        _buildMetricGrid(stats),
-        const SizedBox(height: InfernalSpacing.xl),
-        _buildRevenueChart(context, stats),
-        const SizedBox(height: InfernalSpacing.xl),
-        _buildStatusSection(context, stats),
-      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(InfernalSpacing.lg),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildMetricGrid(stats),
+                  const SizedBox(height: InfernalSpacing.xl),
+                  if (isWide)
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _buildRevenueChart(context, stats)),
+                          const SizedBox(width: InfernalSpacing.lg),
+                          Expanded(child: _buildStatusSection(context, stats)),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    _buildRevenueChart(context, stats),
+                    const SizedBox(height: InfernalSpacing.xl),
+                    _buildStatusSection(context, stats),
+                  ],
+                  const SizedBox(height: InfernalSpacing.xxl),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
   Widget _buildMetricGrid(ShopOverviewStats stats) {
     final currency = NumberFormat.currency(symbol: '\$');
-    return Row(
+    return Column(
       children: [
-        Expanded(
-          child: _MetricCard(
-            label: 'REVENUE',
-            value: currency.format(stats.totalRevenue),
-            icon: Icons.payments,
-            color: InfernalColors.gold,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _MetricCard(
+                label: 'REVENUE',
+                value: currency.format(stats.totalRevenue),
+                icon: Icons.payments,
+                color: InfernalColors.gold,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'CLIENTS',
+                value: stats.totalClients.toString(),
+                icon: Icons.groups,
+                color: InfernalColors.arcane,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'COMPLETED',
+                value: stats.completedAppointments.toString(),
+                icon: Icons.check_circle,
+                color: Colors.green,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'UPCOMING',
+                value: stats.upcomingAppointments.toString(),
+                icon: Icons.event,
+                color: InfernalColors.ember,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'CLIENTS',
-            value: stats.totalClients.toString(),
-            icon: Icons.groups,
-            color: InfernalColors.arcane,
-          ),
-        ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'COMPLETED',
-            value: stats.completedAppointments.toString(),
-            icon: Icons.check_circle,
-            color: Colors.green,
-          ),
-        ),
-        const SizedBox(width: InfernalSpacing.md),
-        Expanded(
-          child: _MetricCard(
-            label: 'UPCOMING',
-            value: stats.upcomingAppointments.toString(),
-            icon: Icons.event,
-            color: InfernalColors.ember,
-          ),
+        const SizedBox(height: InfernalSpacing.md),
+        Row(
+          children: [
+            Expanded(
+              child: _MetricCard(
+                label: 'DEPOSITS COLLECTED',
+                value: currency.format(stats.depositsCollected),
+                icon: Icons.account_balance_wallet_outlined,
+                color: Colors.green,
+              ),
+            ),
+            const SizedBox(width: InfernalSpacing.md),
+            Expanded(
+              child: _MetricCard(
+                label: 'PENDING DEPOSITS',
+                value: currency.format(stats.pendingDeposits),
+                icon: Icons.hourglass_bottom_outlined,
+                color: InfernalColors.gold,
+              ),
+            ),
+          ],
         ),
       ],
     );
@@ -204,7 +270,18 @@ class StatsOverviewPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: InfernalSpacing.md),
-          ...stats.appointmentsByStatus.entries.map((e) {
+          if (stats.appointmentsByStatus.isEmpty)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(InfernalSpacing.xl),
+                child: Text(
+                  'No appointments recorded yet.',
+                  style: TextStyle(color: InfernalColors.textMuted),
+                ),
+              ),
+            )
+          else
+            ...stats.appointmentsByStatus.entries.map((e) {
             final total = stats.appointmentsByStatus.values.fold(
               0,
               (a, b) => a + b,

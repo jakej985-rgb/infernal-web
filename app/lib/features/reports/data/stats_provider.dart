@@ -15,6 +15,8 @@ abstract class ShopOverviewStats with _$ShopOverviewStats {
     required int totalClients,
     required int completedAppointments,
     required int upcomingAppointments,
+    @Default(0.0) double depositsCollected,
+    @Default(0.0) double pendingDeposits,
     required Map<String, int> appointmentsByStatus,
     required List<RevenueDataPoint> revenueOverTime,
   }) = _ShopOverviewStats;
@@ -39,6 +41,8 @@ Stream<ShopOverviewStats> shopOverviewStats(Ref ref) {
     clients,
   ) {
     double revenue = 0;
+    double depositsCollected = 0;
+    double pendingDeposits = 0;
     int completed = 0;
     int upcoming = 0;
     final statusMap = <String, int>{};
@@ -49,6 +53,15 @@ Stream<ShopOverviewStats> shopOverviewStats(Ref ref) {
     for (final appt in appointments) {
       final status = appt.status.toLowerCase();
       statusMap[status] = (statusMap[status] ?? 0) + 1;
+
+      final depStatus = appt.depositStatus.toLowerCase();
+      if (depStatus == 'paid' && appt.depositAmount > 0) {
+        depositsCollected += appt.depositAmount;
+      } else if (depStatus == 'pending' &&
+          appt.depositAmount > 0 &&
+          status != 'cancelled') {
+        pendingDeposits += appt.depositAmount;
+      }
 
       if (status == 'completed') {
         completed++;
@@ -77,6 +90,8 @@ Stream<ShopOverviewStats> shopOverviewStats(Ref ref) {
       totalClients: clients.length,
       completedAppointments: completed,
       upcomingAppointments: upcoming,
+      depositsCollected: depositsCollected,
+      pendingDeposits: pendingDeposits,
       appointmentsByStatus: statusMap,
       revenueOverTime: sortedRevenuePoints,
     );

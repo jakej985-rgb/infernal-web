@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/core/services/integration_service.dart';
+import '../../../shared/presentation/widgets/google_contacts_modal.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import 'portfolio_storage_section.dart';
+import 'widgets/calendar_feed_card.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
-  const IntegrationsPage({super.key});
+  const IntegrationsPage({super.key, this.embedded = false});
+
+  final bool embedded;
 
   @override
   ConsumerState<IntegrationsPage> createState() => _IntegrationsPageState();
@@ -192,7 +196,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   Future<void> _openGoogleContactsPreview(String contactGroupName) async {
     await showDialog<void>(
       context: context,
-      builder: (_) => _GoogleContactsPreviewDialog(
+      builder: (_) => GoogleContactsModal(
         service: ref.read(integrationServiceProvider),
         contactGroupName: contactGroupName,
       ),
@@ -310,12 +314,63 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   Widget build(BuildContext context) {
     final configAsync = ref.watch(watchIntegrationConfigProvider);
 
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!widget.embedded) ...[
+          const NeonDivider(blurRadius: 10, thickness: 0.5),
+          const SizedBox(height: InfernalSpacing.md),
+        ],
+        const Text(
+          'Manage Google Workspace, custom SMTP email, and external portfolio '
+          'storage providers.',
+          style: TextStyle(
+            color: InfernalColors.textSecondary,
+            fontSize: 13,
+            height: 1.4,
+          ),
+        ),
+        const SizedBox(height: InfernalSpacing.lg),
+        configAsync.when(
+          data: (config) => _buildGateways(config),
+          loading: () => const Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 40.0),
+              child: CircularProgressIndicator(color: InfernalColors.blood),
+            ),
+          ),
+          error: (err, _) => NeonPlate(
+            color: InfernalColors.error,
+            child: Padding(
+              padding: const EdgeInsets.all(InfernalSpacing.md),
+              child: Text(
+                'Conduit Error: $err',
+                style: const TextStyle(color: InfernalColors.textPrimary),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: InfernalSpacing.md),
+        const CalendarFeedCard(),
+        const SizedBox(height: InfernalSpacing.md),
+        const PortfolioStorageSection(),
+      ],
+    );
+
+    if (widget.embedded) {
+      return content;
+    }
+
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: const Text(
-          'COMMUNICATION GATEWAYS',
-          style: TextStyle(color: InfernalColors.blood, letterSpacing: 3, fontSize: 16),
+          'INTEGRATIONS',
+          style: TextStyle(
+            color: InfernalColors.blood,
+            letterSpacing: 3,
+            fontSize: 16,
+          ),
         ),
         centerTitle: true,
         backgroundColor: InfernalColors.surface,
@@ -323,34 +378,12 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(InfernalSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const NeonDivider(blurRadius: 10, thickness: 0.5),
-            const SizedBox(height: InfernalSpacing.md),
-            const Text(
-              'Establish the connection conduit for studio communications, confirmations, and scheduling.',
-              style: TextStyle(color: InfernalColors.textSecondary, fontSize: 13, height: 1.4),
-            ),
-            const SizedBox(height: InfernalSpacing.lg),
-            configAsync.when(
-              data: (config) => _buildGateways(config),
-              loading: () => const Center(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40.0),
-                  child: CircularProgressIndicator(color: InfernalColors.blood),
-                ),
-              ),
-              error: (err, _) => NeonPlate(
-                color: InfernalColors.error,
-                child: Padding(
-                  padding: const EdgeInsets.all(InfernalSpacing.md),
-                  child: Text('Conduit Error: $err', style: const TextStyle(color: InfernalColors.textPrimary)),
-                ),
-              ),
-            ),
-            const PortfolioStorageSection(),
-          ],
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 780),
+            child: content,
+          ),
         ),
       ),
     );
@@ -515,118 +548,124 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   ),
                 ],
                 const SizedBox(height: InfernalSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('google-sync-appointments-button'),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(
-                        color: InfernalColors.success,
-                        width: 0.5,
+                Wrap(
+                  spacing: InfernalSpacing.sm,
+                  runSpacing: InfernalSpacing.sm,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('google-sync-appointments-button'),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(
+                          color: InfernalColors.success,
+                          width: 0.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                    icon: _isSyncingAppointments
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
+                      icon: _isSyncingAppointments
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: InfernalColors.textPrimary,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.event_repeat,
                               color: InfernalColors.textPrimary,
+                              size: 16,
                             ),
-                          )
-                        : const Icon(
-                            Icons.event_repeat,
-                            color: InfernalColors.textPrimary,
-                            size: 16,
-                          ),
-                    label: const Text(
-                      'SYNC ALL APPOINTMENTS',
-                      style: TextStyle(
+                      label: const Text(
+                        'SYNC ALL APPOINTMENTS',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      onPressed:
+                          _isSyncingAppointments || _isDisconnecting
+                              ? null
+                              : _syncAllAppointments,
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('google-contacts-preview-button'),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(
+                          color: InfernalColors.gold,
+                          width: 0.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.contacts_outlined,
                         color: InfernalColors.textPrimary,
-                        fontSize: 11,
-                        letterSpacing: 1.5,
+                        size: 16,
                       ),
-                    ),
-                    onPressed:
-                        _isSyncingAppointments || _isDisconnecting
-                            ? null
-                            : _syncAllAppointments,
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('google-contacts-preview-button'),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(
-                        color: InfernalColors.gold,
-                        width: 0.5,
+                      label: const Text(
+                        'VIEW GOOGLE CONTACTS',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
                       ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      onPressed: _isDisconnecting
+                          ? null
+                          : () => _openGoogleContactsPreview(
+                                config.google.contactGroupName,
+                              ),
                     ),
-                    icon: const Icon(
-                      Icons.contacts_outlined,
-                      color: InfernalColors.textPrimary,
-                      size: 16,
-                    ),
-                    label: const Text(
-                      'VIEW GOOGLE CONTACTS',
-                      style: TextStyle(
-                        color: InfernalColors.textPrimary,
-                        fontSize: 11,
-                        letterSpacing: 1.5,
+                    ElevatedButton.icon(
+                      key: const ValueKey('google-disconnect-button'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor:
+                            InfernalColors.error.withValues(alpha: 0.1),
+                        side: const BorderSide(
+                          color: InfernalColors.error,
+                          width: 0.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                       ),
-                    ),
-                    onPressed: _isDisconnecting
-                        ? null
-                        : () => _openGoogleContactsPreview(
-                              config.google.contactGroupName,
+                      icon: _isDisconnecting
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: InfernalColors.textPrimary,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.link_off,
+                              color: InfernalColors.error,
+                              size: 16,
                             ),
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    key: const ValueKey('google-disconnect-button'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: InfernalColors.error.withValues(alpha: 0.1),
-                      side: const BorderSide(
-                        color: InfernalColors.error,
-                        width: 0.5,
+                      label: const Text(
+                        'SEVER GOOGLE GATEWAY',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
                       ),
+                      onPressed: _isDisconnecting
+                          ? null
+                          : () => _disconnect(
+                                target: 'google',
+                                otherConnected: smtpActive,
+                              ),
                     ),
-                    icon: _isDisconnecting
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: InfernalColors.textPrimary,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.link_off,
-                            color: InfernalColors.error,
-                            size: 16,
-                          ),
-                    label: const Text(
-                      'SEVER GOOGLE GATEWAY',
-                      style: TextStyle(
-                        color: InfernalColors.textPrimary,
-                        fontSize: 11,
-                        letterSpacing: 1.5,
-                      ),
-                    ),
-                    onPressed: _isDisconnecting
-                        ? null
-                        : () => _disconnect(
-                              target: 'google',
-                              otherConnected: smtpActive,
-                            ),
-                  ),
+                  ],
                 ),
               ] else ...[
                 const Text(
@@ -675,41 +714,41 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   ),
                 ],
                 const SizedBox(height: InfernalSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('google-connect-button'),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(
-                        color: InfernalColors.gold,
-                        width: 0.5,
-                      ),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                OutlinedButton.icon(
+                  key: const ValueKey('google-connect-button'),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: InfernalColors.gold,
+                      width: 0.5,
                     ),
-                    icon: _isConnectingGoogle
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: InfernalColors.gold,
-                            ),
-                          )
-                        : const Icon(
-                            Icons.link,
-                            color: InfernalColors.gold,
-                            size: 16,
-                          ),
-                    label: const Text(
-                      'CONNECT GOOGLE WORKSPACE',
-                      style: TextStyle(
-                        color: InfernalColors.textPrimary,
-                        fontSize: 11,
-                        letterSpacing: 1.5,
-                      ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
                     ),
-                    onPressed: _isConnectingGoogle ? null : _connectGoogle,
                   ),
+                  icon: _isConnectingGoogle
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: InfernalColors.gold,
+                          ),
+                        )
+                      : const Icon(
+                          Icons.link,
+                          color: InfernalColors.gold,
+                          size: 16,
+                        ),
+                  label: const Text(
+                    'CONNECT GOOGLE WORKSPACE',
+                    style: TextStyle(
+                      color: InfernalColors.textPrimary,
+                      fontSize: 11,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  onPressed: _isConnectingGoogle ? null : _connectGoogle,
                 ),
               ],
             ],
@@ -799,47 +838,86 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   ),
                 ],
                 const SizedBox(height: InfernalSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    key: const ValueKey('smtp-update-test-button'),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: InfernalColors.arcane, width: 0.5),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                Wrap(
+                  spacing: InfernalSpacing.sm,
+                  runSpacing: InfernalSpacing.sm,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('smtp-update-test-button'),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(
+                          color: InfernalColors.arcane,
+                          width: 0.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.tune,
+                        color: InfernalColors.textPrimary,
+                        size: 16,
+                      ),
+                      label: const Text(
+                        'UPDATE / TEST SMTP',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      onPressed: () {
+                        _hostController.text = config.smtp.host;
+                        _portController.text = config.smtp.port.toString();
+                        _userController.text = config.smtp.user;
+                        _passwordController.clear();
+                        setState(() => _showSmtpForm = true);
+                      },
                     ),
-                    icon: const Icon(Icons.tune, color: InfernalColors.textPrimary, size: 16),
-                    label: const Text(
-                      'UPDATE / TEST SMTP',
-                      style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5),
-                    ),
-                    onPressed: () {
-                      _hostController.text = config.smtp.host;
-                      _portController.text = config.smtp.port.toString();
-                      _userController.text = config.smtp.user;
-                      _passwordController.clear();
-                      setState(() => _showSmtpForm = true);
-                    },
-                  ),
-                ),
-                const SizedBox(height: InfernalSpacing.sm),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: InfernalColors.error.withValues(alpha: 0.1),
-                      side: const BorderSide(color: InfernalColors.error, width: 0.5),
-                    ),
-                    icon: _isDisconnecting
-                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: InfernalColors.textPrimary))
-                        : const Icon(Icons.link_off, color: InfernalColors.error, size: 16),
-                    label: const Text('SEVER SMTP GATEWAY', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5)),
-                    onPressed: _isDisconnecting
-                        ? null
-                        : () => _disconnect(
-                              target: 'smtp',
-                              otherConnected: googleActive,
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor:
+                            InfernalColors.error.withValues(alpha: 0.1),
+                        side: const BorderSide(
+                          color: InfernalColors.error,
+                          width: 0.5,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                      ),
+                      icon: _isDisconnecting
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: InfernalColors.textPrimary,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.link_off,
+                              color: InfernalColors.error,
+                              size: 16,
                             ),
-                  ),
+                      label: const Text(
+                        'SEVER SMTP GATEWAY',
+                        style: TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontSize: 11,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      onPressed: _isDisconnecting
+                          ? null
+                          : () => _disconnect(
+                                target: 'smtp',
+                                otherConnected: googleActive,
+                              ),
+                    ),
+                  ],
                 ),
               ] else if (_showSmtpForm) ...[
                 _buildSmtpForm(),
@@ -849,20 +927,31 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   style: TextStyle(color: InfernalColors.textSecondary, fontSize: 12, height: 1.4),
                 ),
                 const SizedBox(height: InfernalSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: InfernalColors.arcane, width: 0.5),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: InfernalColors.arcane,
+                      width: 0.5,
                     ),
-                    icon: const Icon(Icons.settings_suggest, color: InfernalColors.textPrimary, size: 16),
-                    label: const Text(
-                      'CONFIGURE SMTP GATEWAY',
-                      style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11, letterSpacing: 1.5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
                     ),
-                    onPressed: () => setState(() => _showSmtpForm = true),
                   ),
+                  icon: const Icon(
+                    Icons.settings_suggest,
+                    color: InfernalColors.textPrimary,
+                    size: 16,
+                  ),
+                  label: const Text(
+                    'CONFIGURE SMTP GATEWAY',
+                    style: TextStyle(
+                      color: InfernalColors.textPrimary,
+                      fontSize: 11,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                  onPressed: () => setState(() => _showSmtpForm = true),
                 ),
               ],
             ],
@@ -997,185 +1086,3 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
   }
 }
 
-class _GoogleContactsPreviewDialog extends StatefulWidget {
-  final IntegrationService service;
-  final String contactGroupName;
-
-  const _GoogleContactsPreviewDialog({
-    required this.service,
-    required this.contactGroupName,
-  });
-
-  @override
-  State<_GoogleContactsPreviewDialog> createState() =>
-      _GoogleContactsPreviewDialogState();
-}
-
-class _GoogleContactsPreviewDialogState
-    extends State<_GoogleContactsPreviewDialog> {
-  bool _shopGroupOnly = true;
-  bool _loading = true;
-  String? _error;
-  List<GoogleContact> _contacts = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final results = await widget.service.getGoogleContacts(
-        shopGroupOnly: _shopGroupOnly,
-      );
-      if (!mounted) return;
-      setState(() {
-        _contacts = results;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = IntegrationService.formatFunctionError(e);
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final labelName = widget.contactGroupName.isNotEmpty
-        ? widget.contactGroupName
-        : 'Shop Label';
-
-    return AlertDialog(
-      backgroundColor: InfernalColors.surface,
-      title: const Text(
-        'GOOGLE CONTACTS',
-        style: TextStyle(
-          color: InfernalColors.gold,
-          fontWeight: FontWeight.bold,
-          letterSpacing: 2,
-          fontSize: 15,
-        ),
-      ),
-      content: SizedBox(
-        width: 420,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SwitchListTile(
-              key: const ValueKey('google-contacts-shop-only-switch'),
-              contentPadding: EdgeInsets.zero,
-              activeThumbColor: InfernalColors.gold,
-              title: const Text(
-                'Shop label only',
-                style: TextStyle(color: InfernalColors.textPrimary, fontSize: 13),
-              ),
-              subtitle: Text(
-                'Show only contacts labeled "$labelName".',
-                style: const TextStyle(color: InfernalColors.textMuted, fontSize: 11),
-              ),
-              value: _shopGroupOnly,
-              onChanged: (next) {
-                setState(() => _shopGroupOnly = next);
-                _load();
-              },
-            ),
-            const Divider(color: InfernalColors.border, height: 1),
-            const SizedBox(height: InfernalSpacing.sm),
-            SizedBox(
-              height: 240,
-              child: _loading
-                  ? const Center(
-                      child: CircularProgressIndicator(
-                        color: InfernalColors.gold,
-                      ),
-                    )
-                  : _error != null
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Failed to load contacts: $_error',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: InfernalColors.error,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(height: InfernalSpacing.sm),
-                              TextButton(
-                                onPressed: _load,
-                                child: const Text('RETRY'),
-                              ),
-                            ],
-                          ),
-                        )
-                      : _contacts.isEmpty
-                          ? Center(
-                              child: Text(
-                                _shopGroupOnly
-                                    ? 'No contacts found under "$labelName".'
-                                    : 'No Google contacts found.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: InfernalColors.textMuted,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            )
-                          : ListView.separated(
-                              itemCount: _contacts.length,
-                              separatorBuilder: (_, _) => const Divider(
-                                color: InfernalColors.border,
-                                height: 1,
-                              ),
-                              itemBuilder: (_, idx) {
-                                final c = _contacts[idx];
-                                final subtitleParts = [
-                                  if (c.email.isNotEmpty) c.email,
-                                  if (c.phone.isNotEmpty) c.phone,
-                                ];
-                                return ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                    c.name.isNotEmpty ? c.name : '(Unnamed)',
-                                    style: const TextStyle(
-                                      color: InfernalColors.textPrimary,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                  subtitle: subtitleParts.isNotEmpty
-                                      ? Text(
-                                          subtitleParts.join(' · '),
-                                          style: const TextStyle(
-                                            color: InfernalColors.textMuted,
-                                            fontSize: 11,
-                                          ),
-                                        )
-                                      : null,
-                                );
-                              },
-                            ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('CLOSE'),
-        ),
-      ],
-    );
-  }
-}

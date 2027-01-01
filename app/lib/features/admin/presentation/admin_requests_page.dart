@@ -201,7 +201,12 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      shopNameCtrl.dispose();
+      shopIdCtrl.dispose();
+      ownerNameCtrl.dispose();
+      ownerEmailCtrl.dispose();
+    });
   }
 
   Future<void> _approve(String requestId) async {
@@ -457,7 +462,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
         title: const Text('SHOP REQUESTS REVIEW'),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
-        centerTitle: true,
+        centerTitle: false,
         actions: [
           IconButton(
             tooltip: 'Email settings',

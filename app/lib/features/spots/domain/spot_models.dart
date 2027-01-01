@@ -53,6 +53,7 @@ class PublicSpotProfile {
     this.publicBio,
     this.publicHours,
     this.publicContactUrl,
+    this.publicInquiriesEnabled = true,
   });
 
   final String slug;
@@ -63,6 +64,7 @@ class PublicSpotProfile {
   final String? publicBio;
   final String? publicHours;
   final String? publicContactUrl;
+  final bool publicInquiriesEnabled;
 
   String get typeLabel => switch (orgType) {
     'contractor' => 'INDEPENDENT CONTRACTOR',
@@ -99,6 +101,69 @@ class PublicSpotProfile {
           (json['public_contact_url'] as String?)?.trim().isNotEmpty == true
               ? (json['public_contact_url'] as String).trim()
               : null,
+      publicInquiriesEnabled: json['public_inquiries_enabled'] as bool? ?? true,
+    );
+  }
+}
+
+/// Incoming tattoo inquiry submitted via `/s/:slug` and stored in `spot_inquiries`.
+class SpotInquiry {
+  const SpotInquiry({
+    required this.id,
+    required this.orgId,
+    required this.clientName,
+    required this.clientEmail,
+    this.clientPhone,
+    required this.placement,
+    this.sizeEstimate,
+    this.style,
+    this.budgetRange,
+    this.preferredDates,
+    required this.description,
+    required this.status,
+    this.convertedQuoteId,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String orgId;
+  final String clientName;
+  final String clientEmail;
+  final String? clientPhone;
+  final String placement;
+  final String? sizeEstimate;
+  final String? style;
+  final String? budgetRange;
+  final String? preferredDates;
+  final String description;
+  final String status;
+  final String? convertedQuoteId;
+  final DateTime createdAt;
+
+  factory SpotInquiry.fromJson(Map<String, dynamic> json) {
+    String? opt(String key) {
+      final raw = json[key];
+      if (raw is String && raw.trim().isNotEmpty) return raw.trim();
+      return null;
+    }
+
+    return SpotInquiry(
+      id: json['id'] as String? ?? '',
+      orgId: json['org_id'] as String? ?? '',
+      clientName: json['client_name'] as String? ?? '',
+      clientEmail: json['client_email'] as String? ?? '',
+      clientPhone: opt('client_phone'),
+      placement: json['placement'] as String? ?? '',
+      sizeEstimate: opt('size_estimate'),
+      style: opt('style'),
+      budgetRange: opt('budget_range'),
+      preferredDates: opt('preferred_dates'),
+      description: json['description'] as String? ?? '',
+      status: json['status'] as String? ?? 'new',
+      convertedQuoteId: opt('converted_quote_id'),
+      createdAt:
+          DateTime.tryParse(json['created_at'] as String? ?? '')?.toLocal() ??
+          DateTime.now(),
     );
   }
 }
@@ -118,6 +183,7 @@ class EditableSpotProfile {
     this.publicBio,
     this.publicHours,
     this.publicContactUrl,
+    this.publicInquiriesEnabled = true,
   });
 
   final String orgId;
@@ -126,6 +192,7 @@ class EditableSpotProfile {
   final String? publicBio;
   final String? publicHours;
   final String? publicContactUrl;
+  final bool publicInquiriesEnabled;
 
   factory EditableSpotProfile.fromJson(Map<String, dynamic> json) {
     String? opt(String key) {
@@ -141,6 +208,7 @@ class EditableSpotProfile {
       publicBio: opt('public_bio'),
       publicHours: opt('public_hours'),
       publicContactUrl: opt('public_contact_url'),
+      publicInquiriesEnabled: json['public_inquiries_enabled'] as bool? ?? true,
     );
   }
 }

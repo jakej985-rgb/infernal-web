@@ -113,6 +113,7 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
       final prev = previous?.value;
       final curr = next.value;
       if (prev == null || curr == null) return;
+      if (prev.tasks.isEmpty && curr.tasks.isEmpty) return;
       if (prev.uploadedCount != curr.uploadedCount ||
           prev.tasks.length != curr.tasks.length) {
         ref.invalidate(mediaListProvider);
@@ -123,20 +124,25 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
       }
     });
 
+    final isInitialBothLoading = statusAsync.isLoading && mediaAsync.isLoading;
+
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: Text(
           'MEDIA',
           style: Theme.of(context).textTheme.titleLarge?.copyWith(
-            color: InfernalColors.blood,
-            letterSpacing: 4,
-            fontWeight: FontWeight.bold,
+            color: InfernalColors.textPrimary,
+            letterSpacing: 3,
           ),
         ),
-        centerTitle: true,
+        centerTitle: false,
         backgroundColor: InfernalColors.surface,
         elevation: 0,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: InfernalColors.border),
+        ),
         leading: MediaQuery.sizeOf(context).width < 800
             ? IconButton(
                 icon: const Icon(Icons.menu),
@@ -163,26 +169,44 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
         color: InfernalColors.blood,
         backgroundColor: InfernalColors.surface,
         onRefresh: _refresh,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(InfernalSpacing.md),
-          children: [
-            _StorageUsageCard(statusAsync: statusAsync, onRetry: _refresh),
-            const SizedBox(height: InfernalSpacing.md),
-            const _UploadQueuePanel(),
-            const SizedBox(height: InfernalSpacing.md),
-            _CategoryFilterBar(
-              selected: filter,
-              onChanged: (value) => setState(() => _filter = value),
-            ),
-            const SizedBox(height: InfernalSpacing.md),
-            PortfolioGallerySection(filter: filter),
-            const SizedBox(height: InfernalSpacing.md),
-            mediaAsync.when(
-              loading: () => const Padding(
-                padding: EdgeInsets.symmetric(vertical: InfernalSpacing.xl),
-                child: Center(child: CircularProgressIndicator()),
-              ),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1120),
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(InfernalSpacing.md),
+              children: [
+                if (isInitialBothLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: InfernalSpacing.xxl),
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        color: InfernalColors.blood,
+                      ),
+                    ),
+                  )
+                else ...[
+                  _StorageUsageCard(statusAsync: statusAsync, onRetry: _refresh),
+                  const SizedBox(height: InfernalSpacing.md),
+                  const _UploadQueuePanel(),
+                  const SizedBox(height: InfernalSpacing.md),
+                  _CategoryFilterBar(
+                    selected: filter,
+                    onChanged: (value) => setState(() => _filter = value),
+                  ),
+                  const SizedBox(height: InfernalSpacing.md),
+                  PortfolioGallerySection(filter: filter),
+                  const SizedBox(height: InfernalSpacing.md),
+                  mediaAsync.when(
+                    loading: () => const Padding(
+                      padding: EdgeInsets.symmetric(vertical: InfernalSpacing.xl),
+                      child: Center(
+                        child: CircularProgressIndicator(
+                          color: InfernalColors.blood,
+                        ),
+                      ),
+                    ),
               error: (error, _) => NeonPlate(
                 color: InfernalColors.error,
                 child: Column(
@@ -333,8 +357,11 @@ class _MediaGalleryPageState extends ConsumerState<MediaGalleryPage> {
                 );
               },
             ),
+            ],
             const SizedBox(height: 100),
           ],
+        ),
+        ),
         ),
       ),
     );
