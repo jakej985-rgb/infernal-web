@@ -76,6 +76,12 @@ class AppointmentsService {
     await _service.createAppointment(appointment);
   }
 
+  Future<String> createAppointmentReturningUuid(
+    domain.Appointment appointment,
+  ) {
+    return _service.createAppointmentReturningUuid(appointment);
+  }
+
   Future<void> updateAppointment(domain.Appointment appointment) async {
     await _service.updateAppointment(appointment);
   }

@@ -145,6 +145,8 @@ class QuoteService {
       'similar_jobs_count': quote.similarJobsCount,
       'notes': quote.notes ?? '',
       'photo_path': quote.photoPath ?? '',
+      'deposit_status': quote.depositStatus,
+      'deposit_amount_paid': quote.depositAmountPaid,
       'is_deleted': false,
       'created_at': DateTime.now().toUtc().toIso8601String(),
     });
@@ -181,7 +183,36 @@ class QuoteService {
       'similar_jobs_count': quote.similarJobsCount,
       'notes': quote.notes ?? '',
       'photo_path': quote.photoPath ?? '',
+      'deposit_status': quote.depositStatus,
+      'deposit_amount_paid': quote.depositAmountPaid,
     }).eq('id', uuidVal);
+  }
+
+  Future<void> updateDepositStatus({
+    required int quoteId,
+    required String status,
+    required double amountPaid,
+  }) async {
+    final uuidVal = _idMapper.getUuid('quote', quoteId);
+    if (uuidVal == null) throw Exception('Cannot resolve ID for quote.');
+    final client = sb.Supabase.instance.client;
+    await client.from('quotes').update({
+      'deposit_status': status,
+      'deposit_amount_paid': amountPaid < 0 ? 0.0 : amountPaid,
+    }).eq('id', uuidVal);
+  }
+
+  Future<void> markConverted({
+    required int quoteId,
+    required String appointmentUuid,
+  }) async {
+    final quoteUuid = _idMapper.getUuid('quote', quoteId);
+    if (quoteUuid == null) throw Exception('Cannot resolve ID for quote.');
+    final validApptUuid = _requireUuid(appointmentUuid, 'appointment');
+    final client = sb.Supabase.instance.client;
+    await client.from('quotes').update({
+      'converted_appointment_id': validApptUuid,
+    }).eq('id', quoteUuid);
   }
 
   Future<void> deleteQuote(int id) async {
@@ -240,6 +271,9 @@ class QuoteService {
       similarJobsCount: row['similar_jobs_count'] as int? ?? 0,
       notes: row['notes'] as String?,
       photoPath: row['photo_path'] as String?,
+      depositStatus: row['deposit_status'] as String? ?? 'pending',
+      depositAmountPaid: (row['deposit_amount_paid'] as num?)?.toDouble() ?? 0.0,
+      convertedAppointmentUuid: row['converted_appointment_id'] as String?,
       createdAt: createdAt,
     );
   }

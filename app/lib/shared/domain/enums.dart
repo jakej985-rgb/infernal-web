@@ -109,3 +109,55 @@ enum DepositType {
   /// Fixed amount
   fixed,
 }
+
+/// Deposit lifecycle status for quotes and appointments
+enum DepositStatus {
+  /// No deposit required or tracked (default on appointments)
+  none,
+
+  /// Deposit expected but not yet collected
+  pending,
+
+  /// Deposit collected
+  paid,
+
+  /// Deposit waived by shop
+  waived,
+
+  /// Deposit refunded to client
+  refunded;
+
+  String get dbValue => name;
+
+  String get displayName {
+    switch (this) {
+      case DepositStatus.none:
+        return 'None';
+      case DepositStatus.pending:
+        return 'Pending';
+      case DepositStatus.paid:
+        return 'Paid';
+      case DepositStatus.waived:
+        return 'Waived';
+      case DepositStatus.refunded:
+        return 'Refunded';
+    }
+  }
+
+  static DepositStatus parse(String? raw, {DepositStatus fallback = DepositStatus.none}) {
+    switch ((raw ?? '').trim().toLowerCase()) {
+      case 'none':
+        return DepositStatus.none;
+      case 'pending':
+        return DepositStatus.pending;
+      case 'paid':
+        return DepositStatus.paid;
+      case 'waived':
+        return DepositStatus.waived;
+      case 'refunded':
+        return DepositStatus.refunded;
+      default:
+        return fallback;
+    }
+  }
+}

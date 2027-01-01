@@ -38,7 +38,10 @@ mixin _$Quote {
  double get confidenceScore;/// Number of similar past jobs used for estimation
  int get similarJobsCount;/// Free-form notes
  String? get notes;/// Path to reference photo
- String? get photoPath;/// Quote creation timestamp
+ String? get photoPath;/// Deposit status ('pending', 'paid', 'waived', 'refunded')
+ String get depositStatus;/// Deposit amount collected so far
+ double get depositAmountPaid;/// UUID of the appointment booked from this quote, if converted
+ String? get convertedAppointmentUuid;/// Quote creation timestamp
  DateTime get createdAt;
 /// Create a copy of Quote
 /// with the given fields replaced by the non-null parameter values.
@@ -52,16 +55,16 @@ $QuoteCopyWith<Quote> get copyWith => _$QuoteCopyWithImpl<Quote>(this as Quote, 
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is Quote&&(identical(other.id, id) || other.id == id)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.artistId, artistId) || other.artistId == artistId)&&(identical(other.placement, placement) || other.placement == placement)&&(identical(other.style, style) || other.style == style)&&(identical(other.isCoverUp, isCoverUp) || other.isCoverUp == isCoverUp)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height)&&(identical(other.coverageLevel, coverageLevel) || other.coverageLevel == coverageLevel)&&(identical(other.lineComplexity, lineComplexity) || other.lineComplexity == lineComplexity)&&(identical(other.shadingComplexity, shadingComplexity) || other.shadingComplexity == shadingComplexity)&&(identical(other.colorComplexity, colorComplexity) || other.colorComplexity == colorComplexity)&&(identical(other.difficulty, difficulty) || other.difficulty == difficulty)&&(identical(other.estimatedHoursLow, estimatedHoursLow) || other.estimatedHoursLow == estimatedHoursLow)&&(identical(other.estimatedHoursHigh, estimatedHoursHigh) || other.estimatedHoursHigh == estimatedHoursHigh)&&(identical(other.priceLow, priceLow) || other.priceLow == priceLow)&&(identical(other.priceHigh, priceHigh) || other.priceHigh == priceHigh)&&(identical(other.shopMinimum, shopMinimum) || other.shopMinimum == shopMinimum)&&(identical(other.recommendedDeposit, recommendedDeposit) || other.recommendedDeposit == recommendedDeposit)&&(identical(other.confidenceScore, confidenceScore) || other.confidenceScore == confidenceScore)&&(identical(other.similarJobsCount, similarJobsCount) || other.similarJobsCount == similarJobsCount)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is Quote&&(identical(other.id, id) || other.id == id)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.artistId, artistId) || other.artistId == artistId)&&(identical(other.placement, placement) || other.placement == placement)&&(identical(other.style, style) || other.style == style)&&(identical(other.isCoverUp, isCoverUp) || other.isCoverUp == isCoverUp)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height)&&(identical(other.coverageLevel, coverageLevel) || other.coverageLevel == coverageLevel)&&(identical(other.lineComplexity, lineComplexity) || other.lineComplexity == lineComplexity)&&(identical(other.shadingComplexity, shadingComplexity) || other.shadingComplexity == shadingComplexity)&&(identical(other.colorComplexity, colorComplexity) || other.colorComplexity == colorComplexity)&&(identical(other.difficulty, difficulty) || other.difficulty == difficulty)&&(identical(other.estimatedHoursLow, estimatedHoursLow) || other.estimatedHoursLow == estimatedHoursLow)&&(identical(other.estimatedHoursHigh, estimatedHoursHigh) || other.estimatedHoursHigh == estimatedHoursHigh)&&(identical(other.priceLow, priceLow) || other.priceLow == priceLow)&&(identical(other.priceHigh, priceHigh) || other.priceHigh == priceHigh)&&(identical(other.shopMinimum, shopMinimum) || other.shopMinimum == shopMinimum)&&(identical(other.recommendedDeposit, recommendedDeposit) || other.recommendedDeposit == recommendedDeposit)&&(identical(other.confidenceScore, confidenceScore) || other.confidenceScore == confidenceScore)&&(identical(other.similarJobsCount, similarJobsCount) || other.similarJobsCount == similarJobsCount)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.depositStatus, depositStatus) || other.depositStatus == depositStatus)&&(identical(other.depositAmountPaid, depositAmountPaid) || other.depositAmountPaid == depositAmountPaid)&&(identical(other.convertedAppointmentUuid, convertedAppointmentUuid) || other.convertedAppointmentUuid == convertedAppointmentUuid)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hashAll([runtimeType,id,clientId,artistId,placement,style,isCoverUp,width,height,coverageLevel,lineComplexity,shadingComplexity,colorComplexity,difficulty,estimatedHoursLow,estimatedHoursHigh,priceLow,priceHigh,shopMinimum,recommendedDeposit,confidenceScore,similarJobsCount,notes,photoPath,createdAt]);
+int get hashCode => Object.hashAll([runtimeType,id,clientId,artistId,placement,style,isCoverUp,width,height,coverageLevel,lineComplexity,shadingComplexity,colorComplexity,difficulty,estimatedHoursLow,estimatedHoursHigh,priceLow,priceHigh,shopMinimum,recommendedDeposit,confidenceScore,similarJobsCount,notes,photoPath,depositStatus,depositAmountPaid,convertedAppointmentUuid,createdAt]);
 
 @override
 String toString() {
-  return 'Quote(id: $id, clientId: $clientId, artistId: $artistId, placement: $placement, style: $style, isCoverUp: $isCoverUp, width: $width, height: $height, coverageLevel: $coverageLevel, lineComplexity: $lineComplexity, shadingComplexity: $shadingComplexity, colorComplexity: $colorComplexity, difficulty: $difficulty, estimatedHoursLow: $estimatedHoursLow, estimatedHoursHigh: $estimatedHoursHigh, priceLow: $priceLow, priceHigh: $priceHigh, shopMinimum: $shopMinimum, recommendedDeposit: $recommendedDeposit, confidenceScore: $confidenceScore, similarJobsCount: $similarJobsCount, notes: $notes, photoPath: $photoPath, createdAt: $createdAt)';
+  return 'Quote(id: $id, clientId: $clientId, artistId: $artistId, placement: $placement, style: $style, isCoverUp: $isCoverUp, width: $width, height: $height, coverageLevel: $coverageLevel, lineComplexity: $lineComplexity, shadingComplexity: $shadingComplexity, colorComplexity: $colorComplexity, difficulty: $difficulty, estimatedHoursLow: $estimatedHoursLow, estimatedHoursHigh: $estimatedHoursHigh, priceLow: $priceLow, priceHigh: $priceHigh, shopMinimum: $shopMinimum, recommendedDeposit: $recommendedDeposit, confidenceScore: $confidenceScore, similarJobsCount: $similarJobsCount, notes: $notes, photoPath: $photoPath, depositStatus: $depositStatus, depositAmountPaid: $depositAmountPaid, convertedAppointmentUuid: $convertedAppointmentUuid, createdAt: $createdAt)';
 }
 
 
@@ -72,7 +75,7 @@ abstract mixin class $QuoteCopyWith<$Res>  {
   factory $QuoteCopyWith(Quote value, $Res Function(Quote) _then) = _$QuoteCopyWithImpl;
 @useResult
 $Res call({
- int id, int? clientId, int artistId, String placement, String style, bool isCoverUp, double width, double height, int coverageLevel, int lineComplexity, int shadingComplexity, int colorComplexity, int difficulty, double estimatedHoursLow, double estimatedHoursHigh, double priceLow, double priceHigh, double shopMinimum, double recommendedDeposit, double confidenceScore, int similarJobsCount, String? notes, String? photoPath, DateTime createdAt
+ int id, int? clientId, int artistId, String placement, String style, bool isCoverUp, double width, double height, int coverageLevel, int lineComplexity, int shadingComplexity, int colorComplexity, int difficulty, double estimatedHoursLow, double estimatedHoursHigh, double priceLow, double priceHigh, double shopMinimum, double recommendedDeposit, double confidenceScore, int similarJobsCount, String? notes, String? photoPath, String depositStatus, double depositAmountPaid, String? convertedAppointmentUuid, DateTime createdAt
 });
 
 
@@ -89,7 +92,7 @@ class _$QuoteCopyWithImpl<$Res>
 
 /// Create a copy of Quote
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? clientId = freezed,Object? artistId = null,Object? placement = null,Object? style = null,Object? isCoverUp = null,Object? width = null,Object? height = null,Object? coverageLevel = null,Object? lineComplexity = null,Object? shadingComplexity = null,Object? colorComplexity = null,Object? difficulty = null,Object? estimatedHoursLow = null,Object? estimatedHoursHigh = null,Object? priceLow = null,Object? priceHigh = null,Object? shopMinimum = null,Object? recommendedDeposit = null,Object? confidenceScore = null,Object? similarJobsCount = null,Object? notes = freezed,Object? photoPath = freezed,Object? createdAt = null,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? id = null,Object? clientId = freezed,Object? artistId = null,Object? placement = null,Object? style = null,Object? isCoverUp = null,Object? width = null,Object? height = null,Object? coverageLevel = null,Object? lineComplexity = null,Object? shadingComplexity = null,Object? colorComplexity = null,Object? difficulty = null,Object? estimatedHoursLow = null,Object? estimatedHoursHigh = null,Object? priceLow = null,Object? priceHigh = null,Object? shopMinimum = null,Object? recommendedDeposit = null,Object? confidenceScore = null,Object? similarJobsCount = null,Object? notes = freezed,Object? photoPath = freezed,Object? depositStatus = null,Object? depositAmountPaid = null,Object? convertedAppointmentUuid = freezed,Object? createdAt = null,}) {
   return _then(_self.copyWith(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,clientId: freezed == clientId ? _self.clientId : clientId // ignore: cast_nullable_to_non_nullable
@@ -114,6 +117,9 @@ as double,confidenceScore: null == confidenceScore ? _self.confidenceScore : con
 as double,similarJobsCount: null == similarJobsCount ? _self.similarJobsCount : similarJobsCount // ignore: cast_nullable_to_non_nullable
 as int,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,photoPath: freezed == photoPath ? _self.photoPath : photoPath // ignore: cast_nullable_to_non_nullable
+as String?,depositStatus: null == depositStatus ? _self.depositStatus : depositStatus // ignore: cast_nullable_to_non_nullable
+as String,depositAmountPaid: null == depositAmountPaid ? _self.depositAmountPaid : depositAmountPaid // ignore: cast_nullable_to_non_nullable
+as double,convertedAppointmentUuid: freezed == convertedAppointmentUuid ? _self.convertedAppointmentUuid : convertedAppointmentUuid // ignore: cast_nullable_to_non_nullable
 as String?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,
   ));
@@ -200,10 +206,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  String depositStatus,  double depositAmountPaid,  String? convertedAppointmentUuid,  DateTime createdAt)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Quote() when $default != null:
-return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.createdAt);case _:
+return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.depositStatus,_that.depositAmountPaid,_that.convertedAppointmentUuid,_that.createdAt);case _:
   return orElse();
 
 }
@@ -221,10 +227,10 @@ return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.sty
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  DateTime createdAt)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  String depositStatus,  double depositAmountPaid,  String? convertedAppointmentUuid,  DateTime createdAt)  $default,) {final _that = this;
 switch (_that) {
 case _Quote():
-return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.createdAt);case _:
+return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.depositStatus,_that.depositAmountPaid,_that.convertedAppointmentUuid,_that.createdAt);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -241,10 +247,10 @@ return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.sty
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  DateTime createdAt)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function( int id,  int? clientId,  int artistId,  String placement,  String style,  bool isCoverUp,  double width,  double height,  int coverageLevel,  int lineComplexity,  int shadingComplexity,  int colorComplexity,  int difficulty,  double estimatedHoursLow,  double estimatedHoursHigh,  double priceLow,  double priceHigh,  double shopMinimum,  double recommendedDeposit,  double confidenceScore,  int similarJobsCount,  String? notes,  String? photoPath,  String depositStatus,  double depositAmountPaid,  String? convertedAppointmentUuid,  DateTime createdAt)?  $default,) {final _that = this;
 switch (_that) {
 case _Quote() when $default != null:
-return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.createdAt);case _:
+return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.style,_that.isCoverUp,_that.width,_that.height,_that.coverageLevel,_that.lineComplexity,_that.shadingComplexity,_that.colorComplexity,_that.difficulty,_that.estimatedHoursLow,_that.estimatedHoursHigh,_that.priceLow,_that.priceHigh,_that.shopMinimum,_that.recommendedDeposit,_that.confidenceScore,_that.similarJobsCount,_that.notes,_that.photoPath,_that.depositStatus,_that.depositAmountPaid,_that.convertedAppointmentUuid,_that.createdAt);case _:
   return null;
 
 }
@@ -256,7 +262,7 @@ return $default(_that.id,_that.clientId,_that.artistId,_that.placement,_that.sty
 @JsonSerializable()
 
 class _Quote extends Quote {
-  const _Quote({required this.id, this.clientId, required this.artistId, this.placement = '', this.style = '', this.isCoverUp = false, this.width = 0.0, this.height = 0.0, this.coverageLevel = 3, this.lineComplexity = 3, this.shadingComplexity = 3, this.colorComplexity = 3, this.difficulty = 3, this.estimatedHoursLow = 0.0, this.estimatedHoursHigh = 0.0, this.priceLow = 0.0, this.priceHigh = 0.0, this.shopMinimum = 0.0, this.recommendedDeposit = 0.0, this.confidenceScore = 0.0, this.similarJobsCount = 0, this.notes, this.photoPath, required this.createdAt}): super._();
+  const _Quote({required this.id, this.clientId, required this.artistId, this.placement = '', this.style = '', this.isCoverUp = false, this.width = 0.0, this.height = 0.0, this.coverageLevel = 3, this.lineComplexity = 3, this.shadingComplexity = 3, this.colorComplexity = 3, this.difficulty = 3, this.estimatedHoursLow = 0.0, this.estimatedHoursHigh = 0.0, this.priceLow = 0.0, this.priceHigh = 0.0, this.shopMinimum = 0.0, this.recommendedDeposit = 0.0, this.confidenceScore = 0.0, this.similarJobsCount = 0, this.notes, this.photoPath, this.depositStatus = 'pending', this.depositAmountPaid = 0.0, this.convertedAppointmentUuid, required this.createdAt}): super._();
   factory _Quote.fromJson(Map<String, dynamic> json) => _$QuoteFromJson(json);
 
 /// Primary key
@@ -305,6 +311,12 @@ class _Quote extends Quote {
 @override final  String? notes;
 /// Path to reference photo
 @override final  String? photoPath;
+/// Deposit status ('pending', 'paid', 'waived', 'refunded')
+@override@JsonKey() final  String depositStatus;
+/// Deposit amount collected so far
+@override@JsonKey() final  double depositAmountPaid;
+/// UUID of the appointment booked from this quote, if converted
+@override final  String? convertedAppointmentUuid;
 /// Quote creation timestamp
 @override final  DateTime createdAt;
 
@@ -321,16 +333,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _Quote&&(identical(other.id, id) || other.id == id)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.artistId, artistId) || other.artistId == artistId)&&(identical(other.placement, placement) || other.placement == placement)&&(identical(other.style, style) || other.style == style)&&(identical(other.isCoverUp, isCoverUp) || other.isCoverUp == isCoverUp)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height)&&(identical(other.coverageLevel, coverageLevel) || other.coverageLevel == coverageLevel)&&(identical(other.lineComplexity, lineComplexity) || other.lineComplexity == lineComplexity)&&(identical(other.shadingComplexity, shadingComplexity) || other.shadingComplexity == shadingComplexity)&&(identical(other.colorComplexity, colorComplexity) || other.colorComplexity == colorComplexity)&&(identical(other.difficulty, difficulty) || other.difficulty == difficulty)&&(identical(other.estimatedHoursLow, estimatedHoursLow) || other.estimatedHoursLow == estimatedHoursLow)&&(identical(other.estimatedHoursHigh, estimatedHoursHigh) || other.estimatedHoursHigh == estimatedHoursHigh)&&(identical(other.priceLow, priceLow) || other.priceLow == priceLow)&&(identical(other.priceHigh, priceHigh) || other.priceHigh == priceHigh)&&(identical(other.shopMinimum, shopMinimum) || other.shopMinimum == shopMinimum)&&(identical(other.recommendedDeposit, recommendedDeposit) || other.recommendedDeposit == recommendedDeposit)&&(identical(other.confidenceScore, confidenceScore) || other.confidenceScore == confidenceScore)&&(identical(other.similarJobsCount, similarJobsCount) || other.similarJobsCount == similarJobsCount)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _Quote&&(identical(other.id, id) || other.id == id)&&(identical(other.clientId, clientId) || other.clientId == clientId)&&(identical(other.artistId, artistId) || other.artistId == artistId)&&(identical(other.placement, placement) || other.placement == placement)&&(identical(other.style, style) || other.style == style)&&(identical(other.isCoverUp, isCoverUp) || other.isCoverUp == isCoverUp)&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height)&&(identical(other.coverageLevel, coverageLevel) || other.coverageLevel == coverageLevel)&&(identical(other.lineComplexity, lineComplexity) || other.lineComplexity == lineComplexity)&&(identical(other.shadingComplexity, shadingComplexity) || other.shadingComplexity == shadingComplexity)&&(identical(other.colorComplexity, colorComplexity) || other.colorComplexity == colorComplexity)&&(identical(other.difficulty, difficulty) || other.difficulty == difficulty)&&(identical(other.estimatedHoursLow, estimatedHoursLow) || other.estimatedHoursLow == estimatedHoursLow)&&(identical(other.estimatedHoursHigh, estimatedHoursHigh) || other.estimatedHoursHigh == estimatedHoursHigh)&&(identical(other.priceLow, priceLow) || other.priceLow == priceLow)&&(identical(other.priceHigh, priceHigh) || other.priceHigh == priceHigh)&&(identical(other.shopMinimum, shopMinimum) || other.shopMinimum == shopMinimum)&&(identical(other.recommendedDeposit, recommendedDeposit) || other.recommendedDeposit == recommendedDeposit)&&(identical(other.confidenceScore, confidenceScore) || other.confidenceScore == confidenceScore)&&(identical(other.similarJobsCount, similarJobsCount) || other.similarJobsCount == similarJobsCount)&&(identical(other.notes, notes) || other.notes == notes)&&(identical(other.photoPath, photoPath) || other.photoPath == photoPath)&&(identical(other.depositStatus, depositStatus) || other.depositStatus == depositStatus)&&(identical(other.depositAmountPaid, depositAmountPaid) || other.depositAmountPaid == depositAmountPaid)&&(identical(other.convertedAppointmentUuid, convertedAppointmentUuid) || other.convertedAppointmentUuid == convertedAppointmentUuid)&&(identical(other.createdAt, createdAt) || other.createdAt == createdAt));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hashAll([runtimeType,id,clientId,artistId,placement,style,isCoverUp,width,height,coverageLevel,lineComplexity,shadingComplexity,colorComplexity,difficulty,estimatedHoursLow,estimatedHoursHigh,priceLow,priceHigh,shopMinimum,recommendedDeposit,confidenceScore,similarJobsCount,notes,photoPath,createdAt]);
+int get hashCode => Object.hashAll([runtimeType,id,clientId,artistId,placement,style,isCoverUp,width,height,coverageLevel,lineComplexity,shadingComplexity,colorComplexity,difficulty,estimatedHoursLow,estimatedHoursHigh,priceLow,priceHigh,shopMinimum,recommendedDeposit,confidenceScore,similarJobsCount,notes,photoPath,depositStatus,depositAmountPaid,convertedAppointmentUuid,createdAt]);
 
 @override
 String toString() {
-  return 'Quote(id: $id, clientId: $clientId, artistId: $artistId, placement: $placement, style: $style, isCoverUp: $isCoverUp, width: $width, height: $height, coverageLevel: $coverageLevel, lineComplexity: $lineComplexity, shadingComplexity: $shadingComplexity, colorComplexity: $colorComplexity, difficulty: $difficulty, estimatedHoursLow: $estimatedHoursLow, estimatedHoursHigh: $estimatedHoursHigh, priceLow: $priceLow, priceHigh: $priceHigh, shopMinimum: $shopMinimum, recommendedDeposit: $recommendedDeposit, confidenceScore: $confidenceScore, similarJobsCount: $similarJobsCount, notes: $notes, photoPath: $photoPath, createdAt: $createdAt)';
+  return 'Quote(id: $id, clientId: $clientId, artistId: $artistId, placement: $placement, style: $style, isCoverUp: $isCoverUp, width: $width, height: $height, coverageLevel: $coverageLevel, lineComplexity: $lineComplexity, shadingComplexity: $shadingComplexity, colorComplexity: $colorComplexity, difficulty: $difficulty, estimatedHoursLow: $estimatedHoursLow, estimatedHoursHigh: $estimatedHoursHigh, priceLow: $priceLow, priceHigh: $priceHigh, shopMinimum: $shopMinimum, recommendedDeposit: $recommendedDeposit, confidenceScore: $confidenceScore, similarJobsCount: $similarJobsCount, notes: $notes, photoPath: $photoPath, depositStatus: $depositStatus, depositAmountPaid: $depositAmountPaid, convertedAppointmentUuid: $convertedAppointmentUuid, createdAt: $createdAt)';
 }
 
 
@@ -341,7 +353,7 @@ abstract mixin class _$QuoteCopyWith<$Res> implements $QuoteCopyWith<$Res> {
   factory _$QuoteCopyWith(_Quote value, $Res Function(_Quote) _then) = __$QuoteCopyWithImpl;
 @override @useResult
 $Res call({
- int id, int? clientId, int artistId, String placement, String style, bool isCoverUp, double width, double height, int coverageLevel, int lineComplexity, int shadingComplexity, int colorComplexity, int difficulty, double estimatedHoursLow, double estimatedHoursHigh, double priceLow, double priceHigh, double shopMinimum, double recommendedDeposit, double confidenceScore, int similarJobsCount, String? notes, String? photoPath, DateTime createdAt
+ int id, int? clientId, int artistId, String placement, String style, bool isCoverUp, double width, double height, int coverageLevel, int lineComplexity, int shadingComplexity, int colorComplexity, int difficulty, double estimatedHoursLow, double estimatedHoursHigh, double priceLow, double priceHigh, double shopMinimum, double recommendedDeposit, double confidenceScore, int similarJobsCount, String? notes, String? photoPath, String depositStatus, double depositAmountPaid, String? convertedAppointmentUuid, DateTime createdAt
 });
 
 
@@ -358,7 +370,7 @@ class __$QuoteCopyWithImpl<$Res>
 
 /// Create a copy of Quote
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? clientId = freezed,Object? artistId = null,Object? placement = null,Object? style = null,Object? isCoverUp = null,Object? width = null,Object? height = null,Object? coverageLevel = null,Object? lineComplexity = null,Object? shadingComplexity = null,Object? colorComplexity = null,Object? difficulty = null,Object? estimatedHoursLow = null,Object? estimatedHoursHigh = null,Object? priceLow = null,Object? priceHigh = null,Object? shopMinimum = null,Object? recommendedDeposit = null,Object? confidenceScore = null,Object? similarJobsCount = null,Object? notes = freezed,Object? photoPath = freezed,Object? createdAt = null,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? id = null,Object? clientId = freezed,Object? artistId = null,Object? placement = null,Object? style = null,Object? isCoverUp = null,Object? width = null,Object? height = null,Object? coverageLevel = null,Object? lineComplexity = null,Object? shadingComplexity = null,Object? colorComplexity = null,Object? difficulty = null,Object? estimatedHoursLow = null,Object? estimatedHoursHigh = null,Object? priceLow = null,Object? priceHigh = null,Object? shopMinimum = null,Object? recommendedDeposit = null,Object? confidenceScore = null,Object? similarJobsCount = null,Object? notes = freezed,Object? photoPath = freezed,Object? depositStatus = null,Object? depositAmountPaid = null,Object? convertedAppointmentUuid = freezed,Object? createdAt = null,}) {
   return _then(_Quote(
 id: null == id ? _self.id : id // ignore: cast_nullable_to_non_nullable
 as int,clientId: freezed == clientId ? _self.clientId : clientId // ignore: cast_nullable_to_non_nullable
@@ -383,6 +395,9 @@ as double,confidenceScore: null == confidenceScore ? _self.confidenceScore : con
 as double,similarJobsCount: null == similarJobsCount ? _self.similarJobsCount : similarJobsCount // ignore: cast_nullable_to_non_nullable
 as int,notes: freezed == notes ? _self.notes : notes // ignore: cast_nullable_to_non_nullable
 as String?,photoPath: freezed == photoPath ? _self.photoPath : photoPath // ignore: cast_nullable_to_non_nullable
+as String?,depositStatus: null == depositStatus ? _self.depositStatus : depositStatus // ignore: cast_nullable_to_non_nullable
+as String,depositAmountPaid: null == depositAmountPaid ? _self.depositAmountPaid : depositAmountPaid // ignore: cast_nullable_to_non_nullable
+as double,convertedAppointmentUuid: freezed == convertedAppointmentUuid ? _self.convertedAppointmentUuid : convertedAppointmentUuid // ignore: cast_nullable_to_non_nullable
 as String?,createdAt: null == createdAt ? _self.createdAt : createdAt // ignore: cast_nullable_to_non_nullable
 as DateTime,
   ));

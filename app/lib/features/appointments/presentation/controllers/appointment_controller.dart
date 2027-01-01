@@ -15,6 +15,11 @@ class AppointmentController {
     await service.createAppointment(data);
   }
 
+  Future<String> createAppointmentReturningUuid(Appointment data) {
+    final service = ref.read(appointmentsServiceProvider);
+    return service.createAppointmentReturningUuid(data);
+  }
+
   Future<void> updateAppointment(Appointment data) async {
     final service = ref.read(appointmentsServiceProvider);
     await service.updateAppointment(data);

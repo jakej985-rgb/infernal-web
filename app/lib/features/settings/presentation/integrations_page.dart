@@ -7,6 +7,7 @@ import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import 'portfolio_storage_section.dart';
+import 'widgets/calendar_feed_card.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
   const IntegrationsPage({super.key, this.embedded = false});
@@ -349,6 +350,9 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
             ),
           ),
         ),
+        const SizedBox(height: InfernalSpacing.md),
+        const CalendarFeedCard(),
+        const SizedBox(height: InfernalSpacing.md),
         const PortfolioStorageSection(),
       ],
     );

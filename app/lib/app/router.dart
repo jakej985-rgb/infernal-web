@@ -199,7 +199,9 @@ final routerProvider = Provider<GoRouter>((ref) {
             routes: [
               GoRoute(
                 path: 'new',
-                builder: (context, state) => const AppointmentFormPage(),
+                builder: (context, state) => AppointmentFormPage(
+                  sourceQuoteId: state.uri.queryParameters['quoteId'],
+                ),
               ),
               GoRoute(
                 path: ':id',
