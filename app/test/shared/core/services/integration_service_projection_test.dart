@@ -25,6 +25,9 @@ void main() {
       'smtp_host',
       'smtp_port',
       'smtp_user',
+      'appointment_confirmations_enabled',
+      'appointment_reminders_enabled',
+      'appointment_reminder_hours',
       'updated_at',
     ]);
     expect(kIntegrationSettingsPublicSelect.contains('*'), isFalse);
@@ -362,6 +365,57 @@ void main() {
         ),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'AppointmentEmailsCard renders toggles and persists lead time updates',
+    (tester) async {
+      final calls = <({bool confirm, bool remind, int hours})>[];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            orgIdProvider.overrideWith((ref) => 'staging-shop-a'),
+            integrationServiceProvider.overrideWith(
+              (ref) => IntegrationService(
+                ref,
+                fetchConfig: (orgId, columns) async => {
+                  'org_id': orgId,
+                  'type': 'smtp',
+                  'google_connected': false,
+                  'smtp_connected': true,
+                  'smtp_host': 'smtp.custom.invalid',
+                  'smtp_port': 587,
+                  'smtp_user': 'hello@custom.invalid',
+                  'appointment_confirmations_enabled': true,
+                  'appointment_reminders_enabled': true,
+                  'appointment_reminder_hours': 24,
+                },
+                subscribeChanges: (_, _) => () {},
+                setAppointmentEmailSettingsFn: (
+                  orgId,
+                  confirm,
+                  remind,
+                  hours,
+                ) async {
+                  expect(orgId, 'staging-shop-a');
+                  calls.add((confirm: confirm, remind: remind, hours: hours));
+                },
+              ),
+            ),
+          ],
+          child: const MaterialApp(home: IntegrationsPage()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('APPOINTMENT EMAILS'), findsOneWidget);
+      final toggle = find.byKey(const ValueKey('appt-confirmations-toggle'));
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(calls, [(confirm: false, remind: true, hours: 24)]);
     },
   );
 

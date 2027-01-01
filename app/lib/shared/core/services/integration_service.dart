@@ -24,6 +24,9 @@ const List<String> kIntegrationSettingsPublicColumns = [
   'smtp_host',
   'smtp_port',
   'smtp_user',
+  'appointment_confirmations_enabled',
+  'appointment_reminders_enabled',
+  'appointment_reminder_hours',
   'updated_at',
 ];
 
@@ -108,11 +111,17 @@ class IntegrationConfig {
   final String? type; // 'google' | 'smtp' | null
   final GoogleIntegrationStatus google;
   final SmtpIntegrationStatus smtp;
+  final bool appointmentConfirmationsEnabled;
+  final bool appointmentRemindersEnabled;
+  final int appointmentReminderHours;
 
   IntegrationConfig({
     this.type,
     required this.google,
     required this.smtp,
+    this.appointmentConfirmationsEnabled = true,
+    this.appointmentRemindersEnabled = true,
+    this.appointmentReminderHours = 24,
   });
 
   /// Returns `'google'`, `'smtp'`, or `null` matching `send-email` routing.
@@ -148,6 +157,12 @@ class IntegrationConfig {
       smtp: json['smtp'] != null
           ? SmtpIntegrationStatus.fromJson(Map<String, dynamic>.from(json['smtp']))
           : SmtpIntegrationStatus(),
+      appointmentConfirmationsEnabled:
+          json['appointmentConfirmationsEnabled'] as bool? ?? true,
+      appointmentRemindersEnabled:
+          json['appointmentRemindersEnabled'] as bool? ?? true,
+      appointmentReminderHours:
+          (json['appointmentReminderHours'] as num?)?.toInt() ?? 24,
     );
   }
 }
@@ -196,6 +211,13 @@ class IntegrationService {
   final Future<void> Function(String orgId, String target)? _disconnectFn;
   final Future<void> Function(String orgId, bool enabled)?
   _setGoogleEmailEnabledFn;
+  final Future<void> Function(
+    String orgId,
+    bool confirmationsEnabled,
+    bool remindersEnabled,
+    int reminderHours,
+  )?
+  _setAppointmentEmailSettingsFn;
 
   IntegrationService(
     this._ref, {
@@ -209,6 +231,13 @@ class IntegrationService {
     getGoogleContactsFn,
     Future<void> Function(String orgId, String target)? disconnectFn,
     Future<void> Function(String orgId, bool enabled)? setGoogleEmailEnabledFn,
+    Future<void> Function(
+      String orgId,
+      bool confirmationsEnabled,
+      bool remindersEnabled,
+      int reminderHours,
+    )?
+    setAppointmentEmailSettingsFn,
   }) : _fetchConfig = fetchConfig,
        _subscribeChanges = subscribeChanges,
        _startGoogleOAuthFn = startGoogleOAuthFn,
@@ -216,7 +245,8 @@ class IntegrationService {
        _syncAllContactsFn = syncAllContactsFn,
        _getGoogleContactsFn = getGoogleContactsFn,
        _disconnectFn = disconnectFn,
-       _setGoogleEmailEnabledFn = setGoogleEmailEnabledFn;
+       _setGoogleEmailEnabledFn = setGoogleEmailEnabledFn,
+       _setAppointmentEmailSettingsFn = setAppointmentEmailSettingsFn;
 
   String get _orgId => _ref.read(orgIdProvider);
 
@@ -271,6 +301,12 @@ class IntegrationService {
         'port': row['smtp_port'],
         'user': row['smtp_user'],
       },
+      'appointmentConfirmationsEnabled':
+          row['appointment_confirmations_enabled'] as bool? ?? true,
+      'appointmentRemindersEnabled':
+          row['appointment_reminders_enabled'] as bool? ?? true,
+      'appointmentReminderHours':
+          (row['appointment_reminder_hours'] as num?)?.toInt() ?? 24,
     });
   }
 
@@ -467,6 +503,37 @@ class IntegrationService {
       );
       if (res is Map && res['status'] != 'ok') {
         throw Exception('Could not update email setting (${res['status']}).');
+      }
+    } catch (e) {
+      throw Exception(formatFunctionError(e));
+    }
+  }
+
+  Future<void> setAppointmentEmailSettings({
+    required bool confirmationsEnabled,
+    required bool remindersEnabled,
+    required int reminderHours,
+  }) async {
+    final custom = _setAppointmentEmailSettingsFn;
+    if (custom != null) {
+      await custom(_orgId, confirmationsEnabled, remindersEnabled, reminderHours);
+      return;
+    }
+    try {
+      final client = sb.Supabase.instance.client;
+      final res = await client.rpc(
+        'update_appointment_email_settings',
+        params: {
+          'p_org_id': _orgId,
+          'p_confirmations_enabled': confirmationsEnabled,
+          'p_reminders_enabled': remindersEnabled,
+          'p_reminder_hours': reminderHours,
+        },
+      );
+      if (res is Map && res['status'] != 'ok') {
+        throw Exception(
+          'Could not update appointment email settings (${res['status']}).',
+        );
       }
     } catch (e) {
       throw Exception(formatFunctionError(e));
