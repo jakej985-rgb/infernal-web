@@ -9,6 +9,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/external_sync_menu_button.dart';
 import '../../../shared/core/services/integration_service.dart';
+import '../../settings/presentation/widgets/calendar_feed_card.dart';
 import '../../../../shared/domain/appointment.dart' as domain;
 import '../data/appointments_provider.dart';
 import 'widgets/appointment_status_chip.dart';
@@ -76,6 +77,13 @@ class AppointmentsListPage extends ConsumerWidget {
             }
           },
         ),
+      ExternalSyncAction(
+        id: 'ics_feed',
+        label: 'Apple / Outlook (.ics) Feed',
+        subtitle: 'Read-only subscription URL',
+        icon: Icons.rss_feed,
+        onRun: (ctx) => showCalendarFeedDialog(ctx),
+      ),
     ];
 
     return Scaffold(

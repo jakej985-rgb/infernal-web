@@ -140,4 +140,12 @@ verify_jwt = true
 # Rate-limited per IP hash and per org with a silent honeypot; writes with
 # service role so anon has zero table access on public.spot_inquiries.
 [functions.submit-spot-inquiry]
+
+# Admin management endpoint for private .ics calendar subscription tokens.
+[functions.manage-calendar-feed]
+verify_jwt = true
+
+# Public GET endpoint serving RFC 5545 .ics feeds authenticated by a high-entropy
+# opaque token (SHA-256 hashed in public.calendar_feed_tokens; 404 on invalid/revoked).
+[functions.calendar-ics-feed]
 verify_jwt = false

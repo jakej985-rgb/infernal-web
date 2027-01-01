@@ -17,6 +17,7 @@ export const ALLOWED_VERIFY_JWT_FALSE = new Set([
   "portfolio-oauth",
   "purge-deleted-shops",
   "submit-spot-inquiry",
+  "calendar-ics-feed",
 ]);
 
 export function parseFunctionConfigs(tomlText) {
