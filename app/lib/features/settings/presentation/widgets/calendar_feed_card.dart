@@ -67,7 +67,7 @@ class _CalendarFeedCardState extends ConsumerState<CalendarFeedCard> {
         ],
       ),
     );
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
     setState(() => _busy = true);
     try {
