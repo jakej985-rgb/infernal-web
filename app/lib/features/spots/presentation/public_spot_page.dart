@@ -8,6 +8,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../data/spots_provider.dart';
 import '../domain/spot_models.dart';
+import 'spot_inquiry_form_card.dart';
 
 /// Public read-only storefront page served at `/s/:slug` for active studios,
 /// sub-shops, and independent contractors. Never queries private CRM tables.
@@ -172,6 +173,10 @@ class PublicSpotPage extends ConsumerWidget {
             ],
           ),
         ),
+        if (profile.publicInquiriesEnabled) ...[
+          const SizedBox(height: InfernalSpacing.md),
+          SpotInquiryFormCard(slug: profile.slug, accent: accent),
+        ],
         const SizedBox(height: InfernalSpacing.md),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,

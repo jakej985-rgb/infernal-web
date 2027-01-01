@@ -77,3 +77,83 @@ final mySpotProfileProvider =
     FutureProvider.autoDispose<EditableSpotProfile?>((ref) {
   return ref.read(spotsActionsProvider).fetchMySpotProfile();
 });
+
+final spotInquiriesProvider =
+    FutureProvider.autoDispose<List<SpotInquiry>>((ref) async {
+  final res = await Supabase.instance.client
+      .from('spot_inquiries')
+      .select(
+        'id, org_id, client_name, client_email, client_phone, placement, '
+        'size_estimate, style, budget_range, preferred_dates, description, '
+        'status, created_at',
+      )
+      .order('created_at', ascending: false)
+      .limit(100);
+  return (res as List)
+      .whereType<Map>()
+      .map((row) => SpotInquiry.fromJson(Map<String, dynamic>.from(row)))
+      .toList();
+});
+
+class SpotInquiryActions {
+  const SpotInquiryActions();
+
+  Future<void> submitPublicInquiry({
+    required String slug,
+    required String clientName,
+    required String clientEmail,
+    String? clientPhone,
+    required String placement,
+    String? sizeEstimate,
+    String? style,
+    String? budgetRange,
+    String? preferredDates,
+    required String description,
+    String? website,
+  }) async {
+    final res = await Supabase.instance.client.functions.invoke(
+      'submit-spot-inquiry',
+      body: {
+        'slug': slug.trim().toLowerCase(),
+        'clientName': clientName.trim(),
+        'clientEmail': clientEmail.trim(),
+        if ((clientPhone ?? '').trim().isNotEmpty)
+          'clientPhone': clientPhone!.trim(),
+        'placement': placement.trim(),
+        if ((sizeEstimate ?? '').trim().isNotEmpty)
+          'sizeEstimate': sizeEstimate!.trim(),
+        if ((style ?? '').trim().isNotEmpty) 'style': style!.trim(),
+        if ((budgetRange ?? '').trim().isNotEmpty)
+          'budgetRange': budgetRange!.trim(),
+        if ((preferredDates ?? '').trim().isNotEmpty)
+          'preferredDates': preferredDates!.trim(),
+        'description': description.trim(),
+        if ((website ?? '').trim().isNotEmpty) 'website': website!.trim(),
+      },
+    );
+    if (res.status < 200 || res.status >= 300) {
+      final data = res.data;
+      final msg = data is Map && data['error'] is String
+          ? data['error'] as String
+          : 'Could not submit inquiry right now.';
+      throw Exception(msg);
+    }
+  }
+
+  Future<void> updateStatus({
+    required String inquiryId,
+    required String status,
+  }) async {
+    await Supabase.instance.client
+        .from('spot_inquiries')
+        .update({
+          'status': status,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('id', inquiryId);
+  }
+}
+
+final spotInquiryActionsProvider = Provider<SpotInquiryActions>(
+  (ref) => const SpotInquiryActions(),
+);
