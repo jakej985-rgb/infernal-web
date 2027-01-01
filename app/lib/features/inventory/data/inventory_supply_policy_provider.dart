@@ -19,6 +19,17 @@ class InventorySupplyPolicyActions {
     return null;
   }
 
+  Future<List<HostSharedSupplyItem>> fetchHostSharedSupplies() async {
+    final res = await Supabase.instance.client.rpc(
+      'get_host_shop_shared_supplies',
+    );
+    if (res is! List) return const [];
+    return res
+        .whereType<Map>()
+        .map((row) => HostSharedSupplyItem.fromJson(Map<String, dynamic>.from(row)))
+        .toList();
+  }
+
   Future<void> updatePolicy({
     required InventorySupplyMode mode,
     required List<String> suppliedCategories,
@@ -51,4 +62,15 @@ final inventorySupplyPolicyProvider =
         return null;
       }
       return ref.read(inventorySupplyPolicyActionsProvider).fetchPolicy();
+    });
+
+final hostSharedSuppliesProvider =
+    FutureProvider.autoDispose<List<HostSharedSupplyItem>>((ref) async {
+      final orgId = ref.watch(orgIdProvider);
+      if (isUnresolvedOrgId(orgId)) {
+        return const [];
+      }
+      return ref
+          .read(inventorySupplyPolicyActionsProvider)
+          .fetchHostSharedSupplies();
     });

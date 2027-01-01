@@ -10,7 +10,12 @@ import '../../domain/inventory_categories.dart';
 /// shop admins declare whether the shop supplies full inventory, selected
 /// categories (Ink, Needles, Gloves, ...), or contractor brings own supplies.
 class InventorySupplyPolicyCard extends ConsumerStatefulWidget {
-  const InventorySupplyPolicyCard({super.key});
+  const InventorySupplyPolicyCard({
+    super.key,
+    this.onAddUncoveredCategory,
+  });
+
+  final ValueChanged<String>? onAddUncoveredCategory;
 
   @override
   ConsumerState<InventorySupplyPolicyCard> createState() =>
@@ -106,6 +111,12 @@ class _InventorySupplyPolicyCardState
   }
 
   Widget _buildParentBanner(ParentInventorySupplyPolicy policy) {
+    final uncovered = policy.mode == InventorySupplyMode.partial
+        ? kInventoryCategories
+            .where((c) => c != 'Other' && !policy.coversCategory(c))
+            .toList()
+        : const <String>[];
+
     return NeonPlate(
       key: const ValueKey('host-supply-policy-banner'),
       color: InfernalColors.gold,
@@ -158,6 +169,54 @@ class _InventorySupplyPolicyCardState
                     side: const BorderSide(color: InfernalColors.border),
                   ),
               ],
+            ),
+          ],
+          if (uncovered.isNotEmpty &&
+              widget.onAddUncoveredCategory != null) ...[
+            const SizedBox(height: InfernalSpacing.xs),
+            const Text(
+              'Not provided — tap to track in My Supplies:',
+              style: TextStyle(
+                color: InfernalColors.textMuted,
+                fontSize: 11,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                for (final cat in uncovered)
+                  ActionChip(
+                    key: ValueKey('track-uncovered-$cat'),
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.add, size: 14),
+                    label: Text(cat, style: const TextStyle(fontSize: 11)),
+                    backgroundColor: InfernalColors.surface,
+                    side: BorderSide(
+                      color: InfernalColors.gold.withValues(alpha: 0.45),
+                    ),
+                    onPressed: () => widget.onAddUncoveredCategory!(cat),
+                  ),
+              ],
+            ),
+          ] else if (policy.mode == InventorySupplyMode.none &&
+              widget.onAddUncoveredCategory != null) ...[
+            const SizedBox(height: InfernalSpacing.xs),
+            ActionChip(
+              key: const ValueKey('track-uncovered-default'),
+              visualDensity: VisualDensity.compact,
+              avatar: const Icon(Icons.add, size: 14),
+              label: const Text(
+                'Track your items in My Supplies',
+                style: TextStyle(fontSize: 11),
+              ),
+              backgroundColor: InfernalColors.surface,
+              side: BorderSide(
+                color: InfernalColors.gold.withValues(alpha: 0.45),
+              ),
+              onPressed: () =>
+                  widget.onAddUncoveredCategory!(kInventoryCategories.first),
             ),
           ],
           if (policy.notes != null) ...[
@@ -253,47 +312,59 @@ class _InventorySupplyPolicyCardState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          InkWell(
-            key: const ValueKey('supply-policy-expand-toggle'),
-            onTap: () => setState(() => _expanded = !_expanded),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.assignment_outlined,
-                  color: InfernalColors.gold,
-                  size: 18,
-                ),
-                const SizedBox(width: InfernalSpacing.xs),
-                const Expanded(
-                  child: Text(
-                    'CONTRACTOR SUPPLY POLICY',
-                    style: TextStyle(
-                      color: InfernalColors.gold,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      letterSpacing: 1.4,
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const ValueKey('supply-policy-expand-toggle'),
+              borderRadius: BorderRadius.circular(InfernalRadius.sm),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.assignment_outlined,
+                          color: InfernalColors.gold,
+                          size: 18,
+                        ),
+                        const SizedBox(width: InfernalSpacing.xs),
+                        const Expanded(
+                          child: Text(
+                            'CONTRACTOR SUPPLY POLICY',
+                            style: TextStyle(
+                              color: InfernalColors.gold,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              letterSpacing: 1.4,
+                            ),
+                          ),
+                        ),
+                        _modeChip(state.mode),
+                        const SizedBox(width: 4),
+                        Icon(
+                          _expanded ? Icons.expand_less : Icons.expand_more,
+                          color: InfernalColors.textMuted,
+                          size: 20,
+                        ),
+                      ],
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    Text(
+                      state.mode == InventorySupplyMode.partial &&
+                              state.suppliedCategories.isNotEmpty
+                          ? 'Supplies: ${state.suppliedCategories.join(', ')}'
+                          : state.mode.description,
+                      style: const TextStyle(
+                        color: InfernalColors.textMuted,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                 ),
-                _modeChip(state.mode),
-                const SizedBox(width: 4),
-                Icon(
-                  _expanded ? Icons.expand_less : Icons.expand_more,
-                  color: InfernalColors.textMuted,
-                  size: 20,
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            _mode == InventorySupplyMode.partial &&
-                    state.suppliedCategories.isNotEmpty
-                ? 'Supplies: ${state.suppliedCategories.join(', ')}'
-                : state.mode.description,
-            style: const TextStyle(
-              color: InfernalColors.textMuted,
-              fontSize: 11,
+              ),
             ),
           ),
           if (_expanded) ...[

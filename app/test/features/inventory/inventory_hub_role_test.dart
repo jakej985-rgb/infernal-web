@@ -31,13 +31,18 @@ class _FakeAuthService extends AuthService {
 }
 
 class _FakePolicyActions extends InventorySupplyPolicyActions {
-  _FakePolicyActions(this.state);
+  _FakePolicyActions(this.state, {this.hostItems = const []});
 
   InventorySupplyPolicyState? state;
+  final List<HostSharedSupplyItem> hostItems;
   ({InventorySupplyMode mode, List<String> cats, String? notes})? lastSave;
 
   @override
   Future<InventorySupplyPolicyState?> fetchPolicy() async => state;
+
+  @override
+  Future<List<HostSharedSupplyItem>> fetchHostSharedSupplies() async =>
+      hostItems;
 
   @override
   Future<void> updatePolicy({
@@ -72,6 +77,14 @@ InventoryItem _sampleItem({
   int id = 1,
   String name = 'Obsidian Black Ink',
   String category = 'Ink',
+  String? subcategory,
+  String? brand,
+  Map<String, String> attributes = const {},
+  String suppliedBy = 'shop',
+  String? lotNumber,
+  DateTime? expiresAt,
+  double? unitCost,
+  String? reorderUrl,
   double stock = 10,
   double min = 2,
 }) => InventoryItem(
@@ -79,6 +92,14 @@ InventoryItem _sampleItem({
   syncId: '11111111-1111-4111-8111-11111111111$id',
   name: name,
   category: category,
+  subcategory: subcategory,
+  brand: brand,
+  attributes: attributes,
+  suppliedBy: suppliedBy,
+  lotNumber: lotNumber,
+  expiresAt: expiresAt,
+  unitCost: unitCost,
+  reorderUrl: reorderUrl,
   stockQuantity: stock,
   minimumQuantity: min,
   unit: 'btl',
@@ -113,6 +134,36 @@ Future<void> _pumpHub(
 }
 
 void main() {
+  test('category list excludes Machines & Power and helpers behave cleanly', () {
+    expect(kInventoryCategories, hasLength(9));
+    expect(kInventoryCategories, isNot(contains('Machines & Power')));
+    expect(
+      formatInventorySpecSummary(
+        brand: 'Kwadron',
+        subcategory: 'Round Liner (RL)',
+        attributes: {'size': '1203RL', 'taper': 'Long'},
+      ),
+      'Kwadron · Round Liner (RL) · 1203RL · Long',
+    );
+    expect(
+      kInventoryReorderUrlPattern.hasMatch('https://supply.example.com/item'),
+      isTrue,
+    );
+    expect(
+      kInventoryReorderUrlPattern.hasMatch('http://supply.example.com/item'),
+      isFalse,
+    );
+    expect(
+      kInventoryReorderUrlPattern.hasMatch('javascript:alert(1)'),
+      isFalse,
+    );
+    final ref = DateTime(2027, 1, 1);
+    expect(isExpiringSoon(DateTime(2027, 1, 15), now: ref), isTrue);
+    expect(isExpiringSoon(DateTime(2027, 3, 1), now: ref), isFalse);
+    expect(isExpiredDate(DateTime(2026, 12, 31), now: ref), isTrue);
+    expect(isExpiredDate(DateTime(2027, 1, 1), now: ref), isFalse);
+  });
+
   testWidgets('shop admin sees FAB, category filter, and edit/delete dialogs', (
     tester,
   ) async {
@@ -155,33 +206,208 @@ void main() {
     expect(find.byKey(const ValueKey('inventory-form-cat-Ink')), findsOne);
   });
 
-  testWidgets('contractor sees read-only host shop supply policy banner', (
+  testWidgets(
+    'contractor sees read-only host catalog, uncovered chips, and My Supplies',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final actions = _FakePolicyActions(
+        const InventorySupplyPolicyState(
+          orgId: 'booth-1',
+          orgType: 'contractor',
+          canEdit: true,
+          mode: InventorySupplyMode.none,
+          suppliedCategories: [],
+          parentPolicy: ParentInventorySupplyPolicy(
+            parentName: 'Ink & Steel',
+            mode: InventorySupplyMode.partial,
+            suppliedCategories: ['Ink', 'Gloves'],
+            notes: 'Bring your own needles.',
+          ),
+        ),
+        hostItems: const [
+          HostSharedSupplyItem(
+            id: 'h-1',
+            name: 'Triple Black',
+            category: 'Ink',
+            subcategory: 'Black / Liner',
+            brand: 'Dynamic',
+            attributes: {'volume': '8 oz'},
+            unit: 'btl',
+            inStock: true,
+            lowStock: false,
+          ),
+        ],
+      );
+      await _pumpHub(
+        tester,
+        _makeUser(role: UserRole.admin, orgId: 'booth-1'),
+        items: [
+          _sampleItem(
+            id: 9,
+            name: 'Personal Kwadron Liners',
+            category: 'Needles',
+            subcategory: 'Round Liner (RL)',
+            brand: 'Kwadron',
+            suppliedBy: 'independent',
+          ),
+        ],
+        policyActions: actions,
+      );
+
+      expect(find.text('INK & STEEL SUPPLY POLICY'), findsOneWidget);
+      expect(find.text('Bring your own needles.'), findsOneWidget);
+      expect(find.text('Gloves'), findsWidgets);
+      expect(find.text('TRIPLE BLACK'), findsOneWidget);
+      expect(find.text('IN STOCK'), findsOneWidget);
+      expect(find.textContaining(r'$'), findsNothing);
+      expect(find.text('PERSONAL KWADRON LINERS'), findsNothing);
+
+      // Tapping host item does not open edit form.
+      await tester.tap(find.text('TRIPLE BLACK'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InventoryFormPage), findsNothing);
+
+      // Switch to My Supplies and see independent item.
+      await tester.tap(find.byKey(const ValueKey('inventory-tab-independent')));
+      await tester.pumpAndSettle();
+      expect(find.text('PERSONAL KWADRON LINERS'), findsOneWidget);
+
+      // Uncovered category chip opens form prefilled as independent Needles.
+      await tester.tap(find.byKey(const ValueKey('track-uncovered-Needles')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InventoryFormPage), findsOneWidget);
+      final independentChip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('inventory-form-supplied-independent')),
+      );
+      expect(independentChip.selected, isTrue);
+      final needlesChip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('inventory-form-cat-Needles')),
+      );
+      expect(needlesChip.selected, isTrue);
+    },
+  );
+
+  testWidgets('expiring soon, subcategory filter, and admin-only cost work', (
     tester,
   ) async {
-    final actions = _FakePolicyActions(
-      const InventorySupplyPolicyState(
-        orgId: 'booth-1',
-        orgType: 'contractor',
-        canEdit: true,
-        mode: InventorySupplyMode.none,
-        suppliedCategories: [],
-        parentPolicy: ParentInventorySupplyPolicy(
-          parentName: 'Ink & Steel',
-          mode: InventorySupplyMode.partial,
-          suppliedCategories: ['Ink', 'Gloves'],
-          notes: 'Bring your own needles.',
-        ),
+    final soon = DateTime.now().add(const Duration(days: 10));
+    final items = [
+      _sampleItem(
+        id: 1,
+        name: 'Kwadron 1203RL',
+        category: 'Needles',
+        subcategory: 'Round Liner (RL)',
+        brand: 'Kwadron',
+        attributes: {'size': '1203RL'},
+        expiresAt: soon,
+        unitCost: 24.50,
+        reorderUrl: 'https://supply.example.com/kwadron',
       ),
-    );
+      _sampleItem(
+        id: 2,
+        name: 'Cheyenne 1207CM',
+        category: 'Needles',
+        subcategory: 'Curved Magnum (CM / RM)',
+        brand: 'Cheyenne',
+      ),
+      _sampleItem(
+        id: 3,
+        name: 'My Custom Balm',
+        category: 'Aftercare',
+        suppliedBy: 'independent',
+      ),
+    ];
+
     await _pumpHub(
       tester,
-      _makeUser(role: UserRole.admin, orgId: 'booth-1'),
-      policyActions: actions,
+      _makeUser(role: UserRole.admin, orgId: 'shop-a'),
+      items: items,
     );
 
-    expect(find.text('INK & STEEL SUPPLY POLICY'), findsOneWidget);
-    expect(find.text('Bring your own needles.'), findsOneWidget);
-    expect(find.text('Gloves'), findsWidgets);
+    expect(find.text('KWADRON 1203RL'), findsOneWidget);
+    expect(find.text('CHEYENNE 1207CM'), findsOneWidget);
+    expect(find.text('MY CUSTOM BALM'), findsNothing);
+    expect(find.textContaining(r'$24.50'), findsOneWidget);
+    expect(find.byKey(const ValueKey('inventory-reorder-1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('inventory-filter-EXPIRING')));
+    await tester.pumpAndSettle();
+    expect(find.text('KWADRON 1203RL'), findsOneWidget);
+    expect(find.text('CHEYENNE 1207CM'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('inventory-filter-Needles')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('inventory-subfilter-Round Liner (RL)')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('KWADRON 1203RL'), findsOneWidget);
+    expect(find.text('CHEYENNE 1207CM'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('inventory-tab-independent')));
+    await tester.pumpAndSettle();
+    expect(find.text('MY CUSTOM BALM'), findsOneWidget);
+    expect(find.text('KWADRON 1203RL'), findsNothing);
+
+    // Non-admin artist does not see private unit cost or reorder link.
+    await _pumpHub(
+      tester,
+      _makeUser(role: UserRole.artist, orgId: 'shop-a'),
+      items: items,
+    );
+    expect(find.textContaining(r'$24.50'), findsNothing);
+    expect(find.byKey(const ValueKey('inventory-reorder-1')), findsNothing);
+  });
+
+  testWidgets('form switches dynamic attributes and rejects non-https URL', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+        child: const MaterialApp(home: InventoryFormPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Default category is Needles -> emphasizes lot/expiry & shows Taper.
+    expect(find.text('RECOMMENDED'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('inventory-form-attr-taper')),
+      findsOneWidget,
+    );
+
+    // Switching to Gloves swaps to glove-specific presets & removes RECOMMENDED.
+    await tester.tap(find.byKey(const ValueKey('inventory-form-cat-Gloves')));
+    await tester.pumpAndSettle();
+    expect(find.text('RECOMMENDED'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('inventory-form-attr-size-M')),
+      findsOneWidget,
+    );
+
+    // Fill required name and invalid http reorder URL.
+    await tester.enterText(
+      find.byKey(const ValueKey('inventory-form-name')),
+      'Black Nitrile Gloves',
+    );
+    final urlField = find.byKey(const ValueKey('inventory-form-reorder-url'));
+    await tester.ensureVisible(urlField);
+    await tester.pumpAndSettle();
+    await tester.enterText(urlField, 'http://insecure.example.com/gloves');
+    final saveBtn = find.byKey(const ValueKey('inventory-form-save'));
+    await tester.ensureVisible(saveBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(saveBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Enter a valid https:// URL'), findsOneWidget);
   });
 
   testWidgets('shop admin saves partial supply policy with categories', (
