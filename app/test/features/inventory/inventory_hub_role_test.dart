@@ -35,7 +35,13 @@ class _FakePolicyActions extends InventorySupplyPolicyActions {
 
   InventorySupplyPolicyState? state;
   final List<HostSharedSupplyItem> hostItems;
-  ({InventorySupplyMode mode, List<String> cats, String? notes})? lastSave;
+  ({
+    InventorySupplyMode mode,
+    List<String> cats,
+    Map<String, List<String>> subcats,
+    String? notes,
+  })?
+  lastSave;
 
   @override
   Future<InventorySupplyPolicyState?> fetchPolicy() async => state;
@@ -48,15 +54,22 @@ class _FakePolicyActions extends InventorySupplyPolicyActions {
   Future<void> updatePolicy({
     required InventorySupplyMode mode,
     required List<String> suppliedCategories,
+    Map<String, List<String>> suppliedSubcategories = const {},
     String? notes,
   }) async {
-    lastSave = (mode: mode, cats: suppliedCategories, notes: notes);
+    lastSave = (
+      mode: mode,
+      cats: suppliedCategories,
+      subcats: suppliedSubcategories,
+      notes: notes,
+    );
     state = InventorySupplyPolicyState(
       orgId: state?.orgId ?? 'shop-a',
       orgType: state?.orgType ?? 'shop',
       canEdit: true,
       mode: mode,
       suppliedCategories: suppliedCategories,
+      suppliedSubcategories: suppliedSubcategories,
       notes: notes,
     );
   }
@@ -162,6 +175,31 @@ void main() {
     expect(isExpiringSoon(DateTime(2027, 3, 1), now: ref), isFalse);
     expect(isExpiredDate(DateTime(2026, 12, 31), now: ref), isTrue);
     expect(isExpiredDate(DateTime(2027, 1, 1), now: ref), isFalse);
+
+    const partialPolicy = ParentInventorySupplyPolicy(
+      parentName: 'Host',
+      mode: InventorySupplyMode.partial,
+      suppliedCategories: ['Ink', 'Gloves'],
+      suppliedSubcategories: {
+        'Ink': ['Black / Liner', 'Greywash'],
+      },
+    );
+    expect(partialPolicy.coversItem('Ink', 'Black / Liner'), isTrue);
+    expect(partialPolicy.coversItem('Ink', 'Color'), isFalse);
+    expect(partialPolicy.coversItem('Ink', null), isFalse);
+    expect(partialPolicy.coversItem('Gloves', 'Latex'), isTrue);
+    expect(partialPolicy.coversItem('Needles', 'Round Liner (RL)'), isFalse);
+    expect(
+      partialPolicy.uncoveredSubcategoriesFor('Ink'),
+      containsAll(['White', 'Color', 'Mixing Solution']),
+    );
+    expect(
+      formatSuppliedCategoriesSummary(
+        partialPolicy.suppliedCategories,
+        partialPolicy.suppliedSubcategories,
+      ),
+      'Ink (Black / Liner, Greywash), Gloves',
+    );
   });
 
   testWidgets('shop admin sees FAB, category filter, and edit/delete dialogs', (
@@ -410,9 +448,68 @@ void main() {
     expect(find.text('Enter a valid https:// URL'), findsOneWidget);
   });
 
+  testWidgets(
+    'contractor sees covered subcategories and taps uncovered subcat chip',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final actions = _FakePolicyActions(
+        const InventorySupplyPolicyState(
+          orgId: 'booth-1',
+          orgType: 'contractor',
+          canEdit: true,
+          mode: InventorySupplyMode.none,
+          suppliedCategories: [],
+          parentPolicy: ParentInventorySupplyPolicy(
+            parentName: 'Ink & Steel',
+            mode: InventorySupplyMode.partial,
+            suppliedCategories: ['Ink', 'Gloves'],
+            suppliedSubcategories: {
+              'Ink': ['Black / Liner'],
+            },
+          ),
+        ),
+      );
+      await _pumpHub(
+        tester,
+        _makeUser(role: UserRole.admin, orgId: 'booth-1'),
+        policyActions: actions,
+      );
+
+      final banner = find.byKey(const ValueKey('host-supply-policy-banner'));
+      expect(
+        find.descendant(of: banner, matching: find.text('Ink (Black / Liner)')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: banner, matching: find.text('Gloves')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('track-uncovered-Ink-Color')));
+      await tester.pumpAndSettle();
+      expect(find.byType(InventoryFormPage), findsOneWidget);
+      final inkChip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('inventory-form-cat-Ink')),
+      );
+      expect(inkChip.selected, isTrue);
+      final colorSubChip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('inventory-form-subcat-Color')),
+      );
+      expect(colorSubChip.selected, isTrue);
+    },
+  );
+
   testWidgets('shop admin saves partial supply policy with categories', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(1280, 1400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     final actions = _FakePolicyActions(
       const InventorySupplyPolicyState(
         orgId: 'shop-a',
@@ -434,11 +531,24 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('supply-cat-Ink')));
     await tester.tap(find.byKey(const ValueKey('supply-cat-Needles')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('supply-subcat-Ink-Black / Liner')),
+    );
+    await tester.tap(find.byKey(const ValueKey('supply-subcat-Ink-Greywash')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('supply-policy-save')));
     await tester.pumpAndSettle();
 
     expect(actions.lastSave?.mode, InventorySupplyMode.partial);
     expect(actions.lastSave?.cats, containsAll(['Ink', 'Needles']));
+    expect(actions.lastSave?.subcats, {
+      'Ink': ['Black / Liner', 'Greywash'],
+    });
+    expect(
+      find.text('Supplies: Ink (Black / Liner, Greywash), Needles'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('artist has read-only inventory hub without write controls', (

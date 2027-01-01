@@ -371,25 +371,103 @@ class HostSharedSupplyItem {
   }
 }
 
+/// Parses `supplied_subcategories` JSON object into a clean map of
+/// category -> non-empty list of subcategory names.
+Map<String, List<String>> parseSuppliedSubcategories(dynamic raw) {
+  if (raw is! Map) return const {};
+  final result = <String, List<String>>{};
+  for (final entry in raw.entries) {
+    final key = entry.key.toString().trim();
+    if (key.isEmpty || entry.value is! List) continue;
+    final subs = (entry.value as List)
+        .whereType<String>()
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (subs.isNotEmpty) {
+      result[key] = subs;
+    }
+  }
+  return result;
+}
+
+/// Formats supplied categories for compact policy summaries (e.g.
+/// `Ink (Black / Liner, Greywash), Gloves`).
+String formatSuppliedCategoriesSummary(
+  List<String> categories,
+  Map<String, List<String>> subcategories,
+) {
+  return categories.map((cat) {
+    final lower = cat.trim().toLowerCase();
+    List<String>? restricted;
+    for (final entry in subcategories.entries) {
+      if (entry.key.trim().toLowerCase() == lower && entry.value.isNotEmpty) {
+        restricted = entry.value;
+        break;
+      }
+    }
+    return restricted == null ? cat : '$cat (${restricted.join(', ')})';
+  }).join(', ');
+}
+
 /// Parent shop supply summary exposed safely to linked contractors/sub-shops.
 class ParentInventorySupplyPolicy {
   const ParentInventorySupplyPolicy({
     required this.parentName,
     required this.mode,
     required this.suppliedCategories,
+    this.suppliedSubcategories = const {},
     this.notes,
   });
 
   final String parentName;
   final InventorySupplyMode mode;
   final List<String> suppliedCategories;
+  final Map<String, List<String>> suppliedSubcategories;
   final String? notes;
+
+  /// Returns the restricted subcategory list for [category], or null if all
+  /// subcategories in [category] are supplied (or category isn't restricted).
+  List<String>? restrictedSubcategoriesFor(String category) {
+    final lower = category.trim().toLowerCase();
+    for (final entry in suppliedSubcategories.entries) {
+      if (entry.key.trim().toLowerCase() == lower && entry.value.isNotEmpty) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
 
   bool coversCategory(String category) {
     if (mode == InventorySupplyMode.full) return true;
     if (mode == InventorySupplyMode.none) return false;
     final lower = category.trim().toLowerCase();
     return suppliedCategories.any((c) => c.trim().toLowerCase() == lower);
+  }
+
+  bool coversItem(String category, String? subcategory) {
+    if (!coversCategory(category)) return false;
+    if (mode != InventorySupplyMode.partial) return true;
+    final restricted = restrictedSubcategoriesFor(category);
+    if (restricted == null) return true;
+    final sub = (subcategory ?? '').trim().toLowerCase();
+    if (sub.isEmpty) return false;
+    return restricted.any((s) => s.trim().toLowerCase() == sub);
+  }
+
+  /// Preset subcategories inside a covered category that are NOT supplied.
+  List<String> uncoveredSubcategoriesFor(String category) {
+    if (mode != InventorySupplyMode.partial || !coversCategory(category)) {
+      return const [];
+    }
+    final restricted = restrictedSubcategoriesFor(category);
+    if (restricted == null) return const [];
+    final allowed = restricted.map((s) => s.trim().toLowerCase()).toSet();
+    return categorySpecFor(category).subcategories
+        .where((s) => !allowed.contains(s.trim().toLowerCase()))
+        .toList();
   }
 
   factory ParentInventorySupplyPolicy.fromJson(Map<String, dynamic> json) {
@@ -404,6 +482,9 @@ class ParentInventorySupplyPolicy {
                 .where((c) => c.trim().isNotEmpty)
                 .toList()
           : const [],
+      suppliedSubcategories: parseSuppliedSubcategories(
+        json['supplied_subcategories'],
+      ),
       notes: rawNotes != null && rawNotes.trim().isNotEmpty
           ? rawNotes.trim()
           : null,
@@ -419,6 +500,7 @@ class InventorySupplyPolicyState {
     required this.canEdit,
     required this.mode,
     required this.suppliedCategories,
+    this.suppliedSubcategories = const {},
     this.notes,
     this.parentPolicy,
   });
@@ -428,6 +510,7 @@ class InventorySupplyPolicyState {
   final bool canEdit;
   final InventorySupplyMode mode;
   final List<String> suppliedCategories;
+  final Map<String, List<String>> suppliedSubcategories;
   final String? notes;
   final ParentInventorySupplyPolicy? parentPolicy;
 
@@ -448,6 +531,9 @@ class InventorySupplyPolicyState {
                 .where((c) => c.trim().isNotEmpty)
                 .toList()
           : const [],
+      suppliedSubcategories: parseSuppliedSubcategories(
+        json['supplied_subcategories'],
+      ),
       notes: rawNotes != null && rawNotes.trim().isNotEmpty
           ? rawNotes.trim()
           : null,

@@ -8,14 +8,14 @@ import '../../domain/inventory_categories.dart';
 
 /// Displays the host shop's supply policy to contractors/sub-shops and lets
 /// shop admins declare whether the shop supplies full inventory, selected
-/// categories (Ink, Needles, Gloves, ...), or contractor brings own supplies.
+/// categories and subcategories (e.g. Ink -> Black / Liner only), or none.
 class InventorySupplyPolicyCard extends ConsumerStatefulWidget {
   const InventorySupplyPolicyCard({
     super.key,
-    this.onAddUncoveredCategory,
+    this.onAddUncoveredItem,
   });
 
-  final ValueChanged<String>? onAddUncoveredCategory;
+  final void Function(String category, String? subcategory)? onAddUncoveredItem;
 
   @override
   ConsumerState<InventorySupplyPolicyCard> createState() =>
@@ -27,6 +27,7 @@ class _InventorySupplyPolicyCardState
   final _notesCtrl = TextEditingController();
   InventorySupplyMode _mode = InventorySupplyMode.none;
   Set<String> _categories = {};
+  final Map<String, Set<String>> _subcategories = {};
   String? _hydratedKey;
   bool _saving = false;
   bool _expanded = false;
@@ -38,14 +39,48 @@ class _InventorySupplyPolicyCardState
   }
 
   void _hydrate(InventorySupplyPolicyState state) {
+    final subParts = state.suppliedSubcategories.entries.map((e) {
+      final joined = e.value.join(',');
+      return '${e.key}=[$joined]';
+    }).toList()..sort();
+    final catJoined = state.suppliedCategories.join(',');
+    final subJoined = subParts.join(';');
     final key =
         '${state.orgId}|${state.mode.dbValue}|'
-        '${state.suppliedCategories.join(',')}|${state.notes ?? ''}';
+        '$catJoined|$subJoined|${state.notes ?? ''}';
     if (_hydratedKey == key) return;
     _hydratedKey = key;
     _mode = state.mode;
     _categories = state.suppliedCategories.toSet();
+    _subcategories
+      ..clear()
+      ..addEntries(
+        state.suppliedSubcategories.entries
+            .where((e) => e.value.isNotEmpty)
+            .map((e) => MapEntry(e.key, e.value.toSet())),
+      );
     _notesCtrl.text = state.notes ?? '';
+  }
+
+  Map<String, List<String>> _subcategoriesPayload() {
+    final payload = <String, List<String>>{};
+    for (final cat in _categories) {
+      final subs = _subcategories[cat];
+      if (subs != null && subs.isNotEmpty) {
+        payload[cat] = subs.toList()..sort();
+      }
+    }
+    return payload;
+  }
+
+  List<String> _subcategoryOptionsFor(String category) {
+    final presets = categorySpecFor(category).subcategories;
+    final saved = _subcategories[category] ?? const <String>{};
+    final lowerPresets = presets.map((s) => s.toLowerCase()).toSet();
+    final extras =
+        saved.where((s) => !lowerPresets.contains(s.toLowerCase())).toList()
+          ..sort();
+    return [...presets, ...extras];
   }
 
   Future<void> _save() async {
@@ -57,6 +92,9 @@ class _InventorySupplyPolicyCardState
             suppliedCategories: _mode == InventorySupplyMode.partial
                 ? _categories.toList()
                 : const [],
+            suppliedSubcategories: _mode == InventorySupplyMode.partial
+                ? _subcategoriesPayload()
+                : const {},
             notes: _notesCtrl.text,
           );
       if (!mounted) return;
@@ -110,12 +148,30 @@ class _InventorySupplyPolicyCardState
     );
   }
 
+  String _coveredChipLabel(
+    String category,
+    Map<String, List<String>> subcategories,
+  ) {
+    final lower = category.trim().toLowerCase();
+    for (final entry in subcategories.entries) {
+      if (entry.key.trim().toLowerCase() == lower && entry.value.isNotEmpty) {
+        return '$category (${entry.value.join(', ')})';
+      }
+    }
+    return category;
+  }
+
   Widget _buildParentBanner(ParentInventorySupplyPolicy policy) {
-    final uncovered = policy.mode == InventorySupplyMode.partial
+    final uncoveredCats = policy.mode == InventorySupplyMode.partial
         ? kInventoryCategories
             .where((c) => c != 'Other' && !policy.coversCategory(c))
             .toList()
         : const <String>[];
+    final uncoveredSubs = <(String, String)>[
+      if (policy.mode == InventorySupplyMode.partial)
+        for (final cat in policy.suppliedCategories)
+          for (final sub in policy.uncoveredSubcategoriesFor(cat)) (cat, sub),
+    ];
 
     return NeonPlate(
       key: const ValueKey('host-supply-policy-banner'),
@@ -164,15 +220,18 @@ class _InventorySupplyPolicyCardState
                 for (final cat in policy.suppliedCategories)
                   Chip(
                     visualDensity: VisualDensity.compact,
-                    label: Text(cat, style: const TextStyle(fontSize: 11)),
+                    label: Text(
+                      _coveredChipLabel(cat, policy.suppliedSubcategories),
+                      style: const TextStyle(fontSize: 11),
+                    ),
                     backgroundColor: InfernalColors.surfaceElevated,
                     side: const BorderSide(color: InfernalColors.border),
                   ),
               ],
             ),
           ],
-          if (uncovered.isNotEmpty &&
-              widget.onAddUncoveredCategory != null) ...[
+          if ((uncoveredCats.isNotEmpty || uncoveredSubs.isNotEmpty) &&
+              widget.onAddUncoveredItem != null) ...[
             const SizedBox(height: InfernalSpacing.xs),
             const Text(
               'Not provided — tap to track in My Supplies:',
@@ -186,7 +245,7 @@ class _InventorySupplyPolicyCardState
               spacing: 6,
               runSpacing: 4,
               children: [
-                for (final cat in uncovered)
+                for (final cat in uncoveredCats)
                   ActionChip(
                     key: ValueKey('track-uncovered-$cat'),
                     visualDensity: VisualDensity.compact,
@@ -196,12 +255,27 @@ class _InventorySupplyPolicyCardState
                     side: BorderSide(
                       color: InfernalColors.gold.withValues(alpha: 0.45),
                     ),
-                    onPressed: () => widget.onAddUncoveredCategory!(cat),
+                    onPressed: () => widget.onAddUncoveredItem!(cat, null),
+                  ),
+                for (final (cat, sub) in uncoveredSubs)
+                  ActionChip(
+                    key: ValueKey('track-uncovered-$cat-$sub'),
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.add, size: 14),
+                    label: Text(
+                      '$cat: $sub',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    backgroundColor: InfernalColors.surface,
+                    side: BorderSide(
+                      color: InfernalColors.gold.withValues(alpha: 0.45),
+                    ),
+                    onPressed: () => widget.onAddUncoveredItem!(cat, sub),
                   ),
               ],
             ),
           ] else if (policy.mode == InventorySupplyMode.none &&
-              widget.onAddUncoveredCategory != null) ...[
+              widget.onAddUncoveredItem != null) ...[
             const SizedBox(height: InfernalSpacing.xs),
             ActionChip(
               key: const ValueKey('track-uncovered-default'),
@@ -216,7 +290,7 @@ class _InventorySupplyPolicyCardState
                 color: InfernalColors.gold.withValues(alpha: 0.45),
               ),
               onPressed: () =>
-                  widget.onAddUncoveredCategory!(kInventoryCategories.first),
+                  widget.onAddUncoveredItem!(kInventoryCategories.first, null),
             ),
           ],
           if (policy.notes != null) ...[
@@ -282,7 +356,10 @@ class _InventorySupplyPolicyCardState
                 for (final cat in state.suppliedCategories)
                   Chip(
                     visualDensity: VisualDensity.compact,
-                    label: Text(cat, style: const TextStyle(fontSize: 11)),
+                    label: Text(
+                      _coveredChipLabel(cat, state.suppliedSubcategories),
+                      style: const TextStyle(fontSize: 11),
+                    ),
                     backgroundColor: InfernalColors.surfaceElevated,
                     side: const BorderSide(color: InfernalColors.border),
                   ),
@@ -304,7 +381,121 @@ class _InventorySupplyPolicyCardState
     );
   }
 
+  Widget _buildSubcategoryPickers() {
+    final catsWithSubcats = [
+      for (final cat in kInventoryCategories)
+        if (_categories.contains(cat) &&
+            _subcategoryOptionsFor(cat).isNotEmpty)
+          cat,
+    ];
+    if (catsWithSubcats.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: InfernalSpacing.sm),
+        const Text(
+          'Optional: narrow which subcategories the shop supplies '
+          '(leave on All to cover the whole category)',
+          style: TextStyle(color: InfernalColors.textSecondary, fontSize: 11),
+        ),
+        const SizedBox(height: 6),
+        for (final cat in catsWithSubcats) _buildCategorySubcatRow(cat),
+      ],
+    );
+  }
+
+  Widget _buildCategorySubcatRow(String cat) {
+    final options = _subcategoryOptionsFor(cat);
+    final selected = _subcategories[cat] ?? const <String>{};
+    final allSelected = selected.isEmpty;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(InfernalSpacing.sm),
+      decoration: BoxDecoration(
+        color: InfernalColors.surface,
+        borderRadius: BorderRadius.circular(InfernalRadius.sm),
+        border: Border.all(color: InfernalColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                cat,
+                style: const TextStyle(
+                  color: InfernalColors.textPrimary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                allSelected
+                    ? 'All $cat supplied'
+                    : '${selected.length} of ${options.length} supplied',
+                style: TextStyle(
+                  color: allSelected
+                      ? InfernalColors.textMuted
+                      : InfernalColors.gold,
+                  fontSize: 10,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              FilterChip(
+                key: ValueKey('supply-subcat-$cat-ALL'),
+                visualDensity: VisualDensity.compact,
+                label: const Text('All', style: TextStyle(fontSize: 10)),
+                selected: allSelected,
+                onSelected: _saving
+                    ? null
+                    : (_) => setState(() => _subcategories.remove(cat)),
+              ),
+              for (final sub in options)
+                FilterChip(
+                  key: ValueKey('supply-subcat-$cat-$sub'),
+                  visualDensity: VisualDensity.compact,
+                  label: Text(sub, style: const TextStyle(fontSize: 10)),
+                  selected: selected.contains(sub),
+                  onSelected: _saving
+                      ? null
+                      : (checked) => setState(() {
+                            final set = _subcategories.putIfAbsent(
+                              cat,
+                              () => <String>{},
+                            );
+                            if (checked) {
+                              set.add(sub);
+                            } else {
+                              set.remove(sub);
+                              if (set.isEmpty) {
+                                _subcategories.remove(cat);
+                              }
+                            }
+                          }),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildShopEditor(InventorySupplyPolicyState state) {
+    final summaryText =
+        state.mode == InventorySupplyMode.partial &&
+            state.suppliedCategories.isNotEmpty
+        ? 'Supplies: ${formatSuppliedCategoriesSummary(state.suppliedCategories, state.suppliedSubcategories)}'
+        : state.mode.description;
+
     return NeonPlate(
       key: const ValueKey('shop-supply-policy-editor'),
       color: InfernalColors.gold,
@@ -353,10 +544,7 @@ class _InventorySupplyPolicyCardState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      state.mode == InventorySupplyMode.partial &&
-                              state.suppliedCategories.isNotEmpty
-                          ? 'Supplies: ${state.suppliedCategories.join(', ')}'
-                          : state.mode.description,
+                      summaryText,
                       style: const TextStyle(
                         color: InfernalColors.textMuted,
                         fontSize: 11,
@@ -413,11 +601,13 @@ class _InventorySupplyPolicyCardState
                                   _categories.add(cat);
                                 } else {
                                   _categories.remove(cat);
+                                  _subcategories.remove(cat);
                                 }
                               }),
                     ),
                 ],
               ),
+              _buildSubcategoryPickers(),
             ],
             const SizedBox(height: InfernalSpacing.sm),
             TextField(
@@ -431,7 +621,8 @@ class _InventorySupplyPolicyCardState
               ),
               decoration: const InputDecoration(
                 labelText: 'Supply notes for contractors (optional)',
-                hintText: 'e.g. Black ink & gloves in back cabinet; bring needles.',
+                hintText:
+                    'e.g. Black ink & gloves in back cabinet; bring color ink.',
                 labelStyle: TextStyle(fontSize: 12),
               ),
             ),
