@@ -48,14 +48,18 @@ class ToolsHubPage extends ConsumerWidget {
           final cards = [
             _ToolCard(
               title: 'Pain Estimator',
-              subtitle: 'Foresee your suffering',
+              subtitle: useInfernal == kLabelModeInfernal
+                  ? 'Foresee your suffering'
+                  : 'Estimate comfort by placement',
               icon: Icons.personal_injury,
               color: InfernalColors.blood,
               onTap: () => context.go('${AppRoutes.tools}/pain'),
             ),
             _ToolCard(
               title: 'Flash Roulette',
-              subtitle: 'Fate chooses the ink',
+              subtitle: useInfernal == kLabelModeInfernal
+                  ? 'Fate chooses the ink'
+                  : 'Pick a random flash idea',
               icon: Icons.casino,
               color: InfernalColors.gold,
               onTap: () => context.go('${AppRoutes.tools}/roulette'),

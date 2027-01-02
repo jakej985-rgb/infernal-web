@@ -12,6 +12,7 @@ import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/domain/appointment.dart' as domain;
 import '../../../shared/domain/enums.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 
 class AppointmentDetailsPage extends ConsumerWidget {
@@ -315,7 +316,7 @@ class AppointmentDetailsPage extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) => Center(child: Text('Error: $e')),
+        error: (e, s) => Center(child: Text('Error: ${friendlyErrorMessage(e)}')),
       ),
     );
   }
@@ -417,7 +418,7 @@ class AppointmentDetailsPage extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error updating status: $e')),
+          SnackBar(content: Text('Could not update status: ${friendlyErrorMessage(e)}')),
         );
       }
     }

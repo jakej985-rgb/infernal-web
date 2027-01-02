@@ -14,6 +14,7 @@ import '../data/quotes_provider.dart';
 import 'controllers/quote_controller.dart';
 import '../../../../shared/presentation/labels/infernal_labels.dart';
 import '../../appointments/presentation/widgets/client_selection_modal.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 enum QuotePricingMode { tattooHourly, piercing, flatRate }
 
@@ -458,7 +459,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      ).showSnackBar(SnackBar(content: Text('Error: ${friendlyErrorMessage(e)}')));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

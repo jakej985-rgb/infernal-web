@@ -10,6 +10,7 @@ import '../../../shared/core/services/integration_service.dart';
 import '../../../shared/presentation/widgets/external_sync_menu_button.dart';
 import '../../../shared/presentation/widgets/google_contacts_modal.dart';
 import '../../../app/router.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class ClientsListPage extends ConsumerWidget {
   const ClientsListPage({super.key});
@@ -56,7 +57,7 @@ class ClientsListPage extends ConsumerWidget {
               ScaffoldMessenger.of(ctx).showSnackBar(
                 SnackBar(
                   backgroundColor: InfernalColors.error,
-                  content: Text('Sync failed: $e'),
+                  content: Text('Sync failed: ${friendlyErrorMessage(e)}'),
                 ),
               );
             }
@@ -219,7 +220,7 @@ class ClientsListPage extends ConsumerWidget {
               loading: () => const Center(child: CircularProgressIndicator()),
               error: (e, s) => Center(
                 child: Text(
-                  'Error: $e',
+                  'Error: ${friendlyErrorMessage(e)}',
                   style: const TextStyle(color: InfernalColors.error),
                 ),
               ),

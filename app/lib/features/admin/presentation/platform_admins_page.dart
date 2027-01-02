@@ -7,6 +7,7 @@ import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../../auth/domain/password_policy.dart';
 import '../data/user_management_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 /// App-wide platform admin team. Visible to platform admins (role su) only.
 class PlatformAdminsPage extends ConsumerWidget {
@@ -123,7 +124,7 @@ class PlatformAdminsPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, s) => Center(
           child: Text(
-            'Error: $e',
+            'Error: ${friendlyErrorMessage(e)}',
             style: const TextStyle(color: InfernalColors.error),
           ),
         ),

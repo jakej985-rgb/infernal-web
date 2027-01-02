@@ -7,6 +7,7 @@ import '../../../../shared/data/infernal_labels_provider.dart';
 import '../../../../shared/data/org_labels_provider.dart';
 import '../../../../shared/data/org_provider.dart';
 import '../../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../../shared/util/error_message_helper.dart';
 
 /// Inline terminology selector and optional custom label editor for desktop.
 class StudioTerminologyPanel extends ConsumerWidget {
@@ -196,7 +197,7 @@ class _CustomLabelsFormState extends ConsumerState<_CustomLabelsForm> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: InfernalColors.error,
-          content: Text('Error: $e'),
+          content: Text('Error: ${friendlyErrorMessage(e)}'),
         ),
       );
     } finally {

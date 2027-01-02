@@ -8,6 +8,7 @@ import '../../../shared/util/byte_size_format.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import '../../media/data/portfolio_storage_service.dart';
 import '../../media/domain/portfolio_models.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 /// Settings panel for connecting multiple external-only portfolio providers
 /// simultaneously (BYO S3/R2, Google Drive, Microsoft OneDrive) and viewing
@@ -71,7 +72,7 @@ class _PortfolioStorageSectionState
           );
       _snack('S3 connection verified: $label');
     } catch (e) {
-      _snack('S3 check failed: $e', error: true);
+      _snack('S3 check failed: ${friendlyErrorMessage(e)}', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -115,7 +116,7 @@ class _PortfolioStorageSectionState
       ref.invalidate(portfolioStatusProvider);
       _snack('External storage usage refreshed.');
     } catch (e) {
-      _snack('Storage refresh failed: $e', error: true);
+      _snack('Storage refresh failed: ${friendlyErrorMessage(e)}', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -145,7 +146,7 @@ class _PortfolioStorageSectionState
       ref.invalidate(portfolioStatusProvider);
       _snack('Connection verified: $label');
     } catch (e) {
-      _snack('Connection test failed: $e', error: true);
+      _snack('Connection test failed: ${friendlyErrorMessage(e)}', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -195,7 +196,7 @@ class _PortfolioStorageSectionState
       ref.invalidate(portfolioStatusProvider);
       _snack('Disconnected ${conn.displayLabel}.');
     } catch (e) {
-      _snack('Disconnect failed: $e', error: true);
+      _snack('Disconnect failed: ${friendlyErrorMessage(e)}', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }

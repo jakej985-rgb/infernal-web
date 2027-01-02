@@ -6,6 +6,7 @@ import '../../auth/domain/password_policy.dart';
 import '../data/user_management_provider.dart';
 import '../../../../shared/domain/user.dart';
 import '../../../../shared/domain/enums.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class UserFormPage extends ConsumerStatefulWidget {
   final String? userId;
@@ -116,7 +117,7 @@ class _UserFormPageState extends ConsumerState<UserFormPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Error: $e'),
+            content: Text('Error: ${friendlyErrorMessage(e)}'),
             backgroundColor: InfernalColors.error,
           ),
         );

@@ -9,6 +9,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/client.dart';
 import '../data/clients_provider.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class ClientFormPage extends ConsumerStatefulWidget {
   final String? clientId;
@@ -78,7 +79,7 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
         },
         loading: () =>
             const Scaffold(body: Center(child: CircularProgressIndicator())),
-        error: (e, st) => Scaffold(body: Center(child: Text("Error: $e"))),
+        error: (e, st) => Scaffold(body: Center(child: Text('Error: ${friendlyErrorMessage(e)}'))),
       );
     } else {
       return _buildScaffold(context);
@@ -378,7 +379,7 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text("Error: $e"),
+            content: Text('Error: ${friendlyErrorMessage(e)}'),
             backgroundColor: InfernalColors.error,
           ),
         );

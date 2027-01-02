@@ -8,6 +8,7 @@ import '../../../app/router.dart';
 import '../../../app/theme/tokens.dart';
 import '../data/spots_provider.dart';
 import '../domain/spot_models.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 /// Displays incoming public inquiries submitted on `/s/:slug` for shop staff.
 class SpotInquiriesSection extends ConsumerWidget {
@@ -41,7 +42,7 @@ class SpotInquiriesSection extends ConsumerWidget {
       if (!context.mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      ).showSnackBar(SnackBar(content: Text('Error: ${friendlyErrorMessage(e)}')));
     }
   }
 

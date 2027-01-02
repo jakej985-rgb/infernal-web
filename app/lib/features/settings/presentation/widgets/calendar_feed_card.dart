@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../../../../app/theme/tokens.dart';
 import '../../../../shared/core/services/calendar_feed_service.dart';
 import '../../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../../shared/util/error_message_helper.dart';
 
 /// Card allowing studio admins to generate, copy, rotate, or revoke a private
 /// RFC 5545 `.ics` subscription feed URL for Apple, Outlook, or Google Calendar.
@@ -36,7 +37,7 @@ class _CalendarFeedCardState extends ConsumerState<CalendarFeedCard> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ).showSnackBar(SnackBar(content: Text('Failed: ${friendlyErrorMessage(e)}')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -79,7 +80,7 @@ class _CalendarFeedCardState extends ConsumerState<CalendarFeedCard> {
       if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text('Failed: $e')));
+      ).showSnackBar(SnackBar(content: Text('Failed: ${friendlyErrorMessage(e)}')));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
