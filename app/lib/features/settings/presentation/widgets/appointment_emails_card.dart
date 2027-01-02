@@ -124,7 +124,7 @@ class _AppointmentEmailsCardState extends ConsumerState<AppointmentEmailsCard> {
               style: TextStyle(color: InfernalColors.textPrimary, fontSize: 13),
             ),
             subtitle: const Text(
-              'Email clients with a valid address when a future appointment is booked.',
+              'Email clients when a future appointment is booked, rescheduled, or cancelled.',
               style: TextStyle(color: InfernalColors.textMuted, fontSize: 11),
             ),
             value: config.appointmentConfirmationsEnabled,

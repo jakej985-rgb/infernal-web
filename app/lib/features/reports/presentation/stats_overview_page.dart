@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
 import '../data/stats_provider.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class StatsOverviewPage extends ConsumerWidget {
   const StatsOverviewPage({super.key});
@@ -43,7 +44,7 @@ class StatsOverviewPage extends ConsumerWidget {
       body: statsAsync.when(
         data: (stats) => _buildBody(context, stats),
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) => Center(child: Text('Error: $e')),
+        error: (e, s) => Center(child: Text('Error: ${friendlyErrorMessage(e)}')),
       ),
     );
   }

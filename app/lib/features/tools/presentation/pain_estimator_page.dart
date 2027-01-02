@@ -32,15 +32,14 @@ class _PainEstimatorPageState extends State<PainEstimatorPage> {
     PainZone(
       name: 'Skull',
       level: 7,
-      description:
-          'Thin skin over bone. Vibrations will echo through your very soul.',
+      description: 'Thin skin over bone. Strong vibrations and sharp pressure.',
       position: Offset(0.42, 0.02),
       size: Size(0.16, 0.08),
     ),
     PainZone(
       name: 'Inner Arm',
       level: 6,
-      description: 'Tender flesh. A sharp, burning sensation that lingers.',
+      description: 'Tender skin with noticeable stinging during line work.',
       position: Offset(0.25, 0.25),
       size: Size(0.1, 0.2),
     ),
@@ -48,21 +47,21 @@ class _PainEstimatorPageState extends State<PainEstimatorPage> {
       name: 'Ribs',
       level: 9,
       description:
-          'The cage of life. Every breath becomes a ritual of endurance.',
+          'Thin skin directly over bone. Breathing movement adds intensity.',
       position: Offset(0.38, 0.2),
       size: Size(0.24, 0.15),
     ),
     PainZone(
       name: 'Stomach',
       level: 8,
-      description: 'Soft and deep. A primal discomfort that reaches the core.',
+      description: 'Soft tissue with deep sensitivity across longer sessions.',
       position: Offset(0.4, 0.35),
       size: Size(0.2, 0.12),
     ),
     PainZone(
       name: 'Knees',
       level: 8,
-      description: 'Joint of the pilgrim. Sharp, stinging pain on the bone.',
+      description: 'Sensitive joint area with sharp discomfort over the bone.',
       position: Offset(0.38, 0.65),
       size: Size(0.24, 0.05),
     ),
@@ -70,7 +69,7 @@ class _PainEstimatorPageState extends State<PainEstimatorPage> {
       name: 'Feet',
       level: 9,
       description:
-          'The foundation. Nerve endings scream at every touch of the needle.',
+          'Dense nerve endings over thin skin make this one of the toughest spots.',
       position: Offset(0.4, 0.9),
       size: Size(0.2, 0.08),
     ),
@@ -265,7 +264,7 @@ class _PainEstimatorPageState extends State<PainEstimatorPage> {
                     borderRadius: BorderRadius.circular(InfernalRadius.sm),
                   ),
                   child: Text(
-                    'ESTIMATED COST: ${_selectedZone!.level}/10 RITUAL INTENSITY',
+                    'PAIN LEVEL: ${_selectedZone!.level}/10',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: _selectedZone!.level > 7

@@ -14,6 +14,7 @@ import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_helper.dart';
 import '../data/platform_admin_providers.dart';
 import '../domain/shop_invite.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 /// Builds the direct claim URL. The app router serves this path after a
 /// reload, while [handleHashRedirect] keeps legacy hash links working.
@@ -225,7 +226,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Approval failed: $e'),
+            content: Text('Approval failed: ${friendlyErrorMessage(e)}'),
             backgroundColor: InfernalColors.error,
           ),
         );
@@ -248,7 +249,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Rejection failed: $e'),
+            content: Text('Rejection failed: ${friendlyErrorMessage(e)}'),
             backgroundColor: InfernalColors.error,
           ),
         );
@@ -373,14 +374,14 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
   }) async {
     final claimLink = _claimLink(id, token);
 
-    final subject = 'Infernal Ink & Steel - Sanctuary Setup Invitation: $shopName';
+    final subject = 'Infernal Ink & Steel - Studio Setup Invitation: $shopName';
     final body = 'Greetings,\n\n'
-        'Your sanctuary request for $shopName has been approved!\n\n'
-        'Please click the link below to finalize your registration and set up your database password:\n'
+        'Your studio request for $shopName has been approved!\n\n'
+        'Please click the link below to finalize your registration and set up your account password:\n'
         '$claimLink\n\n'
-        'If you did not request this sanctuary setup, please ignore this communication.\n\n'
+        'If you did not request this studio setup, please ignore this email.\n\n'
         'Regards,\n'
-        'Arch-Admin';
+        'Ink & Steel Support';
 
     var sentBySmtp = false;
     String? sendError;
@@ -485,7 +486,7 @@ class _AdminRequestsPageState extends ConsumerState<AdminRequestsPage> {
             return const Center(child: CircularProgressIndicator(color: InfernalColors.arcane));
           }
           if (snapshot.hasError) {
-            return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: InfernalColors.error)));
+            return Center(child: Text('Error: ${friendlyErrorMessage(snapshot.error!)}', style: const TextStyle(color: InfernalColors.error)));
           }
 
           // Claimed requests leave the review list. The new shop is already

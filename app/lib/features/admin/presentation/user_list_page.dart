@@ -7,6 +7,7 @@ import '../data/user_management_provider.dart';
 import '../../../../shared/domain/enums.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class UserListPage extends ConsumerWidget {
   const UserListPage({super.key});
@@ -112,7 +113,7 @@ class UserListPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, s) => Center(
           child: Text(
-            'Error: $e',
+            'Error: ${friendlyErrorMessage(e)}',
             style: const TextStyle(color: InfernalColors.error),
           ),
         ),

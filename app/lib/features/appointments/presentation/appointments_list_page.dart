@@ -15,6 +15,7 @@ import '../data/appointments_provider.dart';
 import 'widgets/appointment_status_chip.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../app/router.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 enum AppointmentsViewMode { list, calendar }
 
@@ -71,7 +72,7 @@ class AppointmentsListPage extends ConsumerWidget {
               ScaffoldMessenger.of(ctx).showSnackBar(
                 SnackBar(
                   backgroundColor: InfernalColors.error,
-                  content: Text('Sync failed: $e'),
+                  content: Text('Sync failed: ${friendlyErrorMessage(e)}'),
                 ),
               );
             }
@@ -145,7 +146,7 @@ class AppointmentsListPage extends ConsumerWidget {
           : allAsync.when(
               data: (data) => _CalendarView(appointments: data),
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, s) => Center(child: Text('Error: $e')),
+              error: (e, s) => Center(child: Text('Error: ${friendlyErrorMessage(e)}')),
             ),
     );
   }
@@ -181,7 +182,7 @@ class _ListView extends ConsumerWidget {
             error: (e, s) => Padding(
               padding: const EdgeInsets.all(InfernalSpacing.md),
               child: Text(
-                'Error: $e',
+                'Error: ${friendlyErrorMessage(e)}',
                 style: const TextStyle(color: InfernalColors.error),
               ),
             ),
@@ -200,7 +201,7 @@ class _ListView extends ConsumerWidget {
             error: (e, s) => Padding(
               padding: const EdgeInsets.all(InfernalSpacing.md),
               child: Text(
-                'Error: $e',
+                'Error: ${friendlyErrorMessage(e)}',
                 style: const TextStyle(color: InfernalColors.error),
               ),
             ),
