@@ -91,70 +91,72 @@ class StatsOverviewPage extends ConsumerWidget {
 
   Widget _buildMetricGrid(ShopOverviewStats stats) {
     final currency = NumberFormat.currency(symbol: '\$');
-    return Column(
-      children: [
-        Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final primaryCols = constraints.maxWidth >= 800 ? 4 : 2;
+        final depositCols = constraints.maxWidth >= 560 ? 2 : 1;
+        return Column(
           children: [
-            Expanded(
-              child: _MetricCard(
-                label: 'REVENUE',
-                value: currency.format(stats.totalRevenue),
-                icon: Icons.payments,
-                color: InfernalColors.gold,
-              ),
+            GridView.count(
+              crossAxisCount: primaryCols,
+              crossAxisSpacing: InfernalSpacing.md,
+              mainAxisSpacing: InfernalSpacing.md,
+              childAspectRatio: primaryCols == 4 ? 1.7 : 1.5,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _MetricCard(
+                  label: 'REVENUE',
+                  value: currency.format(stats.totalRevenue),
+                  icon: Icons.payments,
+                  color: InfernalColors.gold,
+                ),
+                _MetricCard(
+                  label: 'CLIENTS',
+                  value: stats.totalClients.toString(),
+                  icon: Icons.groups,
+                  color: InfernalColors.arcane,
+                ),
+                _MetricCard(
+                  label: 'COMPLETED',
+                  value: stats.completedAppointments.toString(),
+                  icon: Icons.check_circle,
+                  color: Colors.green,
+                ),
+                _MetricCard(
+                  label: 'UPCOMING',
+                  value: stats.upcomingAppointments.toString(),
+                  icon: Icons.event,
+                  color: InfernalColors.ember,
+                ),
+              ],
             ),
-            const SizedBox(width: InfernalSpacing.md),
-            Expanded(
-              child: _MetricCard(
-                label: 'CLIENTS',
-                value: stats.totalClients.toString(),
-                icon: Icons.groups,
-                color: InfernalColors.arcane,
-              ),
-            ),
-            const SizedBox(width: InfernalSpacing.md),
-            Expanded(
-              child: _MetricCard(
-                label: 'COMPLETED',
-                value: stats.completedAppointments.toString(),
-                icon: Icons.check_circle,
-                color: Colors.green,
-              ),
-            ),
-            const SizedBox(width: InfernalSpacing.md),
-            Expanded(
-              child: _MetricCard(
-                label: 'UPCOMING',
-                value: stats.upcomingAppointments.toString(),
-                icon: Icons.event,
-                color: InfernalColors.ember,
-              ),
+            const SizedBox(height: InfernalSpacing.md),
+            GridView.count(
+              crossAxisCount: depositCols,
+              crossAxisSpacing: InfernalSpacing.md,
+              mainAxisSpacing: InfernalSpacing.md,
+              childAspectRatio: depositCols == 2 ? 2.6 : 2.8,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              children: [
+                _MetricCard(
+                  label: 'DEPOSITS COLLECTED',
+                  value: currency.format(stats.depositsCollected),
+                  icon: Icons.account_balance_wallet_outlined,
+                  color: Colors.green,
+                ),
+                _MetricCard(
+                  label: 'PENDING DEPOSITS',
+                  value: currency.format(stats.pendingDeposits),
+                  icon: Icons.hourglass_bottom_outlined,
+                  color: InfernalColors.gold,
+                ),
+              ],
             ),
           ],
-        ),
-        const SizedBox(height: InfernalSpacing.md),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricCard(
-                label: 'DEPOSITS COLLECTED',
-                value: currency.format(stats.depositsCollected),
-                icon: Icons.account_balance_wallet_outlined,
-                color: Colors.green,
-              ),
-            ),
-            const SizedBox(width: InfernalSpacing.md),
-            Expanded(
-              child: _MetricCard(
-                label: 'PENDING DEPOSITS',
-                value: currency.format(stats.pendingDeposits),
-                icon: Icons.hourglass_bottom_outlined,
-                color: InfernalColors.gold,
-              ),
-            ),
-          ],
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -378,25 +380,33 @@ class _MetricCard extends StatelessWidget {
             children: [
               Icon(icon, color: color, size: 16),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: InfernalColors.textMuted,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1,
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: InfernalColors.textMuted,
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Text(
-            value,
-            style: TextStyle(
-              color: color,
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              fontFamily: 'Outfit',
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              value,
+              style: TextStyle(
+                color: color,
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                fontFamily: 'Outfit',
+              ),
             ),
           ),
         ],

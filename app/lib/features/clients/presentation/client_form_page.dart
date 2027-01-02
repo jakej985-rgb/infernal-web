@@ -205,6 +205,14 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
                 "Email",
                 _emailCtrl,
                 keyboardType: TextInputType.emailAddress,
+                validator: (val) {
+                  final cleaned = (val ?? '').trim();
+                  if (cleaned.isEmpty) return null;
+                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(cleaned)) {
+                    return 'Enter a valid email address or leave blank';
+                  }
+                  return null;
+                },
               ),
               const SizedBox(height: InfernalSpacing.md),
               _buildTextField(
@@ -214,6 +222,23 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
               ),
               const SizedBox(height: InfernalSpacing.md),
               _buildTextField("Notes", _notesCtrl, maxLines: 3),
+              const SizedBox(height: InfernalSpacing.xl),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  key: const ValueKey('client-submit-button'),
+                  onPressed: _isSaving ? null : _save,
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check),
+                  label: Text(_isEdit ? 'SAVE CONTACT' : 'ADD CONTACT'),
+                ),
+              ),
+              const SizedBox(height: InfernalSpacing.lg),
             ],
           ),
         ),
@@ -227,15 +252,17 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
     bool required = false,
     TextInputType? keyboardType,
     int maxLines = 1,
+    FormFieldValidator<String>? validator,
   }) {
     return TextFormField(
       controller: ctrl,
       style: const TextStyle(color: InfernalColors.textPrimary),
       keyboardType: keyboardType,
       maxLines: maxLines,
-      validator: required
-          ? (val) => val == null || val.isEmpty ? "Required" : null
-          : null,
+      validator: validator ??
+          (required
+              ? (val) => val == null || val.isEmpty ? "Required" : null
+              : null),
       decoration: _inputDecoration(label),
     );
   }
@@ -262,6 +289,41 @@ class _ClientFormPageState extends ConsumerState<ClientFormPage> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+
+    final trimmedEmail = _emailCtrl.text.trim().toLowerCase();
+    if (!_isEdit && trimmedEmail.isNotEmpty) {
+      final existing = ref.read(allClientsProvider).asData?.value ?? const [];
+      final hasDuplicate = existing.any(
+        (c) => c.email.trim().toLowerCase() == trimmedEmail,
+      );
+      if (hasDuplicate) {
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: InfernalColors.surface,
+            title: const Text(
+              'Duplicate Email Found',
+              style: TextStyle(color: InfernalColors.textPrimary),
+            ),
+            content: Text(
+              'Another contact already uses ${_emailCtrl.text.trim()}. Create this contact anyway?',
+              style: const TextStyle(color: InfernalColors.textSecondary),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Continue Anyway'),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return;
+      }
+    }
 
     setState(() => _isSaving = true);
 

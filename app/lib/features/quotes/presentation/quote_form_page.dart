@@ -378,6 +378,16 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
           ? flatValue
           : (parsedHigh < parsedLow ? parsedLow : parsedHigh);
 
+      if (priceLow <= 0 && priceHigh <= 0) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Enter a price greater than \$0 before saving.'),
+          ),
+        );
+        return;
+      }
+
       final q = Quote(
         id: widget.quoteId == null ? 0 : int.parse(widget.quoteId!),
         clientId: _selectedClient?.id,
@@ -565,7 +575,20 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
             // Base Info
             Row(
               children: [
-                Expanded(child: _buildTextField(_placementCtrl, 'Placement')),
+                Expanded(
+                  child: _buildTextField(
+                    _placementCtrl,
+                    'Placement',
+                    validator: (val) {
+                      if ((val ?? '').trim().isEmpty) {
+                        return isPiercingMode
+                            ? 'Placement required (e.g. Septum, Lobe)'
+                            : 'Placement required';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
                 const SizedBox(width: InfernalSpacing.md),
                 Expanded(child: _buildTextField(_styleCtrl, 'Style')),
               ],
@@ -696,7 +719,12 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
             ),
             const SizedBox(height: InfernalSpacing.md),
             if (isFlatMode) ...[
-              _buildTextField(_flatPriceCtrl, 'Flat Price (\$)', isNumber: true),
+              _buildTextField(
+                _flatPriceCtrl,
+                'Flat Price (\$)',
+                isNumber: true,
+                validator: _validateNonNegativeNumber,
+              ),
               const SizedBox(height: InfernalSpacing.md),
             ],
             if (!isFlatMode) ...[
@@ -707,6 +735,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
                       _hoursLowCtrl,
                       'Hours (Low)',
                       isNumber: true,
+                      validator: _validateNonNegativeNumber,
                     ),
                   ),
                   const SizedBox(width: InfernalSpacing.md),
@@ -715,6 +744,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
                       _hoursHighCtrl,
                       'Hours (High)',
                       isNumber: true,
+                      validator: _validateNonNegativeNumber,
                     ),
                   ),
                 ],
@@ -727,6 +757,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
                       _priceLowCtrl,
                       'Price (Low) \$',
                       isNumber: true,
+                      validator: _validateNonNegativeNumber,
                     ),
                   ),
                   const SizedBox(width: InfernalSpacing.md),
@@ -735,6 +766,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
                       _priceHighCtrl,
                       'Price (High) \$',
                       isNumber: true,
+                      validator: _validateNonNegativeNumber,
                     ),
                   ),
                 ],
@@ -745,14 +777,44 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
               _depositCtrl,
               'Recommended Deposit (\$)',
               isNumber: true,
+              validator: _validateNonNegativeNumber,
             ),
 
             const SizedBox(height: InfernalSpacing.lg),
             _buildTextField(_notesCtrl, 'Notes', maxLines: 3),
+            const SizedBox(height: InfernalSpacing.xl),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const ValueKey('quote-submit-button'),
+                onPressed: _isLoading ? null : _save,
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.check),
+                label: Text(
+                  widget.quoteId == null ? 'CREATE ESTIMATE' : 'SAVE ESTIMATE',
+                ),
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.lg),
           ],
         ),
       ),
     );
+  }
+
+  String? _validateNonNegativeNumber(String? raw) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) return null;
+    final parsed = double.tryParse(trimmed);
+    if (parsed == null || parsed < 0) {
+      return 'Enter 0 or more';
+    }
+    return null;
   }
 
   Widget _buildTextField(
@@ -760,11 +822,13 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
     String label, {
     bool isNumber = false,
     int maxLines = 1,
+    FormFieldValidator<String>? validator,
   }) {
     return TextFormField(
       controller: ctrl,
       keyboardType: isNumber ? TextInputType.number : TextInputType.text,
       maxLines: maxLines,
+      validator: validator,
       style: const TextStyle(color: InfernalColors.textPrimary),
       decoration: InputDecoration(
         labelText: label,
