@@ -4,7 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
+import '../../../shared/domain/communication.dart';
 import '../../../shared/domain/enums.dart';
+import '../../../shared/domain/quote.dart';
+import '../../clients/data/clients_provider.dart';
+import '../../communications/data/communications_provider.dart';
 import '../data/quotes_provider.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
@@ -109,11 +113,13 @@ class QuoteDetailsPage extends ConsumerWidget {
                     const SizedBox(height: InfernalSpacing.md),
                     Row(
                       children: [
-                        _Badge(
-                          icon: Icons.aspect_ratio,
-                          label: '${quote.width}" x ${quote.height}"',
-                        ),
-                        const SizedBox(width: InfernalSpacing.md),
+                        if (quote.width > 0 || quote.height > 0) ...[
+                          _Badge(
+                            icon: Icons.aspect_ratio,
+                            label: '${quote.width}" x ${quote.height}"',
+                          ),
+                          const SizedBox(width: InfernalSpacing.md),
+                        ],
                         _Badge(
                           icon: Icons.calendar_today,
                           label: DateFormat('MM/dd/yy').format(quote.createdAt),
@@ -123,6 +129,10 @@ class QuoteDetailsPage extends ConsumerWidget {
                   ],
                 ),
               ),
+              if (quote.clientId != null) ...[
+                const SizedBox(height: InfernalSpacing.md),
+                _QuoteClientCard(clientId: quote.clientId!, quote: quote),
+              ],
               const SizedBox(height: InfernalSpacing.lg),
 
               // Estimate Box
@@ -163,7 +173,9 @@ class QuoteDetailsPage extends ConsumerWidget {
                     ),
                     const SizedBox(height: InfernalSpacing.sm),
                     Text(
-                      '\$${quote.priceLow.toStringAsFixed(0)} - \$${quote.priceHigh.toStringAsFixed(0)}',
+                      quote.priceLow == quote.priceHigh
+                          ? '\$${quote.priceLow.toStringAsFixed(0)}'
+                          : '\$${quote.priceLow.toStringAsFixed(0)} - \$${quote.priceHigh.toStringAsFixed(0)}',
                       style: const TextStyle(
                         color: InfernalColors.textPrimary,
                         fontSize: 32,
@@ -228,28 +240,30 @@ class QuoteDetailsPage extends ConsumerWidget {
               ),
               const SizedBox(height: InfernalSpacing.lg),
 
-              // Factors Grid
-              const Text(
-                "Complexity Factors",
-                style: TextStyle(
-                  color: InfernalColors.textSecondary,
-                  fontWeight: FontWeight.bold,
+              if (quote.width > 0 || quote.height > 0) ...[
+                // Factors Grid
+                const Text(
+                  "Complexity Factors",
+                  style: TextStyle(
+                    color: InfernalColors.textSecondary,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(height: InfernalSpacing.sm),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                childAspectRatio: 3,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  _Factor('Coverage', quote.coverageLevel),
-                  _Factor('Line Work', quote.lineComplexity),
-                  _Factor('Shading', quote.shadingComplexity),
-                  _Factor('Color', quote.colorComplexity),
-                  _Factor('Difficulty', quote.difficulty),
-                ],
-              ),
+                const SizedBox(height: InfernalSpacing.sm),
+                GridView.count(
+                  crossAxisCount: 2,
+                  shrinkWrap: true,
+                  childAspectRatio: 3,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    _Factor('Coverage', quote.coverageLevel),
+                    _Factor('Line Work', quote.lineComplexity),
+                    _Factor('Shading', quote.shadingComplexity),
+                    _Factor('Color', quote.colorComplexity),
+                    _Factor('Difficulty', quote.difficulty),
+                  ],
+                ),
+              ],
 
               if (quote.notes != null && quote.notes!.isNotEmpty) ...[
                 const SizedBox(height: InfernalSpacing.lg),
@@ -318,6 +332,231 @@ class QuoteDetailsPage extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _QuoteClientCard extends ConsumerWidget {
+  const _QuoteClientCard({required this.clientId, required this.quote});
+
+  final int clientId;
+  final Quote quote;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final clientAsync = ref.watch(clientDetailProvider(clientId));
+    return clientAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (client) {
+        if (client == null) return const SizedBox.shrink();
+        final trimmedEmail = client.email.trim();
+        return Material(
+          color: InfernalColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(InfernalRadius.md),
+            side: const BorderSide(color: InfernalColors.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            key: const ValueKey('quote-client-card'),
+            leading: CircleAvatar(
+              backgroundColor: InfernalColors.arcane.withValues(alpha: 0.2),
+              child: const Icon(Icons.person, color: InfernalColors.arcane),
+            ),
+            title: Text(
+              client.fullName,
+              style: const TextStyle(
+                color: InfernalColors.textPrimary,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            subtitle: Text(
+              trimmedEmail.isEmpty ? 'No email on file' : trimmedEmail,
+              style: const TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 12,
+              ),
+            ),
+            trailing: trimmedEmail.isEmpty
+                ? const Icon(
+                    Icons.chevron_right,
+                    color: InfernalColors.textMuted,
+                  )
+                : OutlinedButton.icon(
+                    key: const ValueKey('quote-email-estimate-button'),
+                    icon: const Icon(Icons.send_outlined, size: 15),
+                    label: const Text('EMAIL ESTIMATE'),
+                    onPressed: () {
+                      final priceLabel = quote.priceLow == quote.priceHigh
+                          ? '\$${quote.priceLow.toStringAsFixed(0)}'
+                          : '\$${quote.priceLow.toStringAsFixed(0)} - \$${quote.priceHigh.toStringAsFixed(0)}';
+                      final summary = [
+                        'Hi ${client.firstName.isEmpty ? client.fullName : client.firstName},',
+                        '',
+                        'Here is your estimate:',
+                        if (quote.placement.trim().isNotEmpty)
+                          'Placement: ${quote.placement.trim()}',
+                        if (quote.style.trim().isNotEmpty)
+                          'Style: ${quote.style.trim()}',
+                        'Estimated Price: $priceLabel',
+                        if (quote.recommendedDeposit > 0)
+                          'Recommended Deposit: \$${quote.recommendedDeposit.toStringAsFixed(0)}',
+                        if ((quote.notes ?? '').trim().isNotEmpty) ...[
+                          '',
+                          quote.notes!.trim(),
+                        ],
+                        '',
+                        'Reply to this email if you would like to book!',
+                      ].join('\n');
+                      showDialog<void>(
+                        context: context,
+                        builder: (_) => _QuoteEstimateEmailDialog(
+                          parentContext: context,
+                          clientId: client.id,
+                          clientName: client.fullName,
+                          clientEmail: trimmedEmail,
+                          initialSubject:
+                              'Estimate: ${quote.placement.trim().isEmpty ? quote.style : quote.placement.trim()}',
+                          initialBody: summary,
+                        ),
+                      );
+                    },
+                  ),
+            onTap: () => context.go('${AppRoutes.clients}/${client.id}'),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _QuoteEstimateEmailDialog extends ConsumerStatefulWidget {
+  const _QuoteEstimateEmailDialog({
+    required this.parentContext,
+    required this.clientId,
+    required this.clientName,
+    required this.clientEmail,
+    required this.initialSubject,
+    required this.initialBody,
+  });
+
+  final BuildContext parentContext;
+  final int clientId;
+  final String clientName;
+  final String clientEmail;
+  final String initialSubject;
+  final String initialBody;
+
+  @override
+  ConsumerState<_QuoteEstimateEmailDialog> createState() =>
+      _QuoteEstimateEmailDialogState();
+}
+
+class _QuoteEstimateEmailDialogState
+    extends ConsumerState<_QuoteEstimateEmailDialog> {
+  final _subjectCtrl = TextEditingController();
+  final _bodyCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _subjectCtrl.text = widget.initialSubject;
+    _bodyCtrl.text = widget.initialBody;
+  }
+
+  @override
+  void dispose() {
+    _subjectCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final body = _bodyCtrl.text.trim();
+    if (body.isEmpty) return;
+    setState(() => _sending = true);
+    final messenger = ScaffoldMessenger.of(widget.parentContext);
+    try {
+      await ref
+          .read(communicationsServiceProvider.notifier)
+          .sendCommunication(
+            CommunicationRitual(
+              id: 0,
+              clientId: widget.clientId,
+              clientName: widget.clientName,
+              type: 'Email',
+              direction: 'OUTBOUND',
+              subject: _subjectCtrl.text.trim(),
+              content: body,
+              sentAt: DateTime.now(),
+              status: 'PENDING',
+            ),
+          );
+      if (!mounted) return;
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Estimate email queued for delivery.')),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _sending = false);
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Could not send estimate: ${friendlyErrorMessage(e)}'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'EMAIL ESTIMATE',
+        style: TextStyle(letterSpacing: 1.5, fontWeight: FontWeight.bold),
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'To: ${widget.clientName} <${widget.clientEmail}>',
+                style: const TextStyle(
+                  color: InfernalColors.textMuted,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: InfernalSpacing.sm),
+              TextField(
+                controller: _subjectCtrl,
+                decoration: const InputDecoration(labelText: 'Subject'),
+              ),
+              const SizedBox(height: InfernalSpacing.sm),
+              TextField(
+                controller: _bodyCtrl,
+                maxLines: 8,
+                decoration: const InputDecoration(labelText: 'Message'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton.icon(
+          onPressed: _sending ? null : _send,
+          icon: const Icon(Icons.send, size: 16),
+          label: Text(_sending ? 'SENDING...' : 'SEND'),
+        ),
+      ],
     );
   }
 }

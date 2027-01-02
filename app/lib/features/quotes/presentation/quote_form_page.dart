@@ -8,17 +8,80 @@ import '../../../../shared/domain/client.dart';
 import '../../../../shared/domain/quote.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../clients/data/clients_provider.dart';
+import '../../settings/data/settings_provider.dart';
 import '../../spots/data/spots_provider.dart';
 import '../data/quotes_provider.dart';
 import 'controllers/quote_controller.dart';
 import '../../../../shared/presentation/labels/infernal_labels.dart';
 import '../../appointments/presentation/widgets/client_selection_modal.dart';
 
+enum QuotePricingMode { tattooHourly, piercing, flatRate }
+
+QuotePricingMode detectQuotePricingMode(Quote quote) {
+  if (quote.width <= 0 && quote.height <= 0) {
+    if (quote.style.toLowerCase().contains('pierc')) {
+      return QuotePricingMode.piercing;
+    }
+    return QuotePricingMode.flatRate;
+  }
+  return QuotePricingMode.tattooHourly;
+}
+
+double calculateRecommendedDeposit(double basePrice, ShopSettings settings) {
+  if (basePrice <= 0) return 0;
+  if (settings.depositType == 'fixed') {
+    return settings.depositAmount;
+  }
+  return basePrice * (settings.depositAmount / 100.0);
+}
+
+({
+  double hoursLow,
+  double hoursHigh,
+  double priceLow,
+  double priceHigh,
+  double deposit,
+}) calculateTattooHourlyQuote({
+  required double width,
+  required double height,
+  required double averageComplexity,
+  required ShopSettings settings,
+}) {
+  final area = width * height;
+  if (area <= 0) {
+    return (hoursLow: 0, hoursHigh: 0, priceLow: 0, priceHigh: 0, deposit: 0);
+  }
+  final hoursBase = area * 0.15;
+  final hoursLow = (hoursBase * (averageComplexity / 3.0)).clamp(1.0, 40.0);
+  final hoursHigh = (hoursLow * 1.3).clamp(1.0, 50.0);
+  final multiplier = 1 + averageComplexity * 0.1;
+  final rate = settings.tattooPerHour > 0 ? settings.tattooPerHour : 150.0;
+  final floor = settings.shopMinimumRate > 0 ? settings.shopMinimumRate : 0.0;
+  final rawLow = hoursLow * rate * multiplier;
+  final rawHigh = hoursHigh * rate * multiplier;
+  final priceLow = rawLow < floor ? floor : rawLow;
+  final priceHigh = rawHigh < priceLow ? priceLow : rawHigh;
+  final deposit = calculateRecommendedDeposit(priceLow, settings);
+  return (
+    hoursLow: hoursLow,
+    hoursHigh: hoursHigh,
+    priceLow: priceLow,
+    priceHigh: priceHigh,
+    deposit: deposit,
+  );
+}
+
 class QuoteFormPage extends ConsumerStatefulWidget {
   final String? quoteId;
   final String? inquiryId;
+  final String? initialClientId;
 
-  const QuoteFormPage({super.key, this.quoteId, this.inquiryId});
+  const QuoteFormPage({
+    super.key,
+    this.quoteId,
+    this.inquiryId,
+    this.initialClientId,
+  });
 
   @override
   ConsumerState<QuoteFormPage> createState() => _QuoteFormPageState();
@@ -28,13 +91,16 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
   final _formKey = GlobalKey<FormState>();
   bool _isInit = true;
   bool _isLoading = false;
+  bool _isUpdatingDerivedFields = false;
 
   // Fields
   Client? _selectedClient;
+  QuotePricingMode _mode = QuotePricingMode.tattooHourly;
   final _placementCtrl = TextEditingController();
   final _styleCtrl = TextEditingController();
   final _widthCtrl = TextEditingController();
   final _heightCtrl = TextEditingController();
+  final _flatPriceCtrl = TextEditingController();
 
   bool _isCoverUp = false;
   String _depositStatus = 'pending';
@@ -61,6 +127,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
     super.initState();
     _widthCtrl.addListener(_updateEstimates);
     _heightCtrl.addListener(_updateEstimates);
+    _flatPriceCtrl.addListener(_syncFlatPriceFields);
   }
 
   @override
@@ -76,10 +143,12 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
   void dispose() {
     _widthCtrl.removeListener(_updateEstimates);
     _heightCtrl.removeListener(_updateEstimates);
+    _flatPriceCtrl.removeListener(_syncFlatPriceFields);
     _placementCtrl.dispose();
     _styleCtrl.dispose();
     _widthCtrl.dispose();
     _heightCtrl.dispose();
+    _flatPriceCtrl.dispose();
     _hoursLowCtrl.dispose();
     _hoursHighCtrl.dispose();
     _priceLowCtrl.dispose();
@@ -89,39 +158,102 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
     super.dispose();
   }
 
-  double estimatePrice(double hours, double complexity) {
-    return hours * 150 * (1 + complexity * 0.1);
+  void _syncFlatPriceFields() {
+    if (_isUpdatingDerivedFields || _mode != QuotePricingMode.flatRate) return;
+    final flat = double.tryParse(_flatPriceCtrl.text.trim()) ?? 0;
+    final settings = ref.read(shopSettingsProvider);
+    final priceStr = flat > 0 ? flat.toStringAsFixed(0) : '';
+    final depositStr = flat > 0
+        ? calculateRecommendedDeposit(flat, settings).toStringAsFixed(0)
+        : '';
+    _isUpdatingDerivedFields = true;
+    _priceLowCtrl.text = priceStr;
+    _priceHighCtrl.text = priceStr;
+    _depositCtrl.text = depositStr;
+    _isUpdatingDerivedFields = false;
   }
 
   void _updateEstimates() {
+    if (_mode != QuotePricingMode.tattooHourly) return;
     final width = double.tryParse(_widthCtrl.text) ?? 0.0;
     final height = double.tryParse(_heightCtrl.text) ?? 0.0;
-    final area = width * height;
-
-    if (area == 0.0) return;
+    if (width * height == 0.0) return;
 
     final averageComplexity =
         (_coverage + _lineWork + _shading + _color + _difficulty) / 5.0;
+    final settings = ref.read(shopSettingsProvider);
+    final calc = calculateTattooHourlyQuote(
+      width: width,
+      height: height,
+      averageComplexity: averageComplexity,
+      settings: settings,
+    );
 
-    // Base hour calculation: 1 sq inch = ~0.15 hours
-    final hoursBase = area * 0.15;
-    final hoursLow = (hoursBase * (averageComplexity / 3.0)).clamp(1.0, 40.0);
-    final hoursHigh = (hoursLow * 1.3).clamp(1.0, 50.0);
-
-    final priceLow = estimatePrice(hoursLow, averageComplexity);
-    final priceHigh = estimatePrice(hoursHigh, averageComplexity);
-
-    final hoursLowStr = hoursLow.toStringAsFixed(1);
-    final hoursHighStr = hoursHigh.toStringAsFixed(1);
-    final priceLowStr = priceLow.toStringAsFixed(0);
-    final priceHighStr = priceHigh.toStringAsFixed(0);
-    final depositStr = (priceLow * 0.2).toStringAsFixed(0); // 20% deposit
+    final hoursLowStr = calc.hoursLow.toStringAsFixed(1);
+    final hoursHighStr = calc.hoursHigh.toStringAsFixed(1);
+    final priceLowStr = calc.priceLow.toStringAsFixed(0);
+    final priceHighStr = calc.priceHigh.toStringAsFixed(0);
+    final depositStr = calc.deposit.toStringAsFixed(0);
 
     if (_hoursLowCtrl.text != hoursLowStr) _hoursLowCtrl.text = hoursLowStr;
     if (_hoursHighCtrl.text != hoursHighStr) _hoursHighCtrl.text = hoursHighStr;
     if (_priceLowCtrl.text != priceLowStr) _priceLowCtrl.text = priceLowStr;
     if (_priceHighCtrl.text != priceHighStr) _priceHighCtrl.text = priceHighStr;
     if (_depositCtrl.text != depositStr) _depositCtrl.text = depositStr;
+  }
+
+  void _applyMode(QuotePricingMode nextMode) {
+    final settings = ref.read(shopSettingsProvider);
+    setState(() {
+      _mode = nextMode;
+      if (nextMode == QuotePricingMode.piercing) {
+        _widthCtrl.text = '0';
+        _heightCtrl.text = '0';
+        _isCoverUp = false;
+        if (_styleCtrl.text.trim().isEmpty ||
+            _styleCtrl.text.trim() == 'Flash') {
+          _styleCtrl.text = 'Piercing';
+        }
+        _hoursLowCtrl.text = '0.5';
+        _hoursHighCtrl.text = '0.5';
+        if ((double.tryParse(_priceLowCtrl.text) ?? 0) <= 0) {
+          _applyPiercingPreset(settings.piercingSingle);
+        }
+      } else if (nextMode == QuotePricingMode.flatRate) {
+        _widthCtrl.text = '0';
+        _heightCtrl.text = '0';
+        _isCoverUp = false;
+        if (_styleCtrl.text.trim().isEmpty ||
+            _styleCtrl.text.trim() == 'Piercing') {
+          _styleCtrl.text = 'Flash';
+        }
+        if (_flatPriceCtrl.text.trim().isEmpty &&
+            _priceLowCtrl.text.trim().isNotEmpty) {
+          _isUpdatingDerivedFields = true;
+          _flatPriceCtrl.text = _priceLowCtrl.text.trim();
+          _isUpdatingDerivedFields = false;
+        }
+        _syncFlatPriceFields();
+      } else {
+        if (_styleCtrl.text.trim() == 'Piercing' ||
+            _styleCtrl.text.trim() == 'Flash') {
+          _styleCtrl.text = '';
+        }
+        _updateEstimates();
+      }
+    });
+  }
+
+  void _applyPiercingPreset(double price) {
+    final settings = ref.read(shopSettingsProvider);
+    final priceStr = price.toStringAsFixed(0);
+    final depositStr =
+        calculateRecommendedDeposit(price, settings).toStringAsFixed(0);
+    _hoursLowCtrl.text = '0.5';
+    _hoursHighCtrl.text = '0.5';
+    _priceLowCtrl.text = priceStr;
+    _priceHighCtrl.text = priceStr;
+    _depositCtrl.text = depositStr;
   }
 
   Future<void> _initData() async {
@@ -132,22 +264,29 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         if (!mounted) return;
 
         if (quote != null) {
+          final detectedMode = detectQuotePricingMode(quote);
           setState(() {
+            _mode = detectedMode;
             _placementCtrl.text = quote.placement;
             _styleCtrl.text = quote.style;
             _isCoverUp = quote.isCoverUp;
             _widthCtrl.text = quote.width.toString();
             _heightCtrl.text = quote.height.toString();
-            _coverage = quote.coverageLevel.toDouble();
-            _lineWork = quote.lineComplexity.toDouble();
-            _shading = quote.shadingComplexity.toDouble();
-            _color = quote.colorComplexity.toDouble();
-            _difficulty = quote.difficulty.toDouble();
+            _coverage = quote.coverageLevel.toDouble().clamp(1, 5);
+            _lineWork = quote.lineComplexity.toDouble().clamp(1, 5);
+            _shading = quote.shadingComplexity.toDouble().clamp(1, 5);
+            _color = quote.colorComplexity.toDouble().clamp(1, 5);
+            _difficulty = quote.difficulty.toDouble().clamp(1, 5);
 
             _hoursLowCtrl.text = quote.estimatedHoursLow.toString();
             _hoursHighCtrl.text = quote.estimatedHoursHigh.toString();
             _priceLowCtrl.text = quote.priceLow.toString();
             _priceHighCtrl.text = quote.priceHigh.toString();
+            if (detectedMode == QuotePricingMode.flatRate) {
+              _isUpdatingDerivedFields = true;
+              _flatPriceCtrl.text = quote.priceLow.toStringAsFixed(0);
+              _isUpdatingDerivedFields = false;
+            }
             _depositCtrl.text = quote.recommendedDeposit.toString();
             _depositStatus = quote.depositStatus;
             _depositAmountPaid = quote.depositAmountPaid;
@@ -180,6 +319,12 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         _styleCtrl.text = inquiry.style ?? '';
         _notesCtrl.text = notes.join('\n');
       });
+      return;
+    }
+
+    if (widget.initialClientId != null) {
+      final cId = int.tryParse(widget.initialClientId!);
+      await _loadClient(cId);
     }
   }
 
@@ -210,8 +355,6 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
-    // Client is optional for Quote? Usually yes, estimtes can be anonymous?
-    // But schema has clientId nullable. OK.
 
     setState(() => _isLoading = true);
     try {
@@ -224,25 +367,40 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         throw StateError('You must be signed in to save a quote.');
       }
 
+      final settings = ref.read(shopSettingsProvider);
+      final isFlatOrPiercing = _mode != QuotePricingMode.tattooHourly;
+      final parsedLow = double.tryParse(_priceLowCtrl.text) ?? 0;
+      final parsedHigh = double.tryParse(_priceHighCtrl.text) ?? parsedLow;
+      final flatValue = double.tryParse(_flatPriceCtrl.text) ?? parsedLow;
+      final priceLow =
+          _mode == QuotePricingMode.flatRate ? flatValue : parsedLow;
+      final priceHigh = _mode == QuotePricingMode.flatRate
+          ? flatValue
+          : (parsedHigh < parsedLow ? parsedLow : parsedHigh);
+
       final q = Quote(
         id: widget.quoteId == null ? 0 : int.parse(widget.quoteId!),
         clientId: _selectedClient?.id,
         artistId: widget.quoteId == null ? 0 : user.id,
         placement: _placementCtrl.text,
         style: _styleCtrl.text,
-        isCoverUp: _isCoverUp,
-        width: double.tryParse(_widthCtrl.text) ?? 0,
-        height: double.tryParse(_heightCtrl.text) ?? 0,
+        isCoverUp: isFlatOrPiercing ? false : _isCoverUp,
+        width: isFlatOrPiercing ? 0 : (double.tryParse(_widthCtrl.text) ?? 0),
+        height: isFlatOrPiercing ? 0 : (double.tryParse(_heightCtrl.text) ?? 0),
         coverageLevel: _coverage.toInt(),
         lineComplexity: _lineWork.toInt(),
         shadingComplexity: _shading.toInt(),
         colorComplexity: _color.toInt(),
         difficulty: _difficulty.toInt(),
-        estimatedHoursLow: double.tryParse(_hoursLowCtrl.text) ?? 0,
-        estimatedHoursHigh: double.tryParse(_hoursHighCtrl.text) ?? 0,
-        priceLow: double.tryParse(_priceLowCtrl.text) ?? 0,
-        priceHigh: double.tryParse(_priceHighCtrl.text) ?? 0,
-        shopMinimum: 150.0, // Default or fetch
+        estimatedHoursLow: _mode == QuotePricingMode.piercing
+            ? 0.5
+            : (double.tryParse(_hoursLowCtrl.text) ?? 0),
+        estimatedHoursHigh: _mode == QuotePricingMode.piercing
+            ? 0.5
+            : (double.tryParse(_hoursHighCtrl.text) ?? 0),
+        priceLow: priceLow,
+        priceHigh: priceHigh,
+        shopMinimum: settings.shopMinimumRate,
         recommendedDeposit: double.tryParse(_depositCtrl.text) ?? 0,
         confidenceScore: 0.8,
         similarJobsCount: 0,
@@ -250,7 +408,7 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         photoPath: null,
         depositStatus: _depositStatus,
         depositAmountPaid: _depositAmountPaid,
-        createdAt: DateTime.now(), // Ignored on update usually
+        createdAt: DateTime.now(),
       );
 
       final controller = ref.read(quoteControllerProvider);
@@ -300,17 +458,26 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
   Widget build(BuildContext context) {
     final useInfernal = ref.watch(labelModeProvider);
     final customLabels = ref.watch(orgLabelsProvider).value;
+    final settings = ref.watch(shopSettingsProvider);
+    final isTattooMode = _mode == QuotePricingMode.tattooHourly;
+    final isPiercingMode = _mode == QuotePricingMode.piercing;
+    final isFlatMode = _mode == QuotePricingMode.flatRate;
+
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
         title: Text(
           widget.quoteId == null
-              ? (useInfernal == kLabelModeInfernal ? 'New Blood Pact'
-                 : useInfernal == kLabelModeStudio ? 'New Stencil'
-                 : 'New Estimate')
-              : (useInfernal == kLabelModeInfernal ? 'Edit Blood Pact'
-                 : useInfernal == kLabelModeStudio ? 'Edit Stencil'
-                 : 'Edit Estimate'),
+              ? (useInfernal == kLabelModeInfernal
+                    ? 'New Blood Pact'
+                    : useInfernal == kLabelModeStudio
+                        ? 'New Stencil'
+                        : 'New Estimate')
+              : (useInfernal == kLabelModeInfernal
+                    ? 'Edit Blood Pact'
+                    : useInfernal == kLabelModeStudio
+                        ? 'Edit Stencil'
+                        : 'Edit Estimate'),
         ),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,
@@ -332,6 +499,32 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
         child: ListView(
           padding: const EdgeInsets.all(InfernalSpacing.md),
           children: [
+            // Mode selector
+            SegmentedButton<QuotePricingMode>(
+              key: const ValueKey('quote-mode-selector'),
+              segments: const [
+                ButtonSegment(
+                  value: QuotePricingMode.tattooHourly,
+                  label: Text('Tattoo (Hourly)'),
+                ),
+                ButtonSegment(
+                  value: QuotePricingMode.piercing,
+                  label: Text('Piercing'),
+                ),
+                ButtonSegment(
+                  value: QuotePricingMode.flatRate,
+                  label: Text('Flash / Flat Rate'),
+                ),
+              ],
+              selected: {_mode},
+              onSelectionChanged: (selection) {
+                if (selection.isNotEmpty) {
+                  _applyMode(selection.first);
+                }
+              },
+            ),
+            const SizedBox(height: InfernalSpacing.lg),
+
             // Client
             InkWell(
               onTap: _selectClient,
@@ -377,136 +570,181 @@ class _QuoteFormPageState extends ConsumerState<QuoteFormPage> {
                 Expanded(child: _buildTextField(_styleCtrl, 'Style')),
               ],
             ),
-            const SizedBox(height: InfernalSpacing.md),
-            SwitchListTile(
-              title: const Text(
-                'Cover-Up?',
-                style: TextStyle(color: InfernalColors.textPrimary),
-              ),
-              value: _isCoverUp,
-              activeThumbColor: InfernalColors.blood,
-              onChanged: (v) => setState(() => _isCoverUp = v),
-            ),
-            const SizedBox(height: InfernalSpacing.md),
-
-            // Dimensions
-            Row(
-              children: [
-                Expanded(
-                  child: _buildTextField(
-                    _widthCtrl,
-                    'Width (in)',
-                    isNumber: true,
+            if (isPiercingMode) ...[
+              const SizedBox(height: InfernalSpacing.md),
+              Wrap(
+                spacing: InfernalSpacing.sm,
+                runSpacing: InfernalSpacing.sm,
+                children: [
+                  ActionChip(
+                    key: const ValueKey('piercing-single-preset'),
+                    label: Text(
+                      'Single (\$${settings.piercingSingle.toStringAsFixed(0)})',
+                    ),
+                    onPressed: () => setState(
+                      () => _applyPiercingPreset(settings.piercingSingle),
+                    ),
                   ),
-                ),
-                const SizedBox(width: InfernalSpacing.md),
-                Expanded(
-                  child: _buildTextField(
-                    _heightCtrl,
-                    'Height (in)',
-                    isNumber: true,
+                  ActionChip(
+                    key: const ValueKey('piercing-multi-preset'),
+                    label: Text(
+                      'Multiple (\$${settings.piercingMulti.toStringAsFixed(0)})',
+                    ),
+                    onPressed: () => setState(
+                      () => _applyPiercingPreset(settings.piercingMulti),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: InfernalSpacing.lg),
-
-            // Sliders
-            const Text(
-              'Complexity Factors (1-5)',
-              style: TextStyle(
-                color: InfernalColors.gold,
-                fontWeight: FontWeight.bold,
+                ],
               ),
-            ),
-            _buildSlider(
-              'Coverage',
-              _coverage,
-              (v) => setState(() {
-                _coverage = v;
-                _updateEstimates();
-              }),
-            ),
-            _buildSlider(
-              'Line Work',
-              _lineWork,
-              (v) => setState(() {
-                _lineWork = v;
-                _updateEstimates();
-              }),
-            ),
-            _buildSlider(
-              'Shading',
-              _shading,
-              (v) => setState(() {
-                _shading = v;
-                _updateEstimates();
-              }),
-            ),
-            _buildSlider('Color', _color, (v) => setState(() {
-              _color = v;
-              _updateEstimates();
-            })),
-            _buildSlider(
-              'Difficulty',
-              _difficulty,
-              (v) => setState(() {
-                _difficulty = v;
-                _updateEstimates();
-              }),
-            ),
+            ],
+            if (isTattooMode) ...[
+              const SizedBox(height: InfernalSpacing.md),
+              SwitchListTile(
+                title: const Text(
+                  'Cover-Up?',
+                  style: TextStyle(color: InfernalColors.textPrimary),
+                ),
+                value: _isCoverUp,
+                activeThumbColor: InfernalColors.blood,
+                onChanged: (v) => setState(() => _isCoverUp = v),
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+
+              // Dimensions
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildTextField(
+                      _widthCtrl,
+                      'Width (in)',
+                      isNumber: true,
+                    ),
+                  ),
+                  const SizedBox(width: InfernalSpacing.md),
+                  Expanded(
+                    child: _buildTextField(
+                      _heightCtrl,
+                      'Height (in)',
+                      isNumber: true,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: InfernalSpacing.lg),
+
+              // Sliders
+              const Text(
+                'Complexity Factors (1-5)',
+                style: TextStyle(
+                  color: InfernalColors.gold,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              _buildSlider(
+                'Coverage',
+                _coverage,
+                (v) => setState(() {
+                  _coverage = v;
+                  _updateEstimates();
+                }),
+              ),
+              _buildSlider(
+                'Line Work',
+                _lineWork,
+                (v) => setState(() {
+                  _lineWork = v;
+                  _updateEstimates();
+                }),
+              ),
+              _buildSlider(
+                'Shading',
+                _shading,
+                (v) => setState(() {
+                  _shading = v;
+                  _updateEstimates();
+                }),
+              ),
+              _buildSlider(
+                'Color',
+                _color,
+                (v) => setState(() {
+                  _color = v;
+                  _updateEstimates();
+                }),
+              ),
+              _buildSlider(
+                'Difficulty',
+                _difficulty,
+                (v) => setState(() {
+                  _difficulty = v;
+                  _updateEstimates();
+                }),
+              ),
+            ],
 
             const SizedBox(height: InfernalSpacing.lg),
             const Divider(color: InfernalColors.divider),
             const SizedBox(height: InfernalSpacing.md),
 
             // Estimates
-            const Text(
-              'Estimate (Manual)',
-              style: TextStyle(
+            Text(
+              isFlatMode ? 'Flat Rate Estimate' : 'Estimate (Manual)',
+              style: const TextStyle(
                 color: InfernalColors.arcane,
                 fontWeight: FontWeight.bold,
               ),
             ),
             const SizedBox(height: InfernalSpacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildTextField(
-                    _hoursLowCtrl,
-                    'Hours (Low)',
-                    isNumber: true,
+            if (isFlatMode) ...[
+              _buildTextField(_flatPriceCtrl, 'Flat Price (\$)', isNumber: true),
+              const SizedBox(height: InfernalSpacing.md),
+            ],
+            if (!isFlatMode) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildTextField(
+                      _hoursLowCtrl,
+                      'Hours (Low)',
+                      isNumber: true,
+                    ),
                   ),
-                ),
-                const SizedBox(width: InfernalSpacing.md),
-                Expanded(
-                  child: _buildTextField(
-                    _hoursHighCtrl,
-                    'Hours (High)',
-                    isNumber: true,
+                  const SizedBox(width: InfernalSpacing.md),
+                  Expanded(
+                    child: _buildTextField(
+                      _hoursHighCtrl,
+                      'Hours (High)',
+                      isNumber: true,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: InfernalSpacing.md),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildTextField(
-                    _priceLowCtrl,
-                    'Price (Low) \$',
-                    isNumber: true,
+                ],
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildTextField(
+                      _priceLowCtrl,
+                      'Price (Low) \$',
+                      isNumber: true,
+                    ),
                   ),
-                ),
-                const SizedBox(width: InfernalSpacing.md),
-                Expanded(
-                  child: _buildTextField(
-                    _priceHighCtrl,
-                    'Price (High) \$',
-                    isNumber: true,
+                  const SizedBox(width: InfernalSpacing.md),
+                  Expanded(
+                    child: _buildTextField(
+                      _priceHighCtrl,
+                      'Price (High) \$',
+                      isNumber: true,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+            ],
+            _buildTextField(
+              _depositCtrl,
+              'Recommended Deposit (\$)',
+              isNumber: true,
             ),
 
             const SizedBox(height: InfernalSpacing.lg),
