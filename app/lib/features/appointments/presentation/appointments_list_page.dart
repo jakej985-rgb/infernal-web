@@ -228,7 +228,8 @@ class _CalendarViewState extends ConsumerState<_CalendarView> {
   List<domain.Appointment> _getEventsForDay(DateTime day) {
     return widget.appointments
         .where((apt) => isSameDay(apt.dateTime, day))
-        .toList();
+        .toList()
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
   }
 
   Widget _buildDayCell({
@@ -318,7 +319,7 @@ class _CalendarViewState extends ConsumerState<_CalendarView> {
       padding: const EdgeInsets.all(InfernalSpacing.sm),
       child: TableCalendar<domain.Appointment>(
               firstDay: DateTime.utc(2020, 1, 1),
-              lastDay: DateTime.utc(2030, 12, 31),
+              lastDay: DateTime.utc(DateTime.now().year + 5, 12, 31),
               focusedDay: _focusedDay,
               calendarFormat: _calendarFormat,
               selectedDayPredicate: (day) => isSameDay(selectedDay, day),

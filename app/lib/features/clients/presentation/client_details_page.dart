@@ -126,7 +126,7 @@ class ClientDetailsPage extends ConsumerWidget {
                         key: const ValueKey('client-book-appointment-button'),
                         icon: const Icon(Icons.event_outlined, size: 16),
                         label: const Text('Book Appointment'),
-                        onPressed: () => context.go(
+                        onPressed: () => context.push(
                           '${AppRoutes.appointments}/new?clientId=$id',
                         ),
                       ),
@@ -134,7 +134,7 @@ class ClientDetailsPage extends ConsumerWidget {
                         key: const ValueKey('client-new-quote-button'),
                         icon: const Icon(Icons.request_quote_outlined, size: 16),
                         label: const Text('New Quote'),
-                        onPressed: () => context.go(
+                        onPressed: () => context.push(
                           '${AppRoutes.quotes}/new?clientId=$id',
                         ),
                       ),

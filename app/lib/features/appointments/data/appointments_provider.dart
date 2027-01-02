@@ -28,7 +28,8 @@ Stream<List<domain.Appointment>> todaysAppointments(Ref ref) {
                   a.dateTime.isAtSameMomentAs(startOfDay)) &&
               a.dateTime.isBefore(endOfDay),
         )
-        .toList();
+        .toList()
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
   });
 }
 
@@ -43,15 +44,16 @@ Stream<List<domain.Appointment>> upcomingAppointments(Ref ref) {
   final service = ref.watch(appointmentServiceProvider);
   return service.watchAppointments().map((appts) {
     final now = DateTime.now();
-    return appts
+    final upcoming = appts
         .where(
           (a) =>
               !a.isDeleted &&
               a.dateTime.isAfter(now) &&
               a.status == 'Scheduled',
         )
-        .take(10)
-        .toList();
+        .toList()
+      ..sort((a, b) => a.dateTime.compareTo(b.dateTime));
+    return upcoming.take(10).toList();
   });
 }
 

@@ -34,7 +34,7 @@ final class DashboardStatsRepositoryProvider
 }
 
 String _$dashboardStatsRepositoryHash() =>
-    r'b05268a8617b09ff6dfdc8c71bc6b6f88bf062b1';
+    r'f1093f27ca963139bcf2110703b6de4809b0915c';
 
 abstract class _$DashboardStatsRepository
     extends $StreamNotifier<DashboardStats> {
