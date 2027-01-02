@@ -24,9 +24,9 @@ trap cleanup EXIT
 
 cd "${ROOT_DIR}"
 
+"${SUPABASE[@]}" stop --workdir "${ROOT_DIR}" --no-backup >/dev/null 2>&1 || true
 "${SUPABASE[@]}" start --workdir "${ROOT_DIR}" \
-  --exclude realtime,storage-api,imgproxy,postgres-meta,studio,logflare,vector,supavisor
-"${SUPABASE[@]}" db reset --workdir "${ROOT_DIR}" --yes
+  --exclude realtime,storage-api,imgproxy,postgres-meta,studio,logflare,vector,supavisor,inbucket
 
 eval "$("${SUPABASE[@]}" status -o env --workdir "${ROOT_DIR}" 2>/dev/null | grep -E '^[A-Z_]+=')"
 

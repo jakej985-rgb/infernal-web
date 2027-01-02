@@ -924,7 +924,7 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
           TextButton(
             onPressed: () async {
               await ref
-                  .read(inventoryServiceProvider.notifier)
+                  .read(inventoryActionsProvider.notifier)
                   .deleteItem(item.id);
               if (ctx.mounted) Navigator.pop(ctx);
             },

@@ -21,7 +21,10 @@ class CommunicationService {
   IdMapper get _idMapper => _ref.read(idMapperProvider);
   String get _orgId => _ref.read(orgIdProvider);
 
-  Stream<List<CommunicationRitual>> watchCommunications({String? orgId}) {
+  Stream<List<CommunicationRitual>> watchCommunications({
+    String? orgId,
+    int limit = 300,
+  }) {
     final resolvedOrgId = (orgId ?? _orgId).trim();
     if (isUnresolvedOrgId(resolvedOrgId)) {
       return pendingOrgStream<List<CommunicationRitual>>();
@@ -31,6 +34,8 @@ class CommunicationService {
         .from('communications')
         .stream(primaryKey: ['id'])
         .eq('org_id', resolvedOrgId)
+        .order('sent_at', ascending: false)
+        .limit(limit)
         .asyncMap((data) async {
           final list = <CommunicationRitual>[];
           for (final row in data) {

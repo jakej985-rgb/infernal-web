@@ -166,6 +166,8 @@ class AppointmentServiceSupabaseImpl implements AppointmentService {
         .from('appointments')
         .stream(primaryKey: ['id'])
         .eq('org_id', resolvedOrgId)
+        .order('start_time', ascending: false)
+        .limit(500)
         .asyncMap((data) async {
           final appointments = <domain.Appointment>[];
           for (final row in data) {
