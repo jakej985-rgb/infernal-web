@@ -7,6 +7,7 @@ import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import 'portfolio_storage_section.dart';
+import 'widgets/appointment_emails_card.dart';
 import 'widgets/calendar_feed_card.dart';
 
 class IntegrationsPage extends ConsumerStatefulWidget {
@@ -332,7 +333,14 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ),
         const SizedBox(height: InfernalSpacing.lg),
         configAsync.when(
-          data: (config) => _buildGateways(config),
+          data: (config) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildGateways(config),
+              const SizedBox(height: InfernalSpacing.md),
+              AppointmentEmailsCard(config: config),
+            ],
+          ),
           loading: () => const Center(
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 40.0),

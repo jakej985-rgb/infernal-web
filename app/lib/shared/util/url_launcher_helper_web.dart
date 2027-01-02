@@ -5,6 +5,10 @@ void openUrl(String url) {
   html.window.location.href = url;
 }
 
+void openExternalUrl(String url) {
+  html.window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 String getCurrentUrl() {
   // Strip code/state query params if present to prevent redirect loops
   final uri = Uri.parse(html.window.location.href);
