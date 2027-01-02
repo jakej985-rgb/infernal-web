@@ -166,7 +166,9 @@ class QuotesListPage extends ConsumerWidget {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              "\$${quote.priceLow.toStringAsFixed(0)} - \$${quote.priceHigh.toStringAsFixed(0)}",
+                              quote.priceLow == quote.priceHigh
+                                  ? '\$${quote.priceLow.toStringAsFixed(0)}'
+                                  : '\$${quote.priceLow.toStringAsFixed(0)} - \$${quote.priceHigh.toStringAsFixed(0)}',
                               style: const TextStyle(
                                 color: InfernalColors.gold,
                                 fontWeight: FontWeight.w600,

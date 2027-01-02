@@ -7,6 +7,7 @@ import '../../../app/theme/tokens.dart';
 import '../data/appointments_provider.dart';
 import 'controllers/appointment_controller.dart';
 import 'widgets/appointment_status_chip.dart';
+import 'widgets/complete_appointment_dialog.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/domain/appointment.dart' as domain;
@@ -343,110 +344,13 @@ class AppointmentDetailsPage extends ConsumerWidget {
     WidgetRef ref,
     domain.Appointment apt,
   ) {
-    final priceController = TextEditingController(
-      text: apt.priceCharged > 0 ? apt.priceCharged.toStringAsFixed(2) : '',
-    );
-    final durationController = TextEditingController(
-      text: apt.durationMinutes.toString(),
-    );
-
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          backgroundColor: InfernalColors.surface,
-          title: const Text(
-            'Complete Appointment',
-            style: TextStyle(color: InfernalColors.textPrimary),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Enter final pricing and actual time spent on this appointment.',
-                style: TextStyle(color: InfernalColors.textSecondary, fontSize: 13),
-              ),
-              const SizedBox(height: InfernalSpacing.md),
-              TextField(
-                controller: priceController,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(color: InfernalColors.textPrimary),
-                decoration: const InputDecoration(
-                  labelText: r'Price Charged ($)',
-                  labelStyle: TextStyle(color: InfernalColors.textSecondary),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: InfernalColors.border),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: InfernalColors.blood),
-                  ),
-                ),
-              ),
-              const SizedBox(height: InfernalSpacing.md),
-              TextField(
-                controller: durationController,
-                keyboardType: TextInputType.number,
-                style: const TextStyle(color: InfernalColors.textPrimary),
-                decoration: const InputDecoration(
-                  labelText: 'Time Spent (minutes)',
-                  labelStyle: TextStyle(color: InfernalColors.textSecondary),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: InfernalColors.border),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide(color: InfernalColors.blood),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: InfernalColors.textSecondary),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green.shade800,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: () async {
-                final price = double.tryParse(priceController.text) ?? 0.0;
-                final duration =
-                    int.tryParse(durationController.text) ?? apt.durationMinutes;
-
-                Navigator.pop(ctx);
-
-                final updated = apt.copyWith(
-                  status: 'Completed',
-                  priceCharged: price,
-                  finalPrice: price,
-                  durationMinutes: duration,
-                  lastModifiedUtc: DateTime.now(),
-                );
-
-                try {
-                  await ref.read(appointmentControllerProvider).updateAppointment(updated);
-                } catch (e) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Error updating status: $e')),
-                    );
-                  }
-                }
-              },
-              child: const Text('Complete'),
-            ),
-          ],
-        );
-      },
-    ).whenComplete(() {
-      priceController.dispose();
-      durationController.dispose();
-    });
+      builder: (_) => CompleteAppointmentDialog(
+        appointment: apt,
+        parentContext: context,
+      ),
+    );
   }
 }
 

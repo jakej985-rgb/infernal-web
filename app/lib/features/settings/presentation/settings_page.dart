@@ -14,9 +14,12 @@ import '../../spots/presentation/linked_spots_section.dart';
 import '../../spots/presentation/public_spot_editor_section.dart';
 import '../data/settings_provider.dart';
 import 'integrations_page.dart';
+import 'widgets/deposit_dialog.dart';
 import 'widgets/deposits_panel.dart';
+import 'widgets/pricing_dialog.dart';
 import 'widgets/pricing_panel.dart';
 import 'widgets/reset_defaults_panel.dart';
+import 'widgets/shop_profile_dialog.dart';
 import 'widgets/shop_profile_panel.dart';
 import 'widgets/studio_terminology_panel.dart';
 
@@ -797,120 +800,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ShopSettings? settings,
     bool canEdit,
   ) {
-    final nameCtrl = TextEditingController(text: settings?.shopName);
-    final replyToCtrl = TextEditingController(text: settings?.replyToEmail);
-    String currentTz = settings?.timezone ?? kDefaultShopTimezone;
-    if (currentTz.trim().isEmpty) currentTz = kDefaultShopTimezone;
-    final hasKnownTz = kCommonShopTimezones.any((e) => e.$1 == currentTz);
-    final tzItems = <DropdownMenuItem<String>>[
-      if (!hasKnownTz)
-        DropdownMenuItem<String>(
-          value: currentTz,
-          child: Text(
-            currentTz,
-            style: const TextStyle(color: InfernalColors.textPrimary),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      for (final entry in kCommonShopTimezones)
-        DropdownMenuItem<String>(
-          value: entry.$1,
-          child: Text(
-            '${entry.$2} — ${entry.$1}',
-            style: const TextStyle(color: InfernalColors.textPrimary),
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-    ];
-    final emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
-    final formKey = GlobalKey<FormState>();
-
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: InfernalColors.surface,
-          title: Text(
-            canEdit ? 'SHOP PROFILE' : 'SHOP PROFILE (READ-ONLY)',
-            style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
-          ),
-          content: Form(
-            key: formKey,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: nameCtrl,
-                    readOnly: !canEdit,
-                    decoration: const InputDecoration(labelText: 'Shop Name'),
-                    style: const TextStyle(color: InfernalColors.textPrimary),
-                  ),
-                  const SizedBox(height: InfernalSpacing.md),
-                  DropdownButtonFormField<String>(
-                    initialValue: currentTz,
-                    isExpanded: true,
-                    dropdownColor: InfernalColors.surface,
-                    decoration: const InputDecoration(
-                      labelText: 'Studio Timezone',
-                    ),
-                    items: tzItems,
-                    onChanged: canEdit
-                        ? (val) {
-                            if (val != null) {
-                              setDialogState(() => currentTz = val);
-                            }
-                          }
-                        : null,
-                  ),
-                  const SizedBox(height: InfernalSpacing.md),
-                  TextFormField(
-                    controller: replyToCtrl,
-                    readOnly: !canEdit,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: const InputDecoration(
-                      labelText: 'Reply-To Email (optional)',
-                      hintText: 'booking@yourstudio.com',
-                    ),
-                    style: const TextStyle(color: InfernalColors.textPrimary),
-                    validator: (val) {
-                      final cleaned = (val ?? '').trim();
-                      if (cleaned.isEmpty) return null;
-                      if (!emailPattern.hasMatch(cleaned)) {
-                        return 'Enter a valid email or leave blank.';
-                      }
-                      return null;
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
-            ),
-            if (canEdit)
-              ElevatedButton(
-                onPressed: () {
-                  if (!(formKey.currentState?.validate() ?? false)) return;
-                  ref.read(localSettingsServiceProvider).updateShopProfile(
-                        shopName: nameCtrl.text.trim(),
-                        timezone: currentTz,
-                        replyToEmail: replyToCtrl.text.trim(),
-                      );
-                  Navigator.pop(ctx);
-                },
-                child: const Text('SAVE'),
-              ),
-          ],
-        ),
-      ),
-    ).whenComplete(() {
-      nameCtrl.dispose();
-      replyToCtrl.dispose();
-    });
+      builder: (_) => ShopProfileDialog(settings: settings, canEdit: canEdit),
+    );
   }
 
   void _showPricingDialog(
@@ -918,62 +811,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ShopSettings? settings,
     bool canEdit,
   ) {
-    final tattooCtrl = TextEditingController(
-      text: settings?.tattooPerHour.toString(),
-    );
-    final minCtrl = TextEditingController(
-      text: settings?.shopMinimumRate.toString(),
-    );
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: InfernalColors.surface,
-        title: Text(
-          canEdit ? 'PRICING CONFIG' : 'PRICING CONFIG (READ-ONLY)',
-          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: tattooCtrl,
-              readOnly: !canEdit,
-              decoration: const InputDecoration(
-                labelText: 'Tattoo Hourly Rate',
-              ),
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: InfernalSpacing.md),
-            TextField(
-              controller: minCtrl,
-              readOnly: !canEdit,
-              decoration: const InputDecoration(labelText: 'Shop Minimum'),
-              keyboardType: TextInputType.number,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
-          ),
-          if (canEdit)
-            ElevatedButton(
-              onPressed: () {
-                ref.read(localSettingsServiceProvider).updatePricing(
-                      tattooPerHour: double.tryParse(tattooCtrl.text),
-                      shopMinimumRate: double.tryParse(minCtrl.text),
-                    );
-                Navigator.pop(ctx);
-              },
-              child: const Text('SAVE'),
-            ),
-        ],
-      ),
-    ).whenComplete(() {
-      tattooCtrl.dispose();
-      minCtrl.dispose();
-    });
+      builder: (_) => PricingDialog(settings: settings, canEdit: canEdit),
+    );
   }
 
   void _showDepositDialog(
@@ -981,79 +822,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     ShopSettings? settings,
     bool canEdit,
   ) {
-    final amountCtrl = TextEditingController(
-      text: settings?.depositAmount.toString(),
-    );
-    String currentType = settings?.depositType ?? 'percentage';
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          backgroundColor: InfernalColors.surface,
-          title: Text(
-            canEdit ? 'DEPOSIT CONFIG' : 'DEPOSIT CONFIG (READ-ONLY)',
-            style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: currentType,
-                dropdownColor: InfernalColors.surface,
-                decoration: const InputDecoration(labelText: 'Deposit Type'),
-                items: const [
-                  DropdownMenuItem(
-                    value: 'percentage',
-                    child: Text(
-                      'Percentage (%)',
-                      style: TextStyle(color: InfernalColors.textPrimary),
-                    ),
-                  ),
-                  DropdownMenuItem(
-                    value: 'fixed',
-                    child: Text(
-                      'Fixed Amount (\$)',
-                      style: TextStyle(color: InfernalColors.textPrimary),
-                    ),
-                  ),
-                ],
-                onChanged: canEdit
-                    ? (val) {
-                        if (val != null) {
-                          setDialogState(() => currentType = val);
-                        }
-                      }
-                    : null,
-              ),
-              const SizedBox(height: InfernalSpacing.md),
-              TextField(
-                controller: amountCtrl,
-                readOnly: !canEdit,
-                decoration: const InputDecoration(labelText: 'Amount'),
-                keyboardType: TextInputType.number,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
-            ),
-            if (canEdit)
-              ElevatedButton(
-                onPressed: () {
-                  ref.read(localSettingsServiceProvider).updateDepositConfig(
-                        depositType: currentType,
-                        depositAmount: double.tryParse(amountCtrl.text),
-                      );
-                  Navigator.pop(ctx);
-                },
-                child: const Text('SAVE'),
-              ),
-          ],
-        ),
-      ),
-    ).whenComplete(amountCtrl.dispose);
+      builder: (_) => DepositDialog(settings: settings, canEdit: canEdit),
+    );
   }
 
   void _showResetConfirmation(BuildContext context) {

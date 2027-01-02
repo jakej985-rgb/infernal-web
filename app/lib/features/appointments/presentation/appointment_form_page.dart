@@ -204,7 +204,9 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
         _sourceQuoteIntId = qId;
         _sourceQuoteUuid = mapper.getUuid('quote', qId);
         _selectedClient = matchedClient;
-        _serviceType = 'Tattoo';
+        _serviceType = quote.style.toLowerCase().contains('pierc')
+            ? 'Piercing'
+            : 'Tattoo';
         _setDurationText(durationMinutes.toString());
         _durationManuallyEdited = true;
         _depositAmountCtrl.text = quote.recommendedDeposit > 0

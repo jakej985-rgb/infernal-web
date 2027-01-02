@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:rxdart/rxdart.dart';
+import '../../../shared/core/services/quote_service.dart';
 import '../../appointments/data/appointments_provider.dart';
 import '../../clients/data/clients_provider.dart';
 import '../../../../shared/domain/appointment.dart' as domain;
@@ -16,10 +17,12 @@ class DashboardStatsRepository extends _$DashboardStatsRepository {
         .watch(appointmentServiceProvider)
         .watchAppointments();
     final clientsStream = ref.watch(clientServiceProvider).watchClients();
+    final quotesStream = ref.watch(quoteServiceProvider).watchQuotes();
 
-    return Rx.combineLatest2(apptsStream, clientsStream, (
+    return Rx.combineLatest3(apptsStream, clientsStream, quotesStream, (
       appointments,
       clients,
+      quotes,
     ) {
       final now = DateTime.now();
       final todayStart = DateTime(now.year, now.month, now.day);
@@ -42,7 +45,7 @@ class DashboardStatsRepository extends _$DashboardStatsRepository {
       return DashboardStats(
         todayRituals: todayRituals,
         boundSouls: clients.length,
-        openScrolls: 0, // Quotes is fully deprecated/stubbed
+        openScrolls: quotes.where((q) => !q.isConverted).length,
         pending: pending,
       );
     });
