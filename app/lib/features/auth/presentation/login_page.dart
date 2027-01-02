@@ -25,6 +25,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
+  bool _obscurePassword = true;
   final _focusNode = FocusNode();
   int _tapCount = 0;
 
@@ -41,6 +42,26 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       ref
           .read(authServiceProvider.notifier)
           .login(_usernameController.text, _passwordController.text);
+    }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ForgotPasswordDialog(
+        initialEmail: _usernameController.text.trim(),
+      ),
+    );
+    if (submitted == true && mounted) {
+      messenger.showSnackBar(
+        const SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text(
+            'If an account exists for that email, a reset link has been sent.',
+          ),
+        ),
+      );
     }
   }
 
@@ -186,17 +207,47 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         const SizedBox(height: InfernalSpacing.md),
                         TextFormField(
                           controller: _passwordController,
-                          obscureText: true,
-                          decoration: const InputDecoration(
+                          obscureText: _obscurePassword,
+                          decoration: InputDecoration(
                             labelText: 'Password',
-                            prefixIcon: Icon(Icons.lock_outline),
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword
+                                  ? 'Show password'
+                                  : 'Hide password',
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
+                            ),
                           ),
                           validator: (value) => value == null || value.isEmpty
                               ? 'Password required'
                               : null,
                           onFieldSubmitted: (_) => _login(),
                         ),
-                        const SizedBox(height: InfernalSpacing.xl),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed:
+                                _isLoading ? null : _showForgotPasswordDialog,
+                            style: TextButton.styleFrom(
+                              foregroundColor: InfernalColors.textSecondary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                            ),
+                            child: const Text('Forgot password?'),
+                          ),
+                        ),
+                        const SizedBox(height: InfernalSpacing.md),
                         SizedBox(
                           width: double.infinity,
                           child: ElevatedButton(
@@ -236,6 +287,105 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ForgotPasswordDialog extends ConsumerStatefulWidget {
+  const _ForgotPasswordDialog({required this.initialEmail});
+
+  final String initialEmail;
+
+  @override
+  ConsumerState<_ForgotPasswordDialog> createState() =>
+      _ForgotPasswordDialogState();
+}
+
+class _ForgotPasswordDialogState extends ConsumerState<_ForgotPasswordDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _emailCtrl;
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _emailCtrl = TextEditingController(text: widget.initialEmail);
+  }
+
+  @override
+  void dispose() {
+    _emailCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _sending = true);
+    try {
+      await ref
+          .read(authServiceProvider.notifier)
+          .requestPasswordReset(_emailCtrl.text.trim());
+    } catch (_) {
+      // Intentionally non-enumerating: avoid confirming whether an email
+      // address is registered.
+    }
+    if (mounted) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: InfernalColors.surface,
+      title: const Text(
+        'RESET PASSWORD',
+        style: TextStyle(letterSpacing: 1.5, fontWeight: FontWeight.bold),
+      ),
+      content: Form(
+        key: _formKey,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Enter your account email and we will send a password reset link.',
+              style: TextStyle(
+                color: InfernalColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.md),
+            TextFormField(
+              controller: _emailCtrl,
+              keyboardType: TextInputType.emailAddress,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Email',
+                prefixIcon: Icon(Icons.email_outlined),
+              ),
+              validator: (val) {
+                final trimmed = (val ?? '').trim();
+                if (trimmed.isEmpty || !trimmed.contains('@')) {
+                  return 'Enter a valid email address';
+                }
+                return null;
+              },
+              onFieldSubmitted: (_) => _sending ? null : _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _sending ? null : () => Navigator.pop(context, false),
+          child: const Text('CANCEL'),
+        ),
+        ElevatedButton(
+          onPressed: _sending ? null : _submit,
+          child: Text(_sending ? 'SENDING...' : 'SEND RESET LINK'),
+        ),
+      ],
     );
   }
 }

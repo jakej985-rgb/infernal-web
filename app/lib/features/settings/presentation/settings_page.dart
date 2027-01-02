@@ -798,38 +798,119 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     bool canEdit,
   ) {
     final nameCtrl = TextEditingController(text: settings?.shopName);
+    final replyToCtrl = TextEditingController(text: settings?.replyToEmail);
+    String currentTz = settings?.timezone ?? kDefaultShopTimezone;
+    if (currentTz.trim().isEmpty) currentTz = kDefaultShopTimezone;
+    final hasKnownTz = kCommonShopTimezones.any((e) => e.$1 == currentTz);
+    final tzItems = <DropdownMenuItem<String>>[
+      if (!hasKnownTz)
+        DropdownMenuItem<String>(
+          value: currentTz,
+          child: Text(
+            currentTz,
+            style: const TextStyle(color: InfernalColors.textPrimary),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      for (final entry in kCommonShopTimezones)
+        DropdownMenuItem<String>(
+          value: entry.$1,
+          child: Text(
+            '${entry.$2} — ${entry.$1}',
+            style: const TextStyle(color: InfernalColors.textPrimary),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ];
+    final emailPattern = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$');
+    final formKey = GlobalKey<FormState>();
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: InfernalColors.surface,
-        title: Text(
-          canEdit ? 'SHOP PROFILE' : 'SHOP PROFILE (READ-ONLY)',
-          style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
-        ),
-        content: TextField(
-          controller: nameCtrl,
-          readOnly: !canEdit,
-          decoration: const InputDecoration(labelText: 'Shop Name'),
-          style: const TextStyle(color: InfernalColors.textPrimary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: InfernalColors.surface,
+          title: Text(
+            canEdit ? 'SHOP PROFILE' : 'SHOP PROFILE (READ-ONLY)',
+            style: const TextStyle(letterSpacing: 2, fontWeight: FontWeight.bold),
           ),
-          if (canEdit)
-            ElevatedButton(
-              onPressed: () {
-                ref
-                    .read(localSettingsServiceProvider)
-                    .updateShopProfile(shopName: nameCtrl.text);
-                Navigator.pop(ctx);
-              },
-              child: const Text('SAVE'),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    readOnly: !canEdit,
+                    decoration: const InputDecoration(labelText: 'Shop Name'),
+                    style: const TextStyle(color: InfernalColors.textPrimary),
+                  ),
+                  const SizedBox(height: InfernalSpacing.md),
+                  DropdownButtonFormField<String>(
+                    initialValue: currentTz,
+                    isExpanded: true,
+                    dropdownColor: InfernalColors.surface,
+                    decoration: const InputDecoration(
+                      labelText: 'Studio Timezone',
+                    ),
+                    items: tzItems,
+                    onChanged: canEdit
+                        ? (val) {
+                            if (val != null) {
+                              setDialogState(() => currentTz = val);
+                            }
+                          }
+                        : null,
+                  ),
+                  const SizedBox(height: InfernalSpacing.md),
+                  TextFormField(
+                    controller: replyToCtrl,
+                    readOnly: !canEdit,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                      labelText: 'Reply-To Email (optional)',
+                      hintText: 'booking@yourstudio.com',
+                    ),
+                    style: const TextStyle(color: InfernalColors.textPrimary),
+                    validator: (val) {
+                      final cleaned = (val ?? '').trim();
+                      if (cleaned.isEmpty) return null;
+                      if (!emailPattern.hasMatch(cleaned)) {
+                        return 'Enter a valid email or leave blank.';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+              ),
             ),
-        ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(canEdit ? 'CANCEL' : 'CLOSE'),
+            ),
+            if (canEdit)
+              ElevatedButton(
+                onPressed: () {
+                  if (!(formKey.currentState?.validate() ?? false)) return;
+                  ref.read(localSettingsServiceProvider).updateShopProfile(
+                        shopName: nameCtrl.text.trim(),
+                        timezone: currentTz,
+                        replyToEmail: replyToCtrl.text.trim(),
+                      );
+                  Navigator.pop(ctx);
+                },
+                child: const Text('SAVE'),
+              ),
+          ],
+        ),
       ),
-    ).whenComplete(nameCtrl.dispose);
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      replyToCtrl.dispose();
+    });
   }
 
   void _showPricingDialog(

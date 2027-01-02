@@ -55,6 +55,8 @@ SettingsSnapshot _settingsSnapshot(String shopName) => SettingsSnapshot(
       'shopName': shopName,
       'logoPath': '',
       'accentColor': '#FF0000',
+      'timezone': 'America/New_York',
+      'replyToEmail': 'hello@studio.test',
       'depositType': 'percentage',
       'depositAmount': 25.0,
       'tattooPerHour': 175.0,

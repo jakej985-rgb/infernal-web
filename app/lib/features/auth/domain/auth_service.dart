@@ -224,6 +224,28 @@ class AuthService extends _$AuthService {
     }
   }
 
+  /// Requests a self-service password reset email that lands on `/reset-password`.
+  ///
+  /// Uses the current web origin when running on http/https so preview, local
+  /// dev (`http://localhost:3000`), and production origins match Supabase's
+  /// redirect allowlist.
+  Future<void> requestPasswordReset(String email) async {
+    final cleaned = email.trim();
+    if (cleaned.isEmpty || !cleaned.contains('@')) {
+      throw Exception('Enter a valid email address.');
+    }
+    final redirectTo = _passwordResetRedirectUrl();
+    final client = sb.Supabase.instance.client;
+    await client.auth.resetPasswordForEmail(cleaned, redirectTo: redirectTo);
+  }
+
+  String _passwordResetRedirectUrl() {
+    if (kIsWeb && (Uri.base.scheme == 'http' || Uri.base.scheme == 'https')) {
+      return '${Uri.base.origin}/reset-password';
+    }
+    return 'https://www.inkandsteel.xyz/reset-password';
+  }
+
   /// Leaves the recovery screen without changing the password. Ends the
   /// recovery session so the user can return to the sign-in screen.
   Future<void> cancelPasswordRecovery() async {
