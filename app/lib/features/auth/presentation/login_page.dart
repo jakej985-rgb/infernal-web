@@ -11,6 +11,7 @@ import '../../../shared/util/app_version_helper.dart';
 import '../../../shared/util/error_message_helper.dart';
 import '../domain/auth_service.dart';
 import '../domain/auth_state.dart';
+import 'widgets/forgot_password_dialog.dart';
 
 /// Login page implementing local authentication
 class LoginPage extends ConsumerStatefulWidget {
@@ -25,6 +26,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
+  bool _obscurePassword = true;
   final _focusNode = FocusNode();
   int _tapCount = 0;
 
@@ -41,6 +43,26 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       ref
           .read(authServiceProvider.notifier)
           .login(_usernameController.text, _passwordController.text);
+    }
+  }
+
+  Future<void> _showForgotPasswordDialog() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (_) => ForgotPasswordDialog(
+        initialEmail: _usernameController.text.trim(),
+      ),
+    );
+    if (submitted == true && mounted) {
+      messenger.showSnackBar(
+        const SnackBar(
+          backgroundColor: InfernalColors.success,
+          content: Text(
+            'If an account exists for that email, a reset link has been sent.',
+          ),
+        ),
+      );
     }
   }
 
@@ -186,17 +208,47 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         const SizedBox(height: InfernalSpacing.md),
                         TextFormField(
                           controller: _passwordController,
-                          obscureText: true,
-                          decoration: const InputDecoration(
+                          obscureText: _obscurePassword,
+                          decoration: InputDecoration(
                             labelText: 'Password',
-                            prefixIcon: Icon(Icons.lock_outline),
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword
+                                  ? 'Show password'
+                                  : 'Hide password',
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                              ),
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
+                            ),
                           ),
                           validator: (value) => value == null || value.isEmpty
                               ? 'Password required'
                               : null,
                           onFieldSubmitted: (_) => _login(),
                         ),
-                        const SizedBox(height: InfernalSpacing.xl),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed:
+                                _isLoading ? null : _showForgotPasswordDialog,
+                            style: TextButton.styleFrom(
+                              foregroundColor: InfernalColors.textSecondary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
+                              ),
+                            ),
+                            child: const Text('Forgot password?'),
+                          ),
+                        ),
+                        const SizedBox(height: InfernalSpacing.md),
                         SizedBox(
                           width: double.infinity,
                           child: ElevatedButton(

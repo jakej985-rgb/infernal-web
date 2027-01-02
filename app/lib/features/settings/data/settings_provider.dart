@@ -5,10 +5,35 @@ import '../../../shared/data/org_provider.dart';
 
 part 'settings_provider.g.dart';
 
+const String kDefaultShopTimezone = 'America/Denver';
+
+const List<(String id, String label)> kCommonShopTimezones = [
+  ('America/New_York', 'Eastern Time (ET)'),
+  ('America/Chicago', 'Central Time (CT)'),
+  ('America/Denver', 'Mountain Time (MT)'),
+  ('America/Phoenix', 'Arizona (MST, no DST)'),
+  ('America/Los_Angeles', 'Pacific Time (PT)'),
+  ('America/Anchorage', 'Alaska Time (AKT)'),
+  ('Pacific/Honolulu', 'Hawaii Time (HST)'),
+  ('America/Toronto', 'Toronto (ET)'),
+  ('America/Vancouver', 'Vancouver (PT)'),
+  ('Europe/London', 'London (GMT/BST)'),
+  ('Europe/Dublin', 'Dublin (GMT/IST)'),
+  ('Europe/Berlin', 'Berlin (CET/CEST)'),
+  ('Europe/Paris', 'Paris (CET/CEST)'),
+  ('Europe/Amsterdam', 'Amsterdam (CET/CEST)'),
+  ('Australia/Sydney', 'Sydney (AET)'),
+  ('Australia/Melbourne', 'Melbourne (AET)'),
+  ('Pacific/Auckland', 'Auckland (NZT)'),
+  ('UTC', 'UTC'),
+];
+
 class ShopSettings {
   final String shopName;
   final String logoPath;
   final String accentColor;
+  final String timezone;
+  final String replyToEmail;
   final String depositType;
   final double depositAmount;
   final double tattooPerHour;
@@ -21,6 +46,8 @@ class ShopSettings {
     this.shopName = 'Infernal Ink & Steel',
     this.logoPath = '',
     this.accentColor = '#FF0000',
+    this.timezone = kDefaultShopTimezone,
+    this.replyToEmail = '',
     this.depositType = 'percentage',
     this.depositAmount = 20.0,
     this.tattooPerHour = 150.0,
@@ -34,6 +61,8 @@ class ShopSettings {
     String? shopName,
     String? logoPath,
     String? accentColor,
+    String? timezone,
+    String? replyToEmail,
     String? depositType,
     double? depositAmount,
     double? tattooPerHour,
@@ -46,6 +75,8 @@ class ShopSettings {
       shopName: shopName ?? this.shopName,
       logoPath: logoPath ?? this.logoPath,
       accentColor: accentColor ?? this.accentColor,
+      timezone: timezone ?? this.timezone,
+      replyToEmail: replyToEmail ?? this.replyToEmail,
       depositType: depositType ?? this.depositType,
       depositAmount: depositAmount ?? this.depositAmount,
       tattooPerHour: tattooPerHour ?? this.tattooPerHour,
@@ -81,6 +112,9 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
           'Infernal Ink & Steel',
       logoPath: prefs.getString(_cacheKey(orgId, 'logo_path')) ?? '',
       accentColor: prefs.getString(_cacheKey(orgId, 'accent_color')) ?? '#FF0000',
+      timezone:
+          prefs.getString(_cacheKey(orgId, 'timezone')) ?? kDefaultShopTimezone,
+      replyToEmail: prefs.getString(_cacheKey(orgId, 'reply_to_email')) ?? '',
       depositType:
           prefs.getString(_cacheKey(orgId, 'deposit_type')) ?? 'percentage',
       depositAmount: prefs.getDouble(_cacheKey(orgId, 'deposit_amount')) ?? 20.0,
@@ -133,6 +167,8 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
       shopName: data['shopName'] as String? ?? 'Infernal Ink & Steel',
       logoPath: data['logoPath'] as String? ?? '',
       accentColor: data['accentColor'] as String? ?? '#FF0000',
+      timezone: _normalizeTimezone(data['timezone'] as String?),
+      replyToEmail: (data['replyToEmail'] as String? ?? '').trim(),
       depositType: data['depositType'] as String? ?? 'percentage',
       depositAmount: (data['depositAmount'] as num?)?.toDouble() ?? 20.0,
       tattooPerHour: (data['tattooPerHour'] as num?)?.toDouble() ?? 150.0,
@@ -143,6 +179,11 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
     );
   }
 
+  String _normalizeTimezone(String? raw) {
+    final cleaned = raw?.trim() ?? '';
+    return cleaned.isEmpty ? kDefaultShopTimezone : cleaned;
+  }
+
   Future<void> _saveToCache(String orgId, ShopSettings settings) async {
     if (orgId.isEmpty) return;
     final prefs = ref.read(sharedPreferencesProvider);
@@ -151,6 +192,11 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
     await prefs.setString(
       _cacheKey(orgId, 'accent_color'),
       settings.accentColor,
+    );
+    await prefs.setString(_cacheKey(orgId, 'timezone'), settings.timezone);
+    await prefs.setString(
+      _cacheKey(orgId, 'reply_to_email'),
+      settings.replyToEmail,
     );
     await prefs.setString(
       _cacheKey(orgId, 'deposit_type'),
@@ -183,11 +229,15 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
     String? shopName,
     String? logoPath,
     String? accentColor,
+    String? timezone,
+    String? replyToEmail,
   }) async {
     await ref.read(settingsServiceProvider).updateShopProfile(
           shopName: shopName,
           logoPath: logoPath,
           accentColor: accentColor,
+          timezone: timezone,
+          replyToEmail: replyToEmail,
         );
   }
 
@@ -224,6 +274,8 @@ class ShopSettingsNotifier extends _$ShopSettingsNotifier {
       'settings.shopName': defaultSettings.shopName,
       'settings.logoPath': defaultSettings.logoPath,
       'settings.accentColor': defaultSettings.accentColor,
+      'settings.timezone': defaultSettings.timezone,
+      'settings.replyToEmail': null,
       'settings.depositType': defaultSettings.depositType,
       'settings.depositAmount': defaultSettings.depositAmount,
       'settings.tattooPerHour': defaultSettings.tattooPerHour,
@@ -250,6 +302,8 @@ class LocalSettingsService {
     String? shopName,
     String? logoPath,
     String? accentColor,
+    String? timezone,
+    String? replyToEmail,
   }) async {
     await _ref
         .read(shopSettingsProvider.notifier)
@@ -257,6 +311,8 @@ class LocalSettingsService {
           shopName: shopName,
           logoPath: logoPath,
           accentColor: accentColor,
+          timezone: timezone,
+          replyToEmail: replyToEmail,
         );
   }
 

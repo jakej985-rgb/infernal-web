@@ -180,12 +180,13 @@ serve(async (req: Request) => {
     const rawSubject = typeof claimData.comm.subject === "string"
       ? claimData.comm.subject
       : "";
-    // Look up studio display name for From header and friendly fallback subject.
+    // Look up studio display name and optional Reply-To address.
     let shopName = "";
+    let replyTo: string | undefined;
     const [{ data: shopSettings }, { data: orgRow }] = await Promise.all([
       supabaseAdmin
         .from("settings")
-        .select("shop_name")
+        .select("shop_name, reply_to_email")
         .eq("org_id", orgId)
         .maybeSingle(),
       supabaseAdmin
@@ -198,6 +199,9 @@ serve(async (req: Request) => {
       shopName = shopSettings.shop_name.trim();
     } else if (orgRow && typeof orgRow.name === "string" && orgRow.name.trim()) {
       shopName = orgRow.name.trim();
+    }
+    if (shopSettings && isValidEmailAddress(shopSettings.reply_to_email)) {
+      replyTo = shopSettings.reply_to_email.trim();
     }
     const subject = resolveFallbackSubject(rawSubject, shopName);
     const htmlBody = formatPlainTextEmailHtml(body);
@@ -260,7 +264,7 @@ serve(async (req: Request) => {
       const gmailFrom = fromEmail === "me"
         ? "me"
         : formatFromHeader(shopName, fromEmail);
-      const gmailBody = makeGmailBody(toEmail, gmailFrom, subject, htmlBody);
+      const gmailBody = makeGmailBody(toEmail, gmailFrom, subject, htmlBody, replyTo);
       sendAttemptStarted = true;
       const sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
         method: "POST",
@@ -317,6 +321,7 @@ serve(async (req: Request) => {
       await transporter.sendMail({
         from: formatFromHeader(shopName, smtpUser),
         to: toEmail,
+        ...(replyTo ? { replyTo } : {}),
         subject,
         text: body,
         html: htmlBody,

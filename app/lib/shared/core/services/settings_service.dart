@@ -44,6 +44,8 @@ class SettingsService {
             'shopName': row['shop_name'],
             'logoPath': row['logo_path'],
             'accentColor': row['accent_color'],
+            'timezone': row['timezone'],
+            'replyToEmail': row['reply_to_email'],
             'depositType': row['deposit_type'],
             'depositAmount': (row['deposit_amount'] as num?)?.toDouble(),
             'tattooPerHour': (row['tattoo_per_hour'] as num?)?.toDouble(),
@@ -63,12 +65,21 @@ class SettingsService {
     String? shopName,
     String? logoPath,
     String? accentColor,
+    String? timezone,
+    String? replyToEmail,
   }) async {
     final client = sb.Supabase.instance.client;
     final updates = <String, dynamic>{};
     if (shopName != null) updates['shop_name'] = shopName;
     if (logoPath != null) updates['logo_path'] = logoPath;
     if (accentColor != null) updates['accent_color'] = accentColor;
+    if (timezone != null && timezone.trim().isNotEmpty) {
+      updates['timezone'] = timezone.trim();
+    }
+    if (replyToEmail != null) {
+      final cleaned = replyToEmail.trim();
+      updates['reply_to_email'] = cleaned.isEmpty ? null : cleaned;
+    }
 
     await client
         .from('settings')
