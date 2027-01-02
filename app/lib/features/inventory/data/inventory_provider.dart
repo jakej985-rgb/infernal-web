@@ -14,7 +14,7 @@ Stream<List<domain.InventoryItem>> inventoryItems(Ref ref) {
 }
 
 @riverpod
-class InventoryService extends _$InventoryService {
+class InventoryActions extends _$InventoryActions {
   @override
   FutureOr<void> build() {}
 

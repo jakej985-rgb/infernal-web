@@ -108,7 +108,10 @@ class _FakeCommunicationService extends CommunicationService {
   final List<_TrackedStream<List<CommunicationRitual>>> calls;
 
   @override
-  Stream<List<CommunicationRitual>> watchCommunications({String? orgId}) {
+  Stream<List<CommunicationRitual>> watchCommunications({
+    String? orgId,
+    int limit = 300,
+  }) {
     final tracked = _TrackedStream<List<CommunicationRitual>>(
       orgId ?? '<missing>',
     );

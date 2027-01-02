@@ -185,7 +185,7 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
           lastOrderedAt: null,
           updatedAt: DateTime.now(),
         );
-        await ref.read(inventoryServiceProvider.notifier).addItem(item);
+        await ref.read(inventoryActionsProvider.notifier).addItem(item);
       } else {
         final updatedItem = widget.item!.copyWith(
           name: name,
@@ -206,7 +206,7 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
           updatedAt: DateTime.now(),
         );
         await ref
-            .read(inventoryServiceProvider.notifier)
+            .read(inventoryActionsProvider.notifier)
             .updateItem(updatedItem);
       }
       if (!mounted) return;
@@ -252,7 +252,7 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
     if (confirmed != true || !mounted) return;
     setState(() => _saving = true);
     try {
-      await ref.read(inventoryServiceProvider.notifier).deleteItem(item.id);
+      await ref.read(inventoryActionsProvider.notifier).deleteItem(item.id);
       if (!mounted) return;
       Navigator.pop(context);
     } catch (e) {

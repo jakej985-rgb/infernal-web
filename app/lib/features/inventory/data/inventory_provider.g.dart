@@ -48,35 +48,35 @@ final class InventoryItemsProvider
   }
 }
 
-String _$inventoryItemsHash() => r'5e1499f0dfa0f7b8f5877848a33fc7b76e29ce08';
+String _$inventoryItemsHash() => r'b9e8e388f2f99db8bede94cb38ff6c2996208b24';
 
-@ProviderFor(InventoryService)
-final inventoryServiceProvider = InventoryServiceProvider._();
+@ProviderFor(InventoryActions)
+final inventoryActionsProvider = InventoryActionsProvider._();
 
-final class InventoryServiceProvider
-    extends $AsyncNotifierProvider<InventoryService, void> {
-  InventoryServiceProvider._()
+final class InventoryActionsProvider
+    extends $AsyncNotifierProvider<InventoryActions, void> {
+  InventoryActionsProvider._()
     : super(
         from: null,
         argument: null,
         retry: null,
-        name: r'inventoryServiceProvider',
+        name: r'inventoryActionsProvider',
         isAutoDispose: true,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
 
   @override
-  String debugGetCreateSourceHash() => _$inventoryServiceHash();
+  String debugGetCreateSourceHash() => _$inventoryActionsHash();
 
   @$internal
   @override
-  InventoryService create() => InventoryService();
+  InventoryActions create() => InventoryActions();
 }
 
-String _$inventoryServiceHash() => r'210f2fcd516e61373ad5dad7f5724bbf16d8e650';
+String _$inventoryActionsHash() => r'86264c264b5cde5bec1e1d101728890e2c82b081';
 
-abstract class _$InventoryService extends $AsyncNotifier<void> {
+abstract class _$InventoryActions extends $AsyncNotifier<void> {
   FutureOr<void> build();
   @$mustCallSuper
   @override
