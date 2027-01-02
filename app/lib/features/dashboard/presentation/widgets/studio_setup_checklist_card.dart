@@ -179,53 +179,57 @@ class _StudioSetupChecklistCardState
               InkWell(
                 borderRadius: BorderRadius.circular(InfernalRadius.sm),
                 onTap: () => context.go(step.route),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Icon(
-                        step.done
-                            ? Icons.check_circle
-                            : Icons.radio_button_unchecked,
-                        size: 18,
-                        color: step.done
-                            ? InfernalColors.success
-                            : InfernalColors.textMuted,
-                      ),
-                      const SizedBox(width: InfernalSpacing.sm),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              step.title,
-                              style: TextStyle(
-                                color: step.done
-                                    ? InfernalColors.textMuted
-                                    : InfernalColors.textPrimary,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                decoration: step.done
-                                    ? TextDecoration.lineThrough
-                                    : null,
-                              ),
-                            ),
-                            Text(
-                              step.subtitle,
-                              style: const TextStyle(
-                                color: InfernalColors.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      children: [
+                        Icon(
+                          step.done
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 18,
+                          color: step.done
+                              ? InfernalColors.success
+                              : InfernalColors.textMuted,
                         ),
-                      ),
-                      const Icon(
-                        Icons.chevron_right,
-                        size: 18,
-                        color: InfernalColors.textMuted,
-                      ),
-                    ],
+                        const SizedBox(width: InfernalSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                step.title,
+                                style: TextStyle(
+                                  color: step.done
+                                      ? InfernalColors.textMuted
+                                      : InfernalColors.textPrimary,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  decoration: step.done
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              Text(
+                                step.subtitle,
+                                style: const TextStyle(
+                                  color: InfernalColors.textSecondary,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 18,
+                          color: InfernalColors.textMuted,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
