@@ -2,6 +2,7 @@ import 'package:infernal_ink_steel/shared/data/org_labels_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
 import '../data/clients_provider.dart';
 import 'widgets/client_status_chip.dart';
@@ -9,12 +10,14 @@ import '../../../shared/data/infernal_labels_provider.dart';
 import '../../../shared/util/error_message_helper.dart';
 import '../../../app/router.dart';
 import '../../../shared/domain/role_permissions.dart';
+import '../../appointments/data/appointments_provider.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../../../shared/domain/communication.dart';
 import '../../communications/data/communications_provider.dart';
 import '../../id_scans/presentation/id_scans_section.dart';
 import '../../private_documents/presentation/private_documents_section.dart';
+import '../../quotes/data/quotes_provider.dart';
 
 
 class ClientDetailsPage extends ConsumerWidget {
@@ -42,10 +45,12 @@ class ClientDetailsPage extends ConsumerWidget {
         foregroundColor: InfernalColors.textPrimary,
         actions: [
           IconButton(
+            tooltip: 'Edit contact',
             icon: const Icon(Icons.edit),
             onPressed: () => context.go('${AppRoutes.clients}/$id/edit'),
           ),
           IconButton(
+            tooltip: 'Delete contact',
             icon: const Icon(Icons.delete, color: InfernalColors.error),
             onPressed: () => _deleteClient(context, ref, id),
           ),
@@ -106,6 +111,55 @@ class ClientDetailsPage extends ConsumerWidget {
                     ],
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    InfernalSpacing.md,
+                    InfernalSpacing.md,
+                    InfernalSpacing.md,
+                    0,
+                  ),
+                  child: Wrap(
+                    spacing: InfernalSpacing.sm,
+                    runSpacing: InfernalSpacing.sm,
+                    children: [
+                      ElevatedButton.icon(
+                        key: const ValueKey('client-book-appointment-button'),
+                        icon: const Icon(Icons.event_outlined, size: 16),
+                        label: const Text('Book Appointment'),
+                        onPressed: () => context.go(
+                          '${AppRoutes.appointments}/new?clientId=$id',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('client-new-quote-button'),
+                        icon: const Icon(Icons.request_quote_outlined, size: 16),
+                        label: const Text('New Quote'),
+                        onPressed: () => context.go(
+                          '${AppRoutes.quotes}/new?clientId=$id',
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        key: const ValueKey('client-message-button'),
+                        icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                        label: const Text('Message'),
+                        onPressed: () {
+                          final trimmedEmail = client.email.trim();
+                          if (trimmedEmail.isNotEmpty) {
+                            _showQuickEmailSheet(
+                              context,
+                              ref,
+                              clientId: client.id,
+                              clientName: client.fullName,
+                              clientEmail: trimmedEmail,
+                            );
+                          } else {
+                            context.go(AppRoutes.communications);
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: InfernalSpacing.md),
                 // Info
                 ListTile(
@@ -155,7 +209,10 @@ class ClientDetailsPage extends ConsumerWidget {
                   ),
                 ),
                 const Divider(color: InfernalColors.divider, height: 1),
-                
+                const SizedBox(height: InfernalSpacing.md),
+                _ClientSessionsSection(clientId: id),
+                const SizedBox(height: InfernalSpacing.md),
+                _ClientQuotesSection(clientId: id),
                 const SizedBox(height: InfernalSpacing.lg),
                 Consumer(
                   builder: (context, ref, _) {
@@ -236,6 +293,171 @@ class ClientDetailsPage extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ClientSessionsSection extends ConsumerWidget {
+  const _ClientSessionsSection({required this.clientId});
+
+  final int clientId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final apptsAsync = ref.watch(allAppointmentsProvider);
+    return apptsAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (appts) {
+        final matching = appts
+            .where((a) => !a.isDeleted && a.clientId == clientId)
+            .toList()
+          ..sort((a, b) => b.dateTime.compareTo(a.dateTime));
+        final visible = matching.take(5).toList();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'SESSIONS',
+                style: TextStyle(
+                  color: InfernalColors.gold,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: InfernalSpacing.xs),
+              if (visible.isEmpty)
+                const Text(
+                  'No sessions booked yet.',
+                  style: TextStyle(
+                    color: InfernalColors.textMuted,
+                    fontSize: 13,
+                  ),
+                )
+              else
+                for (final appt in visible)
+                  Card(
+                    color: InfernalColors.surface,
+                    margin: const EdgeInsets.only(bottom: InfernalSpacing.xs),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(
+                        Icons.event,
+                        color: InfernalColors.blood,
+                        size: 18,
+                      ),
+                      title: Text(
+                        appt.serviceType,
+                        style: const TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        '${DateFormat('MMM d, y • h:mm a').format(appt.dateTime)} — ${appt.status}',
+                        style: const TextStyle(
+                          color: InfernalColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right,
+                        color: InfernalColors.textMuted,
+                        size: 18,
+                      ),
+                      onTap: () =>
+                          context.go('${AppRoutes.appointments}/${appt.id}'),
+                    ),
+                  ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ClientQuotesSection extends ConsumerWidget {
+  const _ClientQuotesSection({required this.clientId});
+
+  final int clientId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final quotesAsync = ref.watch(allQuotesProvider);
+    return quotesAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, _) => const SizedBox.shrink(),
+      data: (quotes) {
+        final matching = quotes.where((q) => q.clientId == clientId).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        final visible = matching.take(5).toList();
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: InfernalSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'QUOTES',
+                style: TextStyle(
+                  color: InfernalColors.arcane,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 1.5,
+                ),
+              ),
+              const SizedBox(height: InfernalSpacing.xs),
+              if (visible.isEmpty)
+                const Text(
+                  'No quotes created yet.',
+                  style: TextStyle(
+                    color: InfernalColors.textMuted,
+                    fontSize: 13,
+                  ),
+                )
+              else
+                for (final q in visible)
+                  Card(
+                    color: InfernalColors.surface,
+                    margin: const EdgeInsets.only(bottom: InfernalSpacing.xs),
+                    child: ListTile(
+                      dense: true,
+                      leading: const Icon(
+                        Icons.request_quote,
+                        color: InfernalColors.arcane,
+                        size: 18,
+                      ),
+                      title: Text(
+                        q.placement.trim().isEmpty ? q.style : q.placement,
+                        style: const TextStyle(
+                          color: InfernalColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        q.priceLow == q.priceHigh
+                            ? '\$${q.priceLow.toStringAsFixed(0)} — ${DateFormat('MMM d, y').format(q.createdAt)}'
+                            : '\$${q.priceLow.toStringAsFixed(0)}–\$${q.priceHigh.toStringAsFixed(0)} — ${DateFormat('MMM d, y').format(q.createdAt)}',
+                        style: const TextStyle(
+                          color: InfernalColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.chevron_right,
+                        color: InfernalColors.textMuted,
+                        size: 18,
+                      ),
+                      onTap: () => context.go('${AppRoutes.quotes}/${q.id}'),
+                    ),
+                  ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

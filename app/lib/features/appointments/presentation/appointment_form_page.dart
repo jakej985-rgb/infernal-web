@@ -18,14 +18,29 @@ import '../../../../shared/presentation/labels/infernal_labels.dart';
 import '../../../../shared/util/error_message_helper.dart';
 import 'widgets/client_selection_modal.dart';
 
+int defaultDurationForService(String serviceType) {
+  switch (serviceType) {
+    case 'Piercing':
+    case 'Consultation':
+      return 30;
+    case 'Touch-up':
+      return 60;
+    case 'Tattoo':
+    default:
+      return 120;
+  }
+}
+
 class AppointmentFormPage extends ConsumerStatefulWidget {
   final String? appointmentId;
   final String? sourceQuoteId;
+  final String? initialClientId;
 
   const AppointmentFormPage({
     super.key,
     this.appointmentId,
     this.sourceQuoteId,
+    this.initialClientId,
   });
 
   @override
@@ -50,7 +65,9 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
   String? _sourceQuoteUuid;
   int? _sourceQuoteIntId;
 
-  final _durationCtrl = TextEditingController(text: '60');
+  bool _durationManuallyEdited = false;
+  bool _isSettingDurationProgrammatically = false;
+  final _durationCtrl = TextEditingController(text: '120');
   final _depositAmountCtrl = TextEditingController(text: '0');
   final _notesCtrl = TextEditingController();
 
@@ -69,6 +86,24 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _durationCtrl.addListener(_onDurationChanged);
+  }
+
+  void _onDurationChanged() {
+    if (!_isSettingDurationProgrammatically) {
+      _durationManuallyEdited = true;
+    }
+  }
+
+  void _setDurationText(String value) {
+    _isSettingDurationProgrammatically = true;
+    _durationCtrl.text = value;
+    _isSettingDurationProgrammatically = false;
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_isInit) {
@@ -79,6 +114,7 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
 
   @override
   void dispose() {
+    _durationCtrl.removeListener(_onDurationChanged);
     _durationCtrl.dispose();
     _depositAmountCtrl.dispose();
     _notesCtrl.dispose();
@@ -93,6 +129,10 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
         final apt = await ref.read(appointmentDetailProvider(id).future);
 
         if (apt != null && mounted) {
+          final loadedClient = await ref
+              .read(clientServiceProvider)
+              .getClientById(apt.clientId);
+          if (!mounted) return;
           setState(() {
             _date = apt.dateTime;
             _time = TimeOfDay.fromDateTime(apt.dateTime);
@@ -103,26 +143,28 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
                 ? apt.depositAmount.toStringAsFixed(0)
                 : '0';
             _sourceQuoteUuid = apt.sourceQuoteUuid;
-            _durationCtrl.text = apt.durationMinutes.toString();
+            _setDurationText(apt.durationMinutes.toString());
+            _durationManuallyEdited = true;
             _notesCtrl.text = apt.notes ?? '';
 
-            _selectedClient = Client(
-              id: apt.clientId,
-              firstName: apt.clientName,
-              lastName: '',
-              middleName: '',
-              phone: '',
-              email: '',
-              notes: '',
-              visits: 0,
-              photoPath: '',
-              status: ClientStatus.bound,
-              createdAt: DateTime.now(),
-              lastModifiedUtc: DateTime.now(),
-              lastModifiedBy: '',
-              isDeleted: false,
-              syncId: '',
-            );
+            _selectedClient = loadedClient ??
+                Client(
+                  id: apt.clientId,
+                  firstName: apt.clientName,
+                  lastName: '',
+                  middleName: '',
+                  phone: '',
+                  email: '',
+                  notes: '',
+                  visits: 0,
+                  photoPath: '',
+                  status: ClientStatus.bound,
+                  createdAt: DateTime.now(),
+                  lastModifiedUtc: DateTime.now(),
+                  lastModifiedBy: '',
+                  isDeleted: false,
+                  syncId: '',
+                );
           });
         }
       }
@@ -163,7 +205,8 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
         _sourceQuoteUuid = mapper.getUuid('quote', qId);
         _selectedClient = matchedClient;
         _serviceType = 'Tattoo';
-        _durationCtrl.text = durationMinutes.toString();
+        _setDurationText(durationMinutes.toString());
+        _durationManuallyEdited = true;
         _depositAmountCtrl.text = quote.recommendedDeposit > 0
             ? quote.recommendedDeposit.toStringAsFixed(0)
             : '0';
@@ -175,6 +218,16 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
             : DepositStatus.none.dbValue;
         _notesCtrl.text = summaryParts.join('\n');
       });
+      return;
+    }
+
+    if (widget.initialClientId != null) {
+      final cId = int.tryParse(widget.initialClientId!);
+      if (cId == null) return;
+      final client = await ref.read(clientServiceProvider).getClientById(cId);
+      if (client != null && mounted) {
+        setState(() => _selectedClient = client);
+      }
     }
   }
 
@@ -199,11 +252,13 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
   }
 
   Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final lastDate = DateTime(now.year + 5, 12, 31);
     final picked = await showDatePicker(
       context: context,
-      initialDate: _date,
+      initialDate: _date.isAfter(lastDate) ? lastDate : _date,
       firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
+      lastDate: lastDate,
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -503,7 +558,19 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
                     items: _serviceTypes
                         .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                         .toList(),
-                    onChanged: (val) => setState(() => _serviceType = val!),
+                    onChanged: (val) {
+                      if (val == null) return;
+                      setState(() {
+                        _serviceType = val;
+                        if (!_durationManuallyEdited &&
+                            widget.appointmentId == null &&
+                            widget.sourceQuoteId == null) {
+                          _setDurationText(
+                            defaultDurationForService(val).toString(),
+                          );
+                        }
+                      });
+                    },
                   ),
                 ),
                 if (widget.appointmentId != null) ...[
@@ -630,6 +697,27 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
                 alignLabelWithHint: true,
               ),
             ),
+            const SizedBox(height: InfernalSpacing.xl),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const ValueKey('appointment-submit-button'),
+                onPressed: _isLoading ? null : _save,
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.check),
+                label: Text(
+                  widget.appointmentId == null
+                      ? 'BOOK APPOINTMENT'
+                      : 'SAVE APPOINTMENT',
+                ),
+              ),
+            ),
+            const SizedBox(height: InfernalSpacing.lg),
           ],
         ),
       ),

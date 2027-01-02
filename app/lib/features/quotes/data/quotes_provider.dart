@@ -14,6 +14,13 @@ class QuoteSearchQuery extends _$QuoteSearchQuery {
 }
 
 @riverpod
+Stream<List<domain.Quote>> allQuotes(Ref ref) {
+  final orgId = ref.watch(orgIdProvider);
+  final quoteService = ref.watch(srv.quoteServiceProvider);
+  return quoteService.watchQuotes(orgId: orgId);
+}
+
+@riverpod
 Stream<List<domain.Quote>> filteredQuotes(Ref ref) {
   final orgId = ref.watch(orgIdProvider);
   final query = ref.watch(quoteSearchQueryProvider);

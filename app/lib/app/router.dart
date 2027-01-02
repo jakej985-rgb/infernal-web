@@ -202,6 +202,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: 'new',
                 builder: (context, state) => AppointmentFormPage(
                   sourceQuoteId: state.uri.queryParameters['quoteId'],
+                  initialClientId: state.uri.queryParameters['clientId'],
                 ),
               ),
               GoRoute(
@@ -255,6 +256,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 path: 'new',
                 builder: (context, state) => QuoteFormPage(
                   inquiryId: state.uri.queryParameters['inquiryId'],
+                  initialClientId: state.uri.queryParameters['clientId'],
                 ),
               ),
               GoRoute(

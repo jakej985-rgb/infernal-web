@@ -61,6 +61,47 @@ abstract class _$QuoteSearchQuery extends $Notifier<String> {
   }
 }
 
+@ProviderFor(allQuotes)
+final allQuotesProvider = AllQuotesProvider._();
+
+final class AllQuotesProvider
+    extends
+        $FunctionalProvider<
+          AsyncValue<List<domain.Quote>>,
+          List<domain.Quote>,
+          Stream<List<domain.Quote>>
+        >
+    with
+        $FutureModifier<List<domain.Quote>>,
+        $StreamProvider<List<domain.Quote>> {
+  AllQuotesProvider._()
+    : super(
+        from: null,
+        argument: null,
+        retry: null,
+        name: r'allQuotesProvider',
+        isAutoDispose: true,
+        dependencies: null,
+        $allTransitiveDependencies: null,
+      );
+
+  @override
+  String debugGetCreateSourceHash() => _$allQuotesHash();
+
+  @$internal
+  @override
+  $StreamProviderElement<List<domain.Quote>> $createElement(
+    $ProviderPointer pointer,
+  ) => $StreamProviderElement(pointer);
+
+  @override
+  Stream<List<domain.Quote>> create(Ref ref) {
+    return allQuotes(ref);
+  }
+}
+
+String _$allQuotesHash() => r'2250b92486b2f877b49b56baa75198d48d9b3fa0';
+
 @ProviderFor(filteredQuotes)
 final filteredQuotesProvider = FilteredQuotesProvider._();
 
@@ -100,7 +141,7 @@ final class FilteredQuotesProvider
   }
 }
 
-String _$filteredQuotesHash() => r'0e931e46fb7c496fc7fb59f586c2967933bd9477';
+String _$filteredQuotesHash() => r'5de8047cfa6e2b182fccf204323235dd4fe03795';
 
 @ProviderFor(quoteDetail)
 final quoteDetailProvider = QuoteDetailFamily._();
