@@ -26,6 +26,16 @@ void main() {
     );
     expect(full.any((c) => c.title == 'Documents'), isTrue);
     expect(full.any((c) => c.title == 'Integrations'), isTrue);
+    expect(full.any((c) => c.title == 'Inventory'), isTrue);
+    expect(full.any((c) => c.title == 'Team & Users'), isFalse);
+
+    final shopAdmin = buildStaticCommands(
+      isPlatformAdmin: false,
+      isShopAdmin: true,
+      canViewDocs: true,
+    );
+    expect(shopAdmin.any((c) => c.title == 'Team & Users'), isTrue);
+    expect(shopAdmin.any((c) => c.title == 'System Status'), isTrue);
   });
 
   test('filterCommandEntries matches title, subtitle, and keywords', () {

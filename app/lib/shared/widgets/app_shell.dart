@@ -190,6 +190,7 @@ class AppShell extends ConsumerWidget {
       showCommandPalette(
         context,
         isPlatformAdmin: isPlatformAdmin,
+        isShopAdmin: RolePermissions.isShopAdmin(currentUser),
         canViewDocs: canViewDocs,
       );
     }
@@ -205,7 +206,11 @@ class AppShell extends ConsumerWidget {
         child: Scaffold(
           drawer: isWide
               ? null
-              : _AppDrawer(currentPath: currentPath, items: items),
+              : _AppDrawer(
+                  currentPath: currentPath,
+                  items: items,
+                  onOpenPalette: openPalette,
+                ),
           body: isWide
               ? Row(
                   children: [
@@ -226,10 +231,15 @@ class AppShell extends ConsumerWidget {
 }
 
 class _AppDrawer extends ConsumerWidget {
-  const _AppDrawer({required this.currentPath, required this.items});
+  const _AppDrawer({
+    required this.currentPath,
+    required this.items,
+    required this.onOpenPalette,
+  });
 
   final String currentPath;
   final List<NavItem> items;
+  final VoidCallback onOpenPalette;
 
   int _selectedIndex() => resolveNavSelectedIndex(items, currentPath);
 
@@ -283,6 +293,23 @@ class _AppDrawer extends ConsumerWidget {
               ],
             ),
           ),
+          ListTile(
+            key: const ValueKey('drawer-quick-search-button'),
+            leading: const Icon(Icons.search, color: InfernalColors.gold),
+            title: const Text(
+              'Quick Search',
+              style: TextStyle(color: InfernalColors.textPrimary),
+            ),
+            subtitle: const Text(
+              'Jump to page, action, or client',
+              style: TextStyle(color: InfernalColors.textMuted, fontSize: 11),
+            ),
+            onTap: () {
+              Navigator.pop(context);
+              onOpenPalette();
+            },
+          ),
+          const Divider(height: 1, color: InfernalColors.border),
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: InfernalSpacing.sm),

@@ -25,6 +25,7 @@ class CommandEntry {
 
 List<CommandEntry> buildStaticCommands({
   required bool isPlatformAdmin,
+  bool isShopAdmin = false,
   required bool canViewDocs,
 }) {
   if (isPlatformAdmin) {
@@ -153,12 +154,35 @@ List<CommandEntry> buildStaticCommands({
       keywords: 'messages sms email templates',
     ),
     const CommandEntry(
+      title: 'Inventory',
+      subtitle: 'Supplies, lot tracking & piercing gear',
+      icon: Icons.inventory_2_outlined,
+      route: AppRoutes.inventory,
+      keywords: 'supplies needles ink gloves piercing stock',
+    ),
+    const CommandEntry(
       title: 'Tools',
       subtitle: 'Pain estimator & flash roulette',
       icon: Icons.build_outlined,
       route: AppRoutes.tools,
       keywords: 'flash pain estimator',
     ),
+    if (isShopAdmin) ...[
+      const CommandEntry(
+        title: 'Team & Users',
+        subtitle: 'Manage staff & roles',
+        icon: Icons.group_outlined,
+        route: AppRoutes.adminUsers,
+        keywords: 'staff artists admin roles',
+      ),
+      const CommandEntry(
+        title: 'System Status',
+        subtitle: 'Health, version & logs',
+        icon: Icons.monitor_heart_outlined,
+        route: AppRoutes.systemStatus,
+        keywords: 'health logs diagnostics',
+      ),
+    ],
     const CommandEntry(
       title: 'Settings',
       subtitle: 'Shop profile, pricing & deposits',
@@ -235,12 +259,14 @@ List<CommandEntry> matchClientCommands(
 Future<void> showCommandPalette(
   BuildContext context, {
   required bool isPlatformAdmin,
+  bool isShopAdmin = false,
   required bool canViewDocs,
 }) {
   return showDialog<void>(
     context: context,
     builder: (_) => CommandPaletteDialog(
       isPlatformAdmin: isPlatformAdmin,
+      isShopAdmin: isShopAdmin,
       canViewDocs: canViewDocs,
     ),
   );
@@ -250,10 +276,12 @@ class CommandPaletteDialog extends ConsumerStatefulWidget {
   const CommandPaletteDialog({
     super.key,
     required this.isPlatformAdmin,
+    this.isShopAdmin = false,
     required this.canViewDocs,
   });
 
   final bool isPlatformAdmin;
+  final bool isShopAdmin;
   final bool canViewDocs;
 
   @override
@@ -275,6 +303,7 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
   Widget build(BuildContext context) {
     final baseCommands = buildStaticCommands(
       isPlatformAdmin: widget.isPlatformAdmin,
+      isShopAdmin: widget.isShopAdmin,
       canViewDocs: widget.canViewDocs,
     );
     final clientEntries = !widget.isPlatformAdmin && _query.trim().length >= 2

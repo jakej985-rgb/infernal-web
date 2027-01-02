@@ -275,6 +275,28 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(InventoryFormPage), findsOneWidget);
     expect(find.byKey(const ValueKey('inventory-form-cat-Ink')), findsOne);
+    expect(
+      find.byKey(const ValueKey('inventory-form-delete')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('narrow viewport shows mobile menu button on inventory hub', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(500, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await _pumpHub(
+      tester,
+      _makeUser(role: UserRole.admin, orgId: 'staging-shop-a'),
+    );
+    expect(
+      find.byKey(const ValueKey('inventory-drawer-button')),
+      findsOneWidget,
+    );
   });
 
   testWidgets(
