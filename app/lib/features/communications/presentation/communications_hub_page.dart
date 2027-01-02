@@ -34,6 +34,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
   String? _selectedThreadKey;
   domain.Client? _draftClient;
   bool _mobileShowingThread = false;
+  final Set<int> _retryingIds = {};
 
   @override
   void dispose() {
@@ -49,6 +50,45 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
       if (client.id == id) return client;
     }
     return null;
+  }
+
+  Future<void> _retryFailedEmail(CommunicationRitual ritual) async {
+    if (_retryingIds.contains(ritual.id)) return;
+    setState(() => _retryingIds.add(ritual.id));
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await ref
+          .read(communicationsServiceProvider.notifier)
+          .sendCommunication(
+            CommunicationRitual(
+              id: 0,
+              clientId: ritual.clientId,
+              clientName: ritual.clientName,
+              type: 'Email',
+              direction: 'OUTBOUND',
+              subject: ritual.subject,
+              content: ritual.content,
+              sentAt: DateTime.now(),
+              status: 'PENDING',
+            ),
+          );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Retry queued for delivery.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.error,
+          content: Text('Could not retry email: ${friendlyErrorMessage(e)}'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _retryingIds.remove(ritual.id));
+      }
+    }
   }
 
   Future<void> _sendMessage({
@@ -702,6 +742,53 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
                           color: InfernalColors.textPrimary,
                         ),
                       ),
+                      if (isOut && ritual.type.toLowerCase() == 'email') ...[
+                        if (ritual.status.toUpperCase() == 'FAILED') ...[
+                          const SizedBox(height: InfernalSpacing.xs),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              key: ValueKey('comm-retry-${ritual.id}'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: InfernalColors.gold,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: _retryingIds.contains(ritual.id)
+                                  ? null
+                                  : () => _retryFailedEmail(ritual),
+                              icon: const Icon(Icons.refresh, size: 14),
+                              label: Text(
+                                _retryingIds.contains(ritual.id)
+                                    ? 'RETRYING...'
+                                    : 'RETRY',
+                              ),
+                            ),
+                          ),
+                        ] else if (ritual.status.toUpperCase() ==
+                            'UNCERTAIN') ...[
+                          const SizedBox(height: InfernalSpacing.xs),
+                          const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.warning_amber_rounded,
+                                size: 14,
+                                color: InfernalColors.warning,
+                              ),
+                              SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Delivery uncertain — check your Sent folder before resending.',
+                                  style: TextStyle(
+                                    color: InfernalColors.warning,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
                     ],
                   ),
                 ),

@@ -38,10 +38,12 @@ class AppointmentDetailsPage extends ConsumerWidget {
         foregroundColor: InfernalColors.textPrimary,
         actions: [
           IconButton(
+            tooltip: 'Edit appointment',
             icon: const Icon(Icons.edit),
             onPressed: () => context.go('${AppRoutes.appointments}/$id/edit'),
           ),
           IconButton(
+            tooltip: 'Delete appointment',
             icon: const Icon(Icons.delete, color: InfernalColors.error),
             onPressed: () => _deleteAppointment(context, ref, id, useInfernal, customLabels),
           ),
@@ -245,30 +247,69 @@ class AppointmentDetailsPage extends ConsumerWidget {
                       const SizedBox(width: InfernalSpacing.sm),
                       Expanded(
                         child: ElevatedButton.icon(
+                          key: const ValueKey('appt-noshow-button'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.orange.shade800,
                             foregroundColor: Colors.white,
                           ),
                           icon: const Icon(Icons.cancel_presentation),
                           label: const Text('No Show'),
-                          onPressed: () => _updateStatus(context, ref, apt, 'No Show'),
+                          onPressed: () => _confirmStatusChange(
+                            context,
+                            ref,
+                            apt,
+                            status: 'No Show',
+                            title: 'MARK AS NO SHOW?',
+                            message:
+                                'Mark this appointment with ${apt.clientName} as a no show?',
+                          ),
                         ),
                       ),
                       const SizedBox(width: InfernalSpacing.sm),
                       Expanded(
                         child: ElevatedButton.icon(
+                          key: const ValueKey('appt-cancel-button'),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: Colors.red.shade800,
                             foregroundColor: Colors.white,
                           ),
                           icon: const Icon(Icons.cancel),
                           label: const Text('Cancel'),
-                          onPressed: () => _updateStatus(context, ref, apt, 'Cancelled'),
+                          onPressed: () => _confirmStatusChange(
+                            context,
+                            ref,
+                            apt,
+                            status: 'Cancelled',
+                            title: 'CANCEL APPOINTMENT?',
+                            message:
+                                'Cancel this appointment with ${apt.clientName}?',
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ],
+                const SizedBox(height: InfernalSpacing.lg),
+                Wrap(
+                  spacing: InfernalSpacing.sm,
+                  runSpacing: InfernalSpacing.sm,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('appt-rebook-button'),
+                      icon: const Icon(Icons.event_repeat, size: 16),
+                      label: const Text('Rebook Next Session'),
+                      onPressed: () => context.push(
+                        '${AppRoutes.appointments}/new?clientId=${apt.clientId}',
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('appt-message-button'),
+                      icon: const Icon(Icons.chat_bubble_outline, size: 16),
+                      label: const Text('Message Client'),
+                      onPressed: () => context.go(AppRoutes.communications),
+                    ),
+                  ],
+                ),
               ],
             ),
           );
@@ -316,6 +357,49 @@ class AppointmentDetailsPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmStatusChange(
+    BuildContext context,
+    WidgetRef ref,
+    domain.Appointment apt, {
+    required String status,
+    required String title,
+    required String message,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: InfernalColors.surface,
+        title: Text(
+          title,
+          style: const TextStyle(color: InfernalColors.textPrimary),
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(color: InfernalColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: status == 'Cancelled'
+                  ? Colors.red.shade800
+                  : Colors.orange.shade800,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(status == 'Cancelled' ? 'Cancel Booking' : 'Mark No Show'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await _updateStatus(context, ref, apt, status);
+    }
   }
 
   Future<void> _updateStatus(
