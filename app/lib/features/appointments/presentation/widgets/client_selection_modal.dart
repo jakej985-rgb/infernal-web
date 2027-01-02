@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../app/theme/tokens.dart';
+import '../../../../shared/data/org_labels_provider.dart';
+import '../../../../shared/presentation/labels/infernal_labels.dart';
+import '../../../../shared/util/error_message_helper.dart';
 
 import '../../../clients/data/clients_provider.dart';
 
@@ -38,6 +41,9 @@ class _ClientSelectionModalState extends ConsumerState<ClientSelectionModal> {
   @override
   Widget build(BuildContext context) {
     final clientsAsync = ref.watch(filteredClientsProvider);
+    final labelMode = ref.watch(labelModeProvider);
+    final customLabels = ref.watch(orgLabelsProvider).value;
+    final clientLabel = AppLabels.client(labelMode, customLabels);
 
     return Container(
       decoration: const BoxDecoration(
@@ -59,7 +65,7 @@ class _ClientSelectionModalState extends ConsumerState<ClientSelectionModal> {
             ),
           ),
           Text(
-            'Summon Soul',
+            'Select $clientLabel',
             style: Theme.of(
               context,
             ).textTheme.titleLarge?.copyWith(color: InfernalColors.textPrimary),
@@ -90,10 +96,10 @@ class _ClientSelectionModalState extends ConsumerState<ClientSelectionModal> {
             child: clientsAsync.when(
               data: (clients) {
                 if (clients.isEmpty) {
-                  return const Center(
+                  return Center(
                     child: Text(
-                      'No souls found.',
-                      style: TextStyle(color: InfernalColors.textMuted),
+                      'No ${clientLabel.toLowerCase()}s found.',
+                      style: const TextStyle(color: InfernalColors.textMuted),
                     ),
                   );
                 }
@@ -133,7 +139,12 @@ class _ClientSelectionModalState extends ConsumerState<ClientSelectionModal> {
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
-              error: (e, s) => Center(child: Text('Error: $e')),
+              error: (e, s) => Center(
+                child: Text(
+                  'Could not load ${clientLabel.toLowerCase()}s: '
+                  '${friendlyErrorMessage(e)}',
+                ),
+              ),
             ),
           ),
         ],

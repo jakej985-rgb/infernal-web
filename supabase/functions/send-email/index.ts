@@ -5,6 +5,11 @@ import nodemailer from "npm:nodemailer@^6.9.0";
 import { getActiveGoogleToken } from "../shared/google-client.ts";
 import { resolveOutboundEmailProvider } from "../shared/google_labels.ts";
 import {
+  formatFromHeader,
+  formatPlainTextEmailHtml,
+  resolveFallbackSubject,
+} from "../shared/email_format.ts";
+import {
   buildPinnedSmtpTransportOptions,
   decryptSecretGcm,
   isJsonContentType,
@@ -18,18 +23,27 @@ import {
   verifyWebhookRequest,
 } from "../shared/integration_security.ts";
 
-function makeGmailBody(to: string, from: string, subject: string, htmlMessage: string): string {
+function makeGmailBody(
+  to: string,
+  from: string,
+  subject: string,
+  htmlMessage: string,
+  replyTo?: string,
+): string {
   const safeTo = sanitizeHeaderValue(to, 254);
-  const safeFrom = sanitizeHeaderValue(from, 254);
+  const safeFrom = sanitizeHeaderValue(from, 360);
   const safeSubject = sanitizeHeaderValue(subject, 200);
-  const str = [
+  const safeReplyTo = replyTo ? sanitizeHeaderValue(replyTo, 254) : "";
+  const lines = [
     `To: ${safeTo}\r\n`,
     `From: ${safeFrom}\r\n`,
+    ...(safeReplyTo ? [`Reply-To: ${safeReplyTo}\r\n`] : []),
     `Subject: =?utf-8?B?${Buffer.from(safeSubject).toString("base64")}?=\r\n`,
     "MIME-Version: 1.0\r\n",
     'Content-Type: text/html; charset="UTF-8"\r\n\r\n',
     htmlMessage,
-  ].join("");
+  ];
+  const str = lines.join("");
 
   return Buffer.from(str)
     .toString("base64")
@@ -164,9 +178,29 @@ serve(async (req: Request) => {
       ? claimData.comm.client_id.trim().toLowerCase()
       : null;
     const rawSubject = typeof claimData.comm.subject === "string"
-      ? claimData.comm.subject.replace(/[\r\n\0]+/g, " ").trim().slice(0, 200)
+      ? claimData.comm.subject
       : "";
-    const subject = rawSubject || "Ritual Confirmation";
+    // Look up studio display name for From header and friendly fallback subject.
+    let shopName = "";
+    const [{ data: shopSettings }, { data: orgRow }] = await Promise.all([
+      supabaseAdmin
+        .from("settings")
+        .select("shop_name")
+        .eq("org_id", orgId)
+        .maybeSingle(),
+      supabaseAdmin
+        .from("organizations")
+        .select("name")
+        .eq("id", orgId)
+        .maybeSingle(),
+    ]);
+    if (shopSettings && typeof shopSettings.shop_name === "string" && shopSettings.shop_name.trim()) {
+      shopName = shopSettings.shop_name.trim();
+    } else if (orgRow && typeof orgRow.name === "string" && orgRow.name.trim()) {
+      shopName = orgRow.name.trim();
+    }
+    const subject = resolveFallbackSubject(rawSubject, shopName);
+    const htmlBody = formatPlainTextEmailHtml(body);
 
     // Strictly scope client lookup by organization ID to prevent cross-tenant lookup.
     let toEmail = "";
@@ -223,7 +257,10 @@ serve(async (req: Request) => {
         throw new Error("Invalid Google sender email.");
       }
 
-      const gmailBody = makeGmailBody(toEmail, fromEmail, subject, body);
+      const gmailFrom = fromEmail === "me"
+        ? "me"
+        : formatFromHeader(shopName, fromEmail);
+      const gmailBody = makeGmailBody(toEmail, gmailFrom, subject, htmlBody);
       sendAttemptStarted = true;
       const sendRes = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", {
         method: "POST",
@@ -278,10 +315,11 @@ serve(async (req: Request) => {
 
       sendAttemptStarted = true;
       await transporter.sendMail({
-        from: smtpUser,
+        from: formatFromHeader(shopName, smtpUser),
         to: toEmail,
         subject,
-        html: body,
+        text: body,
+        html: htmlBody,
       });
       sendAcceptedByProvider = true;
     } else {

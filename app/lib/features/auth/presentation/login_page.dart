@@ -8,6 +8,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/util/app_version_helper.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../domain/auth_service.dart';
 import '../domain/auth_state.dart';
 
@@ -68,7 +69,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Login failed: $message'),
+                    content: Text(
+                      'Sign-in failed: ${friendlyErrorMessage(message)}',
+                    ),
                     backgroundColor: InfernalColors.error,
                   ),
                 );
@@ -88,7 +91,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           setState(() => _isLoading = false);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Login failed: ${error.toString()}'),
+              content: Text('Sign-in failed: ${friendlyErrorMessage(error)}'),
               backgroundColor: InfernalColors.error,
             ),
           );
@@ -156,7 +159,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   const NeonDivider(blurRadius: 20, thickness: 0.5),
                   const SizedBox(height: InfernalSpacing.md),
                   Text(
-                    'ENTER THE SANCTUM',
+                    'SIGN IN TO YOUR STUDIO',
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
                       color: InfernalColors.textMuted,
                       letterSpacing: 2,
@@ -211,7 +214,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                         color: InfernalColors.textPrimary,
                                       ),
                                     )
-                                  : const Text('ENTER'),
+                                  : const Text('SIGN IN'),
                             ),
                           ),
                         ),
@@ -225,7 +228,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     style: TextButton.styleFrom(
                       foregroundColor: InfernalColors.arcane,
                     ),
-                    child: const Text('CREATE NEW SANCTUM (REGISTER SHOP)'),
+                    child: const Text('REGISTER A NEW STUDIO'),
                   ),
                 ],
               ),

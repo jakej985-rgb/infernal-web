@@ -83,7 +83,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
       if (!mounted) return;
       if (data == null) {
         setState(() {
-          _validationError = 'Sanctum invitation link not found.';
+          _validationError = 'Studio invitation link not found.';
           _isValidatingToken = false;
         });
         return;
@@ -207,7 +207,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
               CircularProgressIndicator(color: InfernalColors.arcane),
               SizedBox(height: InfernalSpacing.md),
               Text(
-                'VERIFYING SANCTUM INVITATION...',
+                'VERIFYING STUDIO INVITATION...',
                 style: TextStyle(
                   color: InfernalColors.textSecondary,
                   letterSpacing: 2,
@@ -261,7 +261,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                       backgroundColor: InfernalColors.surface,
                     ),
                     onPressed: () => context.go(AppRoutes.login),
-                    child: const Text('BACK TO SANCTUM'),
+                    child: const Text('BACK TO SIGN IN'),
                   ),
                 ),
               ],
@@ -301,7 +301,9 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
                 ),
                 const SizedBox(height: InfernalSpacing.md),
                 Text(
-                  'Your sanctum request has been queued for review by the Arch-Admin.\n\nOnce approved, an invitation code and claim link will be provided to you by the Arch-Admin.',
+                  'Your studio request has been submitted for review.\n\n'
+                  'Once approved, you will receive an invitation code and '
+                  'setup link.',
                   style: const TextStyle(
                     color: InfernalColors.textMuted,
                     height: 1.4,
@@ -354,7 +356,7 @@ class _RegisterPageState extends ConsumerState<RegisterPage> {
 
                 // Titles
                 Text(
-                  _isClaimMode ? 'CLAIM YOUR SANCTUM' : 'REQUEST NEW SANCTUM',
+                  _isClaimMode ? 'CLAIM YOUR STUDIO' : 'REGISTER YOUR STUDIO',
                   style: Theme.of(context).textTheme.headlineSmall?.copyWith(
                     letterSpacing: 4,
                     color: _isClaimMode

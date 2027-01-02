@@ -578,7 +578,7 @@ async function main() {
         "direct /register opens the registration screen",
         registerResponse?.status() === 200 &&
           new URL(registerPage.url()).pathname === "/register" &&
-          (await expectScreen(registerPage, "REQUEST NEW SANCTUM")),
+          (await expectScreen(registerPage, "REGISTER YOUR STUDIO")),
         { status: registerResponse?.status(), url: registerPage.url() },
       );
 
@@ -590,7 +590,7 @@ async function main() {
         "reloading /register keeps the registration screen",
         reloadResponse?.status() === 200 &&
           new URL(registerPage.url()).pathname === "/register" &&
-          (await expectScreen(registerPage, "REQUEST NEW SANCTUM")),
+          (await expectScreen(registerPage, "REGISTER YOUR STUDIO")),
         { status: reloadResponse?.status(), url: registerPage.url() },
       );
       await registerPage.close();
@@ -610,7 +610,7 @@ async function main() {
         legacyClaimUrl.pathname === "/register/claim" &&
           legacyClaimUrl.searchParams.get("id") === claimRequestId &&
           legacyClaimUrl.searchParams.get("token") === claimToken &&
-          (await expectScreen(claimPage, "CLAIM YOUR SANCTUM")) &&
+          (await expectScreen(claimPage, "CLAIM YOUR STUDIO")) &&
           (await claimPage
             .getByText("SET YOUR PASSWORD TO FINALIZE REGISTRATION", {
               exact: true,
@@ -627,7 +627,7 @@ async function main() {
         "direct /register/claim invite link opens the claim screen",
         claimResponse?.status() === 200 &&
           new URL(claimPage.url()).pathname === "/register/claim" &&
-          (await expectScreen(claimPage, "CLAIM YOUR SANCTUM")),
+          (await expectScreen(claimPage, "CLAIM YOUR STUDIO")),
         { status: claimResponse?.status(), url: claimPage.url() },
       );
 
@@ -729,17 +729,17 @@ async function main() {
     );
 
     await page.getByRole("button", { name: "GO TO SIGN IN", exact: true }).click();
-    await waitForSemanticsText(page, "ENTER THE SANCTUM");
+    await waitForSemanticsText(page, "SIGN IN TO YOUR STUDIO");
     check(
       "recovery success panel returns to sign in",
       new URL(page.url()).pathname === "/login" &&
-        (await page.getByText("ENTER THE SANCTUM", { exact: true }).count()) === 1,
+        (await page.getByText("SIGN IN TO YOUR STUDIO", { exact: true }).count()) === 1,
       page.url(),
     );
 
     await typeInto(page, "Email", targetEmail);
     await typeInto(page, "Password", newPassword);
-    await page.getByRole("button", { name: "ENTER", exact: true }).click();
+    await page.getByRole("button", { name: "SIGN IN", exact: true }).click();
     await page.waitForFunction(() => window.location.pathname === "/home", null, {
       timeout: 30000,
     });
@@ -747,7 +747,7 @@ async function main() {
     check(
       "user signs in with the new password in the app",
       new URL(page.url()).pathname === "/home" &&
-        (await page.getByText("ENTER THE SANCTUM", { exact: true }).count()) === 0,
+        (await page.getByText("SIGN IN TO YOUR STUDIO", { exact: true }).count()) === 0,
       page.url(),
     );
 

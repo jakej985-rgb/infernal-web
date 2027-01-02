@@ -8,6 +8,7 @@ import '../../../shared/domain/client.dart' as domain;
 import '../../../shared/domain/communication.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import '../../clients/data/clients_provider.dart';
 import '../data/communications_provider.dart';
@@ -162,7 +163,7 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
               ),
               error: (err, _) => Center(
                 child: Text(
-                  'Error loading messages: $err',
+                  'Could not load messages: ${friendlyErrorMessage(err)}',
                   style: const TextStyle(color: InfernalColors.error),
                 ),
               ),
@@ -970,7 +971,11 @@ class _ClientPickerSheetState extends ConsumerState<_ClientPickerSheet> {
             loading: () => const Center(
               child: CircularProgressIndicator(color: InfernalColors.blood),
             ),
-            error: (err, _) => Center(child: Text('Error: $err')),
+            error: (err, _) => Center(
+              child: Text(
+                'Could not load clients: ${friendlyErrorMessage(err)}',
+              ),
+            ),
             data: (clients) {
               final filtered = q.isEmpty
                   ? clients
