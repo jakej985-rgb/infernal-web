@@ -21,6 +21,14 @@ class UserListPage extends ConsumerWidget {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        leading: MediaQuery.sizeOf(context).width < 800
+            ? IconButton(
+                key: const ValueKey('users-drawer-button'),
+                icon: const Icon(Icons.menu),
+                tooltip: 'Open menu',
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              )
+            : null,
         title: Text(UiLabels.get('admin_users_title', useInfernal, customLabels)),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,

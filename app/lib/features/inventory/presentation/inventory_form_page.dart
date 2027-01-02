@@ -6,6 +6,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/inventory.dart' as domain;
 import '../../../shared/presentation/labels/infernal_labels.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../data/inventory_provider.dart';
 import '../domain/inventory_categories.dart';
 
@@ -212,11 +213,54 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
-      final msg = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+      final msg = friendlyErrorMessage(e);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: InfernalColors.error,
           content: Text('Could not save item: $msg'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _confirmDelete() async {
+    final item = widget.item;
+    if (item == null || _saving) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: InfernalColors.surface,
+        title: const Text('DELETE ITEM?'),
+        content: Text('Remove ${item.name} from inventory?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('CANCEL'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'DELETE',
+              style: TextStyle(color: InfernalColors.error),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      await ref.read(inventoryServiceProvider.notifier).deleteItem(item.id);
+      if (!mounted) return;
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: InfernalColors.error,
+          content: Text('Could not delete item: ${friendlyErrorMessage(e)}'),
         ),
       );
     } finally {
@@ -241,6 +285,18 @@ class _InventoryFormPageState extends ConsumerState<InventoryFormPage> {
         ),
         backgroundColor: InfernalColors.surface,
         centerTitle: false,
+        actions: [
+          if (isEditing)
+            IconButton(
+              key: const ValueKey('inventory-form-delete'),
+              tooltip: 'Delete item',
+              icon: const Icon(
+                Icons.delete_outline,
+                color: InfernalColors.error,
+              ),
+              onPressed: _saving ? null : _confirmDelete,
+            ),
+        ],
       ),
       body: Align(
         alignment: Alignment.topCenter,

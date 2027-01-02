@@ -39,6 +39,7 @@ class DashboardPage extends ConsumerWidget {
       );
     }
     final isPlatformAdmin = currentUser.role == UserRole.su;
+    final isShopAdmin = RolePermissions.isShopAdmin(currentUser);
     final canViewDocs = RolePermissions.canAccessPrivateDocuments(currentUser);
     if (isPlatformAdmin) {
       return const PlatformDashboardPage();
@@ -240,7 +241,8 @@ class DashboardPage extends ConsumerWidget {
                           Icons.chevron_right,
                           color: InfernalColors.textMuted,
                         ),
-                        onTap: () => context.go(AppRoutes.appointments),
+                        onTap: () =>
+                            context.go('${AppRoutes.appointments}/${appt.id}'),
                       ),
                     ),
                   );
@@ -315,12 +317,13 @@ class DashboardPage extends ConsumerWidget {
                   color: InfernalColors.gold,
                   onTap: () => context.go(AppRoutes.stats),
                 ),
-                _QuickActionBtn(
-                  icon: Icons.admin_panel_settings,
-                  label: 'Admin',
-                  color: InfernalColors.blood,
-                  onTap: () => context.go(AppRoutes.adminUsers),
-                ),
+                if (isShopAdmin)
+                  _QuickActionBtn(
+                    icon: Icons.admin_panel_settings,
+                    label: 'Admin',
+                    color: InfernalColors.blood,
+                    onTap: () => context.go(AppRoutes.adminUsers),
+                  ),
                 _QuickActionBtn(
                   icon: Icons.settings,
                   label: UiLabels.get('settings', useInfernal, customLabels),

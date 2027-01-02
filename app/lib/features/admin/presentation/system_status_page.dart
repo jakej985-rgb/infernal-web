@@ -82,6 +82,14 @@ class _SystemStatusPageState extends ConsumerState<SystemStatusPage> {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        leading: MediaQuery.sizeOf(context).width < 800
+            ? IconButton(
+                key: const ValueKey('status-drawer-button'),
+                icon: const Icon(Icons.menu),
+                tooltip: 'Open menu',
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              )
+            : null,
         title: Text(UiLabels.get('admin_status_title', useInfernal, customLabels)),
         backgroundColor: InfernalColors.surface,
         foregroundColor: InfernalColors.textPrimary,

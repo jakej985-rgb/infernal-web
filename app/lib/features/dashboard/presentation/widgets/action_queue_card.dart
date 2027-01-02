@@ -7,6 +7,7 @@ import '../../../../app/router.dart';
 import '../../../../app/theme/tokens.dart';
 import '../../../../shared/presentation/widgets/neon_plate.dart';
 import '../../../appointments/data/appointments_provider.dart';
+import '../../../communications/data/communications_provider.dart';
 import '../../../spots/data/spots_provider.dart';
 import '../../data/stats_repository.dart';
 
@@ -16,15 +17,20 @@ class ActionQueueSummary {
     required this.unpaidDepositTotal,
     required this.newInquiryCount,
     required this.todaySessionCount,
+    this.failedEmailCount = 0,
   });
 
   final int unpaidDepositCount;
   final double unpaidDepositTotal;
   final int newInquiryCount;
   final int todaySessionCount;
+  final int failedEmailCount;
 
   bool get hasItems =>
-      unpaidDepositCount > 0 || newInquiryCount > 0 || todaySessionCount > 0;
+      unpaidDepositCount > 0 ||
+      newInquiryCount > 0 ||
+      todaySessionCount > 0 ||
+      failedEmailCount > 0;
 }
 
 /// Compact studio action queue shown on `/home` surfacing unpaid deposits,
@@ -38,6 +44,7 @@ class ActionQueueCard extends ConsumerWidget {
     final inquiries = ref.watch(spotInquiriesProvider).asData?.value ?? const [];
     final today =
         ref.watch(dashboardTodayAppointmentsProvider).asData?.value ?? const [];
+    final comms = ref.watch(communicationsProvider).asData?.value ?? const [];
 
     int unpaidCount = 0;
     double unpaidTotal = 0;
@@ -52,11 +59,19 @@ class ActionQueueCard extends ConsumerWidget {
     }
     final newInquiries =
         inquiries.where((i) => i.status.toLowerCase() == 'new').length;
+    final failedEmails = comms.where((m) {
+      final status = m.status.toUpperCase();
+      return !m.isDeleted &&
+          m.type.toLowerCase() == 'email' &&
+          m.direction.toUpperCase() == 'OUTBOUND' &&
+          (status == 'FAILED' || status == 'UNCERTAIN');
+    }).length;
     final summary = ActionQueueSummary(
       unpaidDepositCount: unpaidCount,
       unpaidDepositTotal: unpaidTotal,
       newInquiryCount: newInquiries,
       todaySessionCount: today.length,
+      failedEmailCount: failedEmails,
     );
 
     if (!summary.hasItems) {
@@ -124,6 +139,16 @@ class ActionQueueCard extends ConsumerWidget {
                         '${summary.todaySessionCount} session'
                         '${summary.todaySessionCount == 1 ? '' : 's'} today',
                     onTap: () => context.go(AppRoutes.appointments),
+                  ),
+                if (summary.failedEmailCount > 0)
+                  _QueueChip(
+                    key: const ValueKey('queue-failed-emails'),
+                    icon: Icons.mark_email_unread_outlined,
+                    color: InfernalColors.error,
+                    label:
+                        '${summary.failedEmailCount} failed email'
+                        '${summary.failedEmailCount == 1 ? '' : 's'}',
+                    onTap: () => context.go(AppRoutes.communications),
                   ),
               ],
             ),

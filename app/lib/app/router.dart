@@ -40,6 +40,7 @@ import '../features/settings/presentation/integrations_page.dart';
 import '../features/settings/presentation/storefront_settings_page.dart';
 import '../features/settings/presentation/linked_spots_page.dart';
 import '../features/spots/presentation/public_spot_page.dart';
+import '../app/theme/tokens.dart';
 import '../features/admin/presentation/user_list_page.dart';
 import '../features/admin/presentation/user_form_page.dart';
 import '../features/admin/presentation/system_status_page.dart';
@@ -508,10 +509,69 @@ final routerProvider = Provider<GoRouter>((ref) {
           !RolePermissions.canAccessPrivateDocuments(currentUser)) {
         return AppRoutes.dashboard;
       }
+      final loc = state.matchedLocation;
+      final isPlatformOnlyRoute =
+          loc.startsWith(AppRoutes.adminShops) ||
+          loc.startsWith(AppRoutes.adminRequests) ||
+          loc.startsWith(AppRoutes.platformAdmins) ||
+          loc.startsWith(AppRoutes.platformEmail) ||
+          loc.startsWith(AppRoutes.crashReports) ||
+          loc.startsWith(AppRoutes.adminStorage);
+      if (isLoggedIn &&
+          isPlatformOnlyRoute &&
+          !RolePermissions.isPlatformSuperAdmin(currentUser)) {
+        return AppRoutes.dashboard;
+      }
+      final isShopAdminRoute =
+          loc.startsWith(AppRoutes.adminUsers) ||
+          loc.startsWith(AppRoutes.systemStatus);
+      if (isLoggedIn &&
+          isShopAdminRoute &&
+          !RolePermissions.isShopAdmin(currentUser) &&
+          !RolePermissions.isPlatformSuperAdmin(currentUser)) {
+        return AppRoutes.dashboard;
+      }
       return null;
     },
-    errorBuilder: (context, state) =>
-        Scaffold(body: Center(child: Text('Page not found: ${state.uri}'))),
+    errorBuilder: (context, state) => Scaffold(
+      backgroundColor: InfernalColors.background,
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(InfernalSpacing.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.explore_off_outlined,
+                color: InfernalColors.textMuted,
+                size: 48,
+              ),
+              const SizedBox(height: InfernalSpacing.md),
+              const Text(
+                'PAGE NOT FOUND',
+                style: TextStyle(
+                  color: InfernalColors.textPrimary,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: 2,
+                ),
+              ),
+              const SizedBox(height: InfernalSpacing.xs),
+              Text(
+                'We could not find "${state.uri.path}".',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: InfernalColors.textSecondary),
+              ),
+              const SizedBox(height: InfernalSpacing.lg),
+              ElevatedButton(
+                onPressed: () => context.go(AppRoutes.dashboard),
+                child: const Text('BACK TO HOME'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 });
 

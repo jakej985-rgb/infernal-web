@@ -18,5 +18,14 @@ void main() {
       todaySessionCount: 0,
     );
     expect(active.hasItems, isTrue);
+
+    const failedEmails = ActionQueueSummary(
+      unpaidDepositCount: 0,
+      unpaidDepositTotal: 0,
+      newInquiryCount: 0,
+      todaySessionCount: 0,
+      failedEmailCount: 1,
+    );
+    expect(failedEmails.hasItems, isTrue);
   });
 }

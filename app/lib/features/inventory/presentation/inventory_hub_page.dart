@@ -166,6 +166,14 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
+        leading: MediaQuery.sizeOf(context).width < 800
+            ? IconButton(
+                key: const ValueKey('inventory-drawer-button'),
+                icon: const Icon(Icons.menu),
+                tooltip: 'Open menu',
+                onPressed: () => Scaffold.of(context).openDrawer(),
+              )
+            : null,
         title: const Text('INVENTORY', style: TextStyle(letterSpacing: 3)),
         centerTitle: false,
         backgroundColor: InfernalColors.surface,

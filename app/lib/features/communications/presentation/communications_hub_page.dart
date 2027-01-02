@@ -129,13 +129,21 @@ class _CommunicationsHubPageState extends ConsumerState<CommunicationsHubPage> {
     return Scaffold(
       backgroundColor: InfernalColors.background,
       appBar: AppBar(
-        leading: !isWide && _mobileShowingThread
-            ? IconButton(
-                key: const ValueKey('comms-mobile-back'),
-                icon: const Icon(Icons.arrow_back),
-                tooltip: 'Back to conversations',
-                onPressed: () => setState(() => _mobileShowingThread = false),
-              )
+        leading: !isWide
+            ? (_mobileShowingThread
+                  ? IconButton(
+                      key: const ValueKey('comms-mobile-back'),
+                      icon: const Icon(Icons.arrow_back),
+                      tooltip: 'Back to conversations',
+                      onPressed: () =>
+                          setState(() => _mobileShowingThread = false),
+                    )
+                  : IconButton(
+                      key: const ValueKey('comms-drawer-button'),
+                      icon: const Icon(Icons.menu),
+                      tooltip: 'Open menu',
+                      onPressed: () => Scaffold.of(context).openDrawer(),
+                    ))
             : null,
         title: const Text(
           'COMMUNICATIONS',
