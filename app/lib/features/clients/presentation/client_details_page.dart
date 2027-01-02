@@ -6,6 +6,7 @@ import '../../../app/theme/tokens.dart';
 import '../data/clients_provider.dart';
 import 'widgets/client_status_chip.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../../../app/router.dart';
 import '../../../shared/domain/role_permissions.dart';
 import '../../auth/domain/auth_service.dart';
@@ -31,6 +32,7 @@ class ClientDetailsPage extends ConsumerWidget {
     final clientAsync = ref.watch(clientDetailProvider(id));
     final lifecycleAsync = ref.watch(clientLifecycleProvider(id));
     final useInfernal = ref.watch(labelModeProvider);
+    final customLabels = ref.watch(orgLabelsProvider).value;
 
     return Scaffold(
       backgroundColor: InfernalColors.background,
@@ -52,7 +54,11 @@ class ClientDetailsPage extends ConsumerWidget {
       body: clientAsync.when(
         data: (client) {
           if (client == null) {
-            return const Center(child: Text("Soul not found"));
+            return Center(
+              child: Text(
+                '${AppLabels.client(useInfernal, customLabels)} not found',
+              ),
+            );
           }
           return SingleChildScrollView(
             child: Column(
@@ -189,7 +195,7 @@ class ClientDetailsPage extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, s) => Center(
           child: Text(
-            'Error: $e',
+            'Could not load client: ${friendlyErrorMessage(e)}',
             style: const TextStyle(color: InfernalColors.error),
           ),
         ),
@@ -318,7 +324,9 @@ class _QuickEmailSheetState extends ConsumerState<_QuickEmailSheet> {
         setState(() => _sending = false);
       }
       messenger.showSnackBar(
-        SnackBar(content: Text('Could not send email: $error')),
+        SnackBar(
+          content: Text('Could not send email: ${friendlyErrorMessage(error)}'),
+        ),
       );
     }
   }

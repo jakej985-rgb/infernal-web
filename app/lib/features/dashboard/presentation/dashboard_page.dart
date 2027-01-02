@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../app/theme/tokens.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
 import '../../../shared/domain/enums.dart';
@@ -145,7 +146,7 @@ class DashboardPage extends ConsumerWidget {
               ),
               error: (e, _) => SliverToBoxAdapter(
                 child: Text(
-                  'Error: $e',
+                  'Could not load stats: ${friendlyErrorMessage(e)}',
                   style: const TextStyle(color: InfernalColors.error),
                 ),
               ),
@@ -251,7 +252,7 @@ class DashboardPage extends ConsumerWidget {
             ),
             error: (e, _) => SliverToBoxAdapter(
               child: Text(
-                'Error: $e',
+                'Could not load appointments: ${friendlyErrorMessage(e)}',
                 style: const TextStyle(color: InfernalColors.error),
               ),
             ),

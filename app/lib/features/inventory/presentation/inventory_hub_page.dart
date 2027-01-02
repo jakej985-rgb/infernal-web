@@ -5,6 +5,7 @@ import '../../../app/theme/tokens.dart';
 import '../../../shared/domain/inventory.dart' as domain;
 import '../../../shared/domain/role_permissions.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import '../../auth/domain/auth_service.dart';
 import '../../auth/domain/auth_state.dart';
@@ -176,7 +177,7 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
         ),
         error: (err, _) => Center(
           child: Text(
-            'Error loading inventory: $err',
+            'Could not load inventory: ${friendlyErrorMessage(err)}',
             style: const TextStyle(color: InfernalColors.error),
           ),
         ),
@@ -504,7 +505,7 @@ class _InventoryHubPageState extends ConsumerState<InventoryHubPage> {
             error: (err, _) => Padding(
               padding: const EdgeInsets.all(InfernalSpacing.md),
               child: Text(
-                'Could not load host shop supplies: $err',
+                'Could not load host shop supplies: ${friendlyErrorMessage(err)}',
                 style: const TextStyle(color: InfernalColors.error),
               ),
             ),

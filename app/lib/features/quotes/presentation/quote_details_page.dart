@@ -8,6 +8,7 @@ import '../../../shared/domain/enums.dart';
 import '../data/quotes_provider.dart';
 import '../../../app/router.dart';
 import '../../../shared/data/infernal_labels_provider.dart';
+import '../../../shared/util/error_message_helper.dart';
 
 class QuoteDetailsPage extends ConsumerWidget {
   final String quoteId;
@@ -274,7 +275,9 @@ class QuoteDetailsPage extends ConsumerWidget {
           );
         },
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, s) => Center(child: Text('Error: $e')),
+        error: (e, s) => Center(
+          child: Text('Could not load estimate: ${friendlyErrorMessage(e)}'),
+        ),
       ),
     );
   }
@@ -460,9 +463,13 @@ class _DepositStatusRow extends ConsumerWidget {
                     );
               } catch (e) {
                 if (context.mounted) {
-                  ScaffoldMessenger.of(
-                    context,
-                  ).showSnackBar(SnackBar(content: Text('Error: $e')));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'Could not update deposit: ${friendlyErrorMessage(e)}',
+                      ),
+                    ),
+                  );
                 }
               }
             },

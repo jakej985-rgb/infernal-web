@@ -15,6 +15,7 @@ import '../../quotes/data/quotes_provider.dart';
 import '../data/appointments_provider.dart';
 import 'controllers/appointment_controller.dart';
 import '../../../../shared/presentation/labels/infernal_labels.dart';
+import '../../../../shared/util/error_message_helper.dart';
 import 'widgets/client_selection_modal.dart';
 
 class AppointmentFormPage extends ConsumerStatefulWidget {
@@ -342,9 +343,11 @@ class _AppointmentFormPageState extends ConsumerState<AppointmentFormPage> {
       context.pop();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Error: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save appointment: ${friendlyErrorMessage(e)}'),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

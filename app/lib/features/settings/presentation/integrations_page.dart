@@ -5,6 +5,7 @@ import '../../../shared/core/services/integration_service.dart';
 import '../../../shared/presentation/widgets/google_contacts_modal.dart';
 import '../../../shared/presentation/widgets/neon_divider.dart';
 import '../../../shared/presentation/widgets/neon_plate.dart';
+import '../../../shared/util/error_message_helper.dart';
 import '../../../shared/util/url_launcher_helper.dart';
 import 'portfolio_storage_section.dart';
 import 'widgets/appointment_emails_card.dart';
@@ -62,7 +63,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: InfernalColors.success,
-            content: Text('SMTP Ritual Verified! Test email dispatched successfully.'),
+            content: Text('SMTP connected! Test email sent successfully.'),
           ),
         );
       }
@@ -71,7 +72,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Ritual failure: $e'),
+            content: Text('Test email failed: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -110,7 +111,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Failed to save settings: $e'),
+            content: Text('Could not save SMTP settings: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -147,7 +148,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Could not start Google Workspace connection: $e'),
+            content: Text('Could not start Google Workspace connection: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -185,7 +186,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Appointment sync failed: $e'),
+            content: Text('Appointment sync failed: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -227,7 +228,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Could not update email toggle: $e'),
+            content: Text('Could not update email toggle: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -292,7 +293,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             backgroundColor: InfernalColors.success,
-            content: Text('Integration severed successfully.'),
+            content: Text('Integration disconnected.'),
           ),
         );
       }
@@ -301,7 +302,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: InfernalColors.error,
-            content: Text('Sever failure: $e'),
+            content: Text('Could not disconnect: ${friendlyErrorMessage(e)}'),
           ),
         );
       }
@@ -352,7 +353,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
             child: Padding(
               padding: const EdgeInsets.all(InfernalSpacing.md),
               child: Text(
-                'Conduit Error: $err',
+                'Could not load integrations: ${friendlyErrorMessage(err)}',
                 style: const TextStyle(color: InfernalColors.textPrimary),
               ),
             ),
@@ -659,7 +660,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                               size: 16,
                             ),
                       label: const Text(
-                        'SEVER GOOGLE GATEWAY',
+                        'DISCONNECT GOOGLE WORKSPACE',
                         style: TextStyle(
                           color: InfernalColors.textPrimary,
                           fontSize: 11,
@@ -911,7 +912,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                               size: 16,
                             ),
                       label: const Text(
-                        'SEVER SMTP GATEWAY',
+                        'DISCONNECT SMTP',
                         style: TextStyle(
                           color: InfernalColors.textPrimary,
                           fontSize: 11,
@@ -1065,7 +1066,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   onPressed: _isTesting || _isSaving ? null : _testSmtpConnection,
                   child: _isTesting
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: InfernalColors.textPrimary))
-                      : const Text('TEST CONDUIT', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11)),
+                      : const Text('TEST CONNECTION', style: TextStyle(color: InfernalColors.textPrimary, fontSize: 11)),
                 ),
               ),
               const SizedBox(width: InfernalSpacing.sm),
@@ -1075,7 +1076,7 @@ class _IntegrationsPageState extends ConsumerState<IntegrationsPage> {
                   onPressed: _isTesting || _isSaving ? null : _saveSmtpConfig,
                   child: _isSaving
                       ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Text('SAVE CONDUIT', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      : const Text('SAVE SMTP SETTINGS', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
                 ),
               ),
             ],

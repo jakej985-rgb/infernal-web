@@ -88,7 +88,7 @@ void main() {
   ) async {
     await _pumpClaimPage(tester);
 
-    expect(find.text('CLAIM YOUR SANCTUM'), findsOneWidget);
+    expect(find.text('CLAIM YOUR STUDIO'), findsOneWidget);
     expect(find.text('Set Password'), findsOneWidget);
     expect(find.text('Confirm Password'), findsOneWidget);
     expect(find.text('One special character'), findsNothing);

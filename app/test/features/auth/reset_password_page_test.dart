@@ -172,7 +172,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(auth.cancelCalls, 1);
-    expect(find.text('ENTER THE SANCTUM'), findsOneWidget);
+    expect(find.text('SIGN IN TO YOUR STUDIO'), findsOneWidget);
     expect(find.text('RESET PASSWORD'), findsNothing);
   });
 }
